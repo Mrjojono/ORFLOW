@@ -14,6 +14,16 @@ import WelcomeScreen from "./components/WelcomeScreen";
 import TopBar from "./components/topbar/TopBar";
 import Canvas from "./components/canvas/Canvas";
 import SidePanel from "./components/panels/SidePanel";
+import Dock from "./components/panels/Dock";
+import Sidebar from "./components/Sidebar";
+import CommandPalette from "./components/CommandPalette";
+import ErrorBoundary from "./components/ErrorBoundary";
+import Monitor from "./components/pages/Monitor";
+import Projects from "./components/pages/Projects";
+import HistoryPage from "./components/pages/HistoryPage";
+import Integrations from "./components/pages/Integrations";
+import SettingsPage from "./components/pages/SettingsPage";
+import { cn } from "./lib/utils";
 import BottomBar from "./components/bottombar/BottomBar";
 import ToastStack from "./components/Toast";
 
@@ -21,7 +31,8 @@ import ToastStack from "./components/Toast";
 const MemoCanvas = memo(Canvas);
 const MemoTopBar = memo(TopBar);
 const MemoBottomBar = memo(BottomBar);
-const MemoSidePanel = memo(SidePanel);
+
+const MODULES = { monitor: Monitor, projects: Projects, history: HistoryPage, integrations: Integrations, settings: SettingsPage };
 
 export default function App() {
   const currentProject = useProjectStore((s) => s.currentProject);
@@ -34,7 +45,7 @@ export default function App() {
   const handleNodeLog = useRunStore((s) => s.handleNodeLog);
   const handleNodeLogBatch = useRunStore((s) => s.handleNodeLogBatch);
   const handleApprovalRequest = useRunStore((s) => s.handleApprovalRequest);
-  const loadHistory = useRunStore((s) => s.loadHistory);
+  const page = useUIStore((s) => s.page);
   const loadSettings = useSettingsStore((s) => s.loadSettings);
   const settings = useSettingsStore((s) => s.settings);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -50,8 +61,9 @@ export default function App() {
     loadRecentProjects();
     detectFromCwd();
     loadSettings();
-    loadHistory();
-  }, [loadRecentProjects, detectFromCwd, loadSettings, loadHistory]);
+  }, [loadRecentProjects, detectFromCwd, loadSettings]);
+
+  useEffect(() => useRunStore.getState().setProject(projectPath ?? null), [projectPath]);
 
   // Settle unsaved changes before the window closes
   useEffect(() => {
@@ -153,14 +165,30 @@ export default function App() {
     return <WelcomeScreen />;
   }
 
+  const Module = page === "studio" ? null : MODULES[page];
   return (
-    <div className="flex h-screen w-screen flex-col bg-background">
-      <MemoTopBar />
-      <div className="relative flex-1 overflow-hidden">
-        <MemoCanvas />
-        <MemoSidePanel />
+    <div className="flex h-screen w-screen bg-background">
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <MemoTopBar />
+        <div className="relative min-h-0 flex-1">
+          {/* Kept as it is, but neither drawn nor reachable, behind another module */}
+          <div inert={!!Module} className={cn("absolute inset-0 flex flex-col", Module && "invisible")}>
+            <div className="flex min-h-0 flex-1">
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="relative min-h-0 flex-1 overflow-hidden">
+                  <MemoCanvas />
+                </div>
+                <Dock />
+              </div>
+              <SidePanel />
+            </div>
+            <MemoBottomBar />
+          </div>
+          {Module && <ErrorBoundary key={page}><Module /></ErrorBoundary>}
+        </div>
       </div>
-      <MemoBottomBar />
+      <CommandPalette />
       <ToastStack />
     </div>
   );

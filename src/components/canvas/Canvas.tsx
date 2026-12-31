@@ -35,6 +35,7 @@ import { isKnownType, nodeType, summary } from "../../lib/nodeTypes";
 import { Maximize2, Minimize2, Workflow } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { shiftIntoView } from "../../lib/view";
 import { goesBack, linkProblem } from "../../lib/links";
 import { formatDuration } from "../../lib/format";
 import { useEffect, useRef } from "react";
@@ -351,6 +352,10 @@ function pipelineEdgesToFlow(
   return flowEdges;
 }
 
+/** Room taken on each side of the canvas by the palette and the zoom buttons. */
+const TOOLS = 40;
+const DELETE_KEYS = ["Backspace", "Delete"];
+
 export default function Canvas() {
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const currentPipelinePath = usePipelineStore((s) => s.currentPipelinePath);
@@ -369,6 +374,10 @@ export default function Canvas() {
   const runState = useRunStore((s) => s.runState);
   const running = useRunStore((s) => s.running);
   const openPanel = useUIStore((s) => s.openPanel);
+  const inStudio = useUIStore((s) => s.page === "studio");
+  const panelOpen = useUIStore((s) => s.panelOpen);
+  const dockOpen = useUIStore((s) => s.dockOpen);
+  const selectedNodeId = usePipelineStore((s) => s.selectedNodeId);
   const setZoomLevel = useUIStore((s) => s.setZoomLevel);
   const fitViewTrigger = useUIStore((s) => s.fitViewTrigger);
   const focusNodeId = useUIStore((s) => s.focusNodeId);
@@ -681,6 +690,21 @@ export default function Canvas() {
     if (problem) useUIStore.getState().addToast(problem, "warning");
   }, []);
 
+  // A panel that opens takes room from the canvas: keep the selected step in view
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const [flow, area] = [reactFlowInstance.current, reactFlowWrapper.current?.getBoundingClientRect()];
+      const step = selectedNodeId && reactFlowWrapper.current?.querySelector(`[data-id="${CSS.escape(selectedNodeId)}"]`)?.getBoundingClientRect();
+      if (!flow || !area || !step) return;
+      const dx = shiftIntoView(step.left, step.right, area.left + TOOLS, area.right - TOOLS);
+      const dy = shiftIntoView(step.top, step.bottom, area.top, area.bottom);
+      if (!dx && !dy) return;
+      const view = flow.getViewport();
+      void flow.setViewport({ ...view, x: view.x + dx, y: view.y + dy }, { duration: 200 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedNodeId, panelOpen, dockOpen]);
+
   const onNodeDragStart = useCallback(() => {
     pushUndoSnapshot();
   }, [pushUndoSnapshot]);
@@ -841,7 +865,7 @@ export default function Canvas() {
   }
 
   return (
-    <div className="relative h-full w-full" ref={reactFlowWrapper}>
+    <div className="af-canvas relative h-full w-full" ref={reactFlowWrapper}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -872,7 +896,7 @@ export default function Canvas() {
         minZoom={0.25}
         maxZoom={2.5}
         zoomOnDoubleClick={false}
-        deleteKeyCode={["Backspace", "Delete"]}
+        deleteKeyCode={inStudio ? DELETE_KEYS : null}
         proOptions={{ hideAttribution: true }}
         defaultEdgeOptions={{
           type: "conditional",

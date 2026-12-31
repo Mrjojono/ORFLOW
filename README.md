@@ -38,9 +38,15 @@ Links say what happens next: on success (the default), on failure, or always. St
 
 ![A run waiting for an approval before committing](docs/images/approval.png)
 
+### Know what needs you
+
+The monitor shows what runs, the questions that wait for your answer, and the workflows that a problem stopped, with the step to look at. The settings of a step and the output of a run stay visible side by side, in panels you can resize. `Ctrl+K` finds a workflow, a page or an action.
+
+![The monitor: a question waiting, the current run, the latest ones](docs/images/monitor.png)
+
 ### Keep track of costs
 
-Each run is recorded on your machine, with its results and what it cost according to Claude Code.
+Each run is recorded on your machine, with its results and what it cost according to Claude Code. The history shows the project that is open.
 
 ![Cost per workflow, per step and per run](docs/images/usage.png)
 
@@ -56,8 +62,9 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 1 | Never lose data | Done |
 | 2 | An engine that tells the truth | Done |
 | 3 | Security: secrets, permissions, commands | Done |
-| 4 | New interface, inspired by n8n | Planned |
-| 5 to 11 | Extensible steps, several runs at once, agent monitor, project hub, integrations, release | Planned |
+| 4 | New interface, inspired by n8n | Style and navigation done, canvas left |
+| 5 | An engine that is easy to extend | Done |
+| 6 to 11 | Several runs at once, agent monitor, project hub, integrations, release | Planned |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.
 
@@ -119,7 +126,7 @@ Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expect
 2. **Create a pipeline** from the selector in the top bar, or start from a template.
 3. **Add steps** from the palette on the left and link them. Click a step or a link to change its settings.
 4. **Run** with the button in the top bar. You are asked for the inputs, if there are any.
-5. **Resume** from the output or history panel if the run stopped before its end.
+5. **Resume** from the output, the monitor or the history if the run stopped before its end.
 
 ### Passing data between steps
 

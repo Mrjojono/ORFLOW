@@ -24,12 +24,22 @@ export function useKeyboardShortcuts() {
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       const isMod = e.ctrlKey || e.metaKey;
+      const { page, commandsOpen, setCommandsOpen, panelOpen, closeDock } = useUIStore.getState();
 
-      // Escape — close panel
+      if (isMod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandsOpen(!commandsOpen);
+        return;
+      }
+      // The others act on the canvas: not when another page hides it
+      if (page !== "studio") return;
+
+      // Escape — close the settings, then the output
       if (e.key === "Escape") {
         if (e.defaultPrevented) return; // it closed a menu or a window above the panel
         e.preventDefault();
-        closePanel();
+        if (panelOpen) closePanel();
+        else closeDock();
         return;
       }
 

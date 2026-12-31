@@ -68,8 +68,8 @@ pub async fn get_run_state(app: AppHandle) -> Result<Option<RunState>, String> {
 }
 
 #[tauri::command]
-pub async fn list_run_history(app: AppHandle, limit: Option<u32>) -> Result<Vec<db::RunRow>, String> {
-    db::list_runs(&engine(&app)?.pool, limit.unwrap_or(50)).await
+pub async fn list_run_history(app: AppHandle, project_path: String, limit: Option<u32>) -> Result<Vec<db::RunRow>, String> {
+    db::list_runs(&engine(&app)?.pool, &project_path, limit.unwrap_or(50)).await
 }
 
 #[tauri::command]

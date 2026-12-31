@@ -172,8 +172,8 @@ export async function getRunState(): Promise<RunState | null> {
   return invoke("get_run_state");
 }
 
-export async function listRunHistory(limit?: number): Promise<RunRow[]> {
-  return invoke("list_run_history", { limit: limit ?? null });
+export async function listRunHistory(projectPath: string, limit?: number): Promise<RunRow[]> {
+  return invoke("list_run_history", { projectPath, limit: limit ?? null });
 }
 
 export async function getRunDetails(

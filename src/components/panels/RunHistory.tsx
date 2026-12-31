@@ -1,10 +1,8 @@
 import { useState, useMemo, memo } from "react";
 import { useRunStore } from "../../stores/runStore";
-import { usePipelineStore } from "../../stores/pipelineStore";
-import { useSettingsStore } from "../../stores/settingsStore";
-import { useProjectStore } from "../../stores/projectStore";
 import { canResume, type RunRow, type RunState } from "../../types/run";
-import { formatDuration } from "../../lib/format";
+import { formatCost, formatDuration, formatMoment } from "../../lib/format";
+import { resume } from "../../lib/actions";
 import { addToast } from "../../lib/errorReporter";
 import { History } from "lucide-react";
 import { Badge } from "../ui/badge";
@@ -15,18 +13,14 @@ import { EmptyState, SheetBody } from "../ui/sheet";
 import { Status } from "../ui/status";
 import { Segmented } from "../ui/tabs";
 
-function formatCost(cost: number): string {
-  if (cost < 0.01) return `$${cost.toFixed(4)}`;
-  return `$${cost.toFixed(2)}`;
-}
-
-function formatTime(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return iso;
-  }
+interface Entry {
+  id: string;
+  name: string;
+  status: string;
+  /** As recorded in the database. */
+  row?: RunRow;
+  /** As seen in this session. */
+  run?: RunState;
 }
 
 type StatusFilter = "all" | "success" | "failed" | "cancelled" | "interrupted";
@@ -65,32 +59,19 @@ export default memo(function RunHistory() {
   const runHistory = useRunStore((s) => s.runHistory);
   const persistedHistory = useRunStore((s) => s.persistedHistory);
   const running = useRunStore((s) => s.running);
-  const resumeRun = useRunStore((s) => s.resumeRun);
-  const currentPipeline = usePipelineStore((s) => s.currentPipeline);
-  const settings = useSettingsStore((s) => s.settings);
-  const currentProject = useProjectStore((s) => s.currentProject);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [pipelineFilter, setPipelineFilter] = useState("");
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
 
-  // Merge in-memory and persisted history, deduplicate by run_id
+  // What this session knows of a run completes what was recorded. The latest may not be recorded yet.
   const allRuns = useMemo(() => {
-    const seen = new Set<string>();
-    const runs: Array<{ type: "memory"; data: (typeof runHistory)[0] } | { type: "persisted"; data: RunRow }> = [];
-
-    for (const run of runHistory) {
-      if (!seen.has(run.run_id)) {
-        seen.add(run.run_id);
-        runs.push({ type: "memory", data: run });
-      }
-    }
-    for (const run of persistedHistory) {
-      if (!seen.has(run.id)) {
-        seen.add(run.id);
-        runs.push({ type: "persisted", data: run });
-      }
-    }
-    return runs;
+    const known = new Map(runHistory.map((run) => [run.run_id, run]));
+    const recorded: Entry[] = persistedHistory.map((row) => ({ id: row.id, name: row.pipeline_name, status: row.status, row, run: known.get(row.id) }));
+    const ids = new Set(persistedHistory.map((row) => row.id));
+    const latest: Entry[] = runHistory
+      .filter((run) => !ids.has(run.run_id))
+      .map((run) => ({ id: run.run_id, name: run.pipeline_name, status: run.status, run }));
+    return [...latest, ...recorded];
   }, [runHistory, persistedHistory]);
 
   // Apply filters — precompute date thresholds once instead of per-row
@@ -101,10 +82,8 @@ export default memo(function RunHistory() {
     const monthAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
     const lowerFilter = pipelineFilter.toLowerCase();
 
-    return allRuns.filter((entry) => {
-      const status = entry.data.status;
-      const pName = entry.data.pipeline_name;
-      const startedAt = entry.type === "persisted" ? entry.data.started_at : null;
+    return allRuns.filter(({ status, name: pName, row }) => {
+      const startedAt = row?.started_at;
 
       if (statusFilter !== "all" && status !== statusFilter) return false;
       if (lowerFilter && !pName.toLowerCase().includes(lowerFilter)) return false;
@@ -121,16 +100,6 @@ export default memo(function RunHistory() {
       return true;
     });
   }, [allRuns, statusFilter, pipelineFilter, dateFilter]);
-
-  const handleResume = async (runId: string) => {
-    if (!currentProject) return;
-    try {
-      if (!(await useProjectStore.getState().ensureTrusted())) return;
-      await resumeRun(runId, currentPipeline, settings?.claude_cli_path || "claude", currentProject.path);
-    } catch (e) {
-      addToast(`Resume failed: ${e}`, "error");
-    }
-  };
 
   const handleExportRun = async (runId: string) => {
     try {
@@ -197,40 +166,29 @@ export default memo(function RunHistory() {
       </div>
 
       <SheetBody className="divide-y divide-border-subtle">
-        {filteredRuns.map((entry, i) => {
-          const { data } = entry;
-          const id = entry.type === "memory" ? entry.data.run_id : entry.data.id;
-          return (
-            <div key={`${id}-${i}`} data-run={id} className="px-4 py-3">
-              <div className="flex items-center justify-between gap-3">
-                <span className="min-w-0 truncate text-sm font-medium text-foreground">{data.pipeline_name}</span>
-                <span className="flex shrink-0 items-center gap-2">
-                  {entry.type === "persisted" && entry.data.resumed_from && <Badge>resumed</Badge>}
-                  <Status status={data.status} />
-                </span>
-              </div>
-              <div className="mt-1 flex min-h-6 items-center gap-2.5 text-2xs whitespace-nowrap text-subtle tabular-nums">
-                {entry.type === "memory" ? (
-                  <MemoryDetails run={entry.data} />
-                ) : (
-                  <>
-                    <span>{formatTime(entry.data.started_at)}</span>
-                    {entry.data.finished_at && <span>{formatDuration(entry.data.started_at, entry.data.finished_at)}</span>}
-                  </>
-                )}
-                <span className="min-w-0 truncate font-mono" title={id}>{id}</span>
-                <span className="ml-auto flex shrink-0 gap-1">
-                  {canResume(data.status) && !running && (
-                    <Button size="xs" onClick={() => handleResume(id)}>Resume</Button>
-                  )}
-                  {entry.type === "persisted" && (
-                    <Button variant="ghost" size="xs" onClick={() => handleExportRun(id)}>Export</Button>
-                  )}
-                </span>
-              </div>
+        {filteredRuns.map(({ id, name, status, row, run }) => (
+          <div key={id} data-run={id} className="px-4 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate text-sm font-medium text-foreground">{name}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                {row?.resumed_from && <Badge>resumed</Badge>}
+                <Status status={status} />
+              </span>
             </div>
-          );
-        })}
+            <div className="mt-1 flex min-h-6 items-center gap-2.5 text-2xs whitespace-nowrap text-subtle tabular-nums">
+              {row && <span>{formatMoment(row.started_at)}</span>}
+              {row?.finished_at && <span>{formatDuration(row.started_at, row.finished_at)}</span>}
+              {run && <MemoryDetails run={run} />}
+              {row?.failed_step && <span className="min-w-0 truncate">stopped at “{row.failed_step}”</span>}
+              <span className="min-w-0 truncate font-mono" title={id}>{id}</span>
+              <span className="ml-auto flex shrink-0 gap-1">
+                {canResume(status) && !running && <Button size="xs" onClick={() => void resume(id)}>Resume</Button>}
+                {row && <Button variant="ghost" size="xs" onClick={() => handleExportRun(id)}>Export</Button>}
+              </span>
+            </div>
+          </div>
+        ))}
+        {filteredRuns.length === 0 && <p className="px-4 py-6 text-center text-xs text-subtle">No run matches these filters.</p>}
       </SheetBody>
     </div>
   );

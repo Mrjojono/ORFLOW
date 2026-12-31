@@ -39,6 +39,15 @@ export function formatMs(ms: number): string {
   return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
 }
 
+/** "14:32" today, "31 Dec, 14:32" before. */
+export function formatMoment(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (at.toDateString() === new Date().toDateString()) return time;
+  return `${at.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+}
+
 export function formatElapsed(startedAt: string): string {
   try {
     const start = new Date(startedAt).getTime();
@@ -49,4 +58,9 @@ export function formatElapsed(startedAt: string): string {
   } catch {
     return "";
   }
+}
+
+/** Two decimals, four for less than a cent. */
+export function formatCost(cost: number): string {
+  return `$${cost.toFixed(cost > 0 && cost < 0.01 ? 4 : 2)}`;
 }

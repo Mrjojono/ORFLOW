@@ -74,7 +74,7 @@ export default function NodePalette({ onAutoLayout }: NodePaletteProps) {
 
       {/* Visible palette */}
       <div
-        className="absolute bottom-3 left-3 z-10 overflow-hidden rounded-lg border border-border bg-elevated p-1"
+        className="absolute bottom-3 left-3 z-10 max-h-[calc(100%-1.5rem)] overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-elevated p-1"
         onMouseEnter={() => setExpanded(true)}
         onMouseLeave={() => { setExpanded(false); setAdvancedExpanded(false); }}
       >

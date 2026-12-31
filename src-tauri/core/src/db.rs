@@ -23,6 +23,8 @@ pub struct RunRow {
     pub trigger_input: Option<String>,
     pub resumed_from: Option<String>,
     pub failed_node_id: Option<String>,
+    /// Name of that step.
+    pub failed_step: Option<String>,
     pub pipeline_hash: Option<String>,
 }
 
@@ -298,43 +300,11 @@ pub async fn update_run_status(
     Ok(())
 }
 
-pub async fn list_runs(pool: &SqlitePool, limit: u32) -> Result<Vec<RunRow>, String> {
-    let rows = sqlx::query(
-        "SELECT id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id, pipeline_hash
-         FROM runs ORDER BY started_at DESC LIMIT ?",
-    )
-    .bind(limit)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("list_runs failed: {}", e))?;
+const RUN_COLUMNS: &str = "id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id, pipeline_hash,
+    (SELECT node_name FROM run_steps WHERE run_id = runs.id AND node_id = runs.failed_node_id LIMIT 1) AS failed_step";
 
-    Ok(rows
-        .iter()
-        .map(|r| RunRow {
-            id: r.get("id"),
-            pipeline_name: r.get("pipeline_name"),
-            started_at: r.get("started_at"),
-            finished_at: r.get("finished_at"),
-            status: r.get("status"),
-            trigger_input: r.get("trigger_input"),
-            resumed_from: r.get("resumed_from"),
-            failed_node_id: r.get("failed_node_id"),
-            pipeline_hash: r.get("pipeline_hash"),
-        })
-        .collect())
-}
-
-pub async fn get_run(pool: &SqlitePool, run_id: &str) -> Result<Option<RunRow>, String> {
-    let row = sqlx::query(
-        "SELECT id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id, pipeline_hash
-         FROM runs WHERE id = ?",
-    )
-    .bind(run_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| format!("get_run failed: {}", e))?;
-
-    Ok(row.map(|r| RunRow {
+fn run_row(r: &sqlx::sqlite::SqliteRow) -> RunRow {
+    RunRow {
         id: r.get("id"),
         pipeline_name: r.get("pipeline_name"),
         started_at: r.get("started_at"),
@@ -343,8 +313,25 @@ pub async fn get_run(pool: &SqlitePool, run_id: &str) -> Result<Option<RunRow>, 
         trigger_input: r.get("trigger_input"),
         resumed_from: r.get("resumed_from"),
         failed_node_id: r.get("failed_node_id"),
+        failed_step: r.get("failed_step"),
         pipeline_hash: r.get("pipeline_hash"),
-    }))
+    }
+}
+
+/// The latest runs of a project. Those made before projects were recorded belong to all.
+pub async fn list_runs(pool: &SqlitePool, project_path: &str, limit: u32) -> Result<Vec<RunRow>, String> {
+    let query = format!(
+        "SELECT {} FROM runs WHERE project_path = ? OR project_path IS NULL ORDER BY started_at DESC LIMIT ?",
+        RUN_COLUMNS
+    );
+    let rows = sqlx::query(&query).bind(project_path).bind(limit).fetch_all(pool).await;
+    Ok(rows.map_err(|e| format!("list_runs failed: {}", e))?.iter().map(run_row).collect())
+}
+
+pub async fn get_run(pool: &SqlitePool, run_id: &str) -> Result<Option<RunRow>, String> {
+    let query = format!("SELECT {} FROM runs WHERE id = ?", RUN_COLUMNS);
+    let row = sqlx::query(&query).bind(run_id).fetch_optional(pool).await;
+    Ok(row.map_err(|e| format!("get_run failed: {}", e))?.as_ref().map(run_row))
 }
 
 // --- Step persistence ---
