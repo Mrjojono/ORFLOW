@@ -2,7 +2,7 @@
 
 Liste complète des tâches prévues. Plan validé le 31 décembre 2026. Chaque sprint attend ton accord avant de démarrer.
 
-**Avancement :** sprints 0, 1 et 2 fusionnés dans `main` (PR 1 à 3, vérifications GitHub réussies sous Linux, Windows et macOS). Sprint 3 terminé sur la branche `sprint-3/securite`, en attente de relecture et de fusion. Sprint 4 : reprise du style (4.1) commencée sur `sprint-4/style`.
+**Avancement :** sprints 0 à 3 fusionnés dans `main` (PR 1 à 4, vérifications GitHub réussies sous Linux, Windows et macOS). Sprint 4 : reprise du style (4.1) terminée sur `sprint-4/style`, en attente d'avis ; restent la navigation (4.2) et le canvas (4.3). Sprint 5, sur `sprint-5/noyau` : 5.1.1, 5.2.1 et 5.2.2 faits côté moteur, avec un planificateur qui démarre chaque étape dès que ce qu'il lui faut est prêt. Restent les tests de processus sous Windows et macOS (5.1.2), la conversion du format (5.1.3) et la partie interface (formulaires générés 5.2.3, ports 5.2.5), qui attend le nouveau style : le nœud « wait » n'est donc pas encore proposé à l'écran.
 
 ## Méthode
 
