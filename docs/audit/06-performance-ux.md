@@ -10,11 +10,11 @@
 | Tests Rust d'origine | 41 sur 41 | Exécuté |
 | Script principal | 687 Ko (207 Ko compressé), un seul bloc | Exécuté |
 | Feuille de style | 81 Ko (13,5 Ko compressé) | Exécuté |
-| Démarrage du backend (données créées, base prête) | environ 0,35 s | Exécuté, version release, une mesure |
-| Mémoire au repos | environ 200 Mo (106 application, 76 + 21 WebKit) | Exécuté, **valeur basse** : page restée blanche |
-| Temps jusqu'à l'affichage | **Non mesuré** | Voir ci-dessous |
+| Ouverture de la fenêtre | 1,6 s | Exécuté sur la session réelle, version de développement, une mesure |
+| Interface affichée | 2,9 s | Idem |
+| Mémoire au repos | environ 305 Mo (127 application, 157 + 21 WebKit) | Idem, projet ouvert sans workflow |
 
-**Limite importante.** L'application a été lancée sur un écran virtuel, avec un dossier personnel vide et sans réseau. Le backend a démarré, mais la fenêtre est restée blanche. La cause n'est pas déterminée : probablement l'environnement virtuel, sans que ce soit prouvé. **L'application réelle n'a donc pas été vue fonctionner à l'écran** ; c'est la première tâche du sprint 0 (0.1.4). Le canvas a, lui, été rendu et mesuré dans Chromium.
+**Mise à jour (sprint 0).** Pendant l'audit, la fenêtre était restée blanche sur un écran virtuel. Lancée sur la session réelle, l'application s'affiche normalement : le défaut venait de l'environnement de test. La version de développement est plus lente que celle qui sera distribuée.
 
 L'ouverture d'un workflow de 100 nœuds prend environ 0,2 s, et 0,85 s pour 500, dans Chromium, disposition déjà calculée.
 
@@ -46,6 +46,9 @@ Le passage à dark-n8n demande donc de vrais composants, pas un simple changemen
 
 ### U6 — États d'interface irréguliers (moyenne) [Lu]
 Plusieurs erreurs sont avalées : création de pipeline (`pipelineStore.ts`, `catch { // ignore }`), projets récents, réglages. Trois confirmations utilisent la fenêtre système `confirm()`.
+
+### U9 — « No pipelines yet » alors qu'il y en a (moyenne) [Exécuté]
+À l'ouverture d'un projet contenant un workflow, l'écran central annonce qu'il n'y en a aucun. `Canvas.tsx:833` lit la liste une seule fois, sans s'y abonner, avant qu'elle soit chargée. Trouvé au lancement réel (sprint 0), corrigé en 1.2.6.
 
 ### U7 — Modifications de nœud faciles à perdre (moyenne) [Lu]
 Il faut cliquer sur « Apply Changes », puis sauvegarder. Changer de nœud entre les deux abandonne la saisie.

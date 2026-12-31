@@ -75,7 +75,7 @@ L'ordonnanceur, le schéma SQLite, les secrets, la transmission de données aux 
 | `vite`, `vitest` et leurs dépendances | 7.3.1, 4.0.18 | 13 alertes, développement seulement ; correctifs mineurs disponibles |
 | `@xyflow/react` | 12.10 | Une version 13 existe : à évaluer, pas dans l'immédiat |
 | `@dagrejs/dagre`, `marked` | 2.0, 17.0 | Versions majeures disponibles ; `marked` n'assainit pas le HTML |
-| Dépendances Rust | — | Non auditées, prévu en 0.2.1 |
+| `sqlx` | 0.8.6 | Embarque un SQLite à mettre à jour, tâche 6.1.5 |
 
 ## Ordre d'intervention
 1. **Données** (D1–D4) : sinon on perd aussi notre propre travail de test.
@@ -87,8 +87,7 @@ Les tâches sont dans [09-sprint-plan.md](09-sprint-plan.md).
 
 ## Limites de cet audit
 - Aucun appel au vrai CLI Claude, donc aucune vérification de la qualité ni du coût réels.
-- L'application réelle a démarré mais sa fenêtre est restée blanche sur l'écran virtuel ; son affichage reste à vérifier (0.1.4).
 - Aucun test sous Windows ou macOS.
 - Performance du canvas mesurée dans Chromium, pas dans WebKitGTK.
 - S3 et M9 établis par lecture, sans démonstration.
-- Dépendances Rust non analysées.
+- Dépendances Rust analysées après coup, au sprint 0 (voir S10).

@@ -63,7 +63,9 @@ Limite à assumer : une liste de motifs dangereux aide contre les accidents, **p
 Le bouton prépare une issue sur `github.com/anthropics/agent-flow` avec jusqu'à 3 000 caractères de journal (`errorReporter.ts:41`). Ce n'est pas le dépôt du projet, et les logs peuvent contenir des chemins ou des données privées. Rien n'est publié tant que l'utilisateur ne valide pas la page.
 
 ### S10 — Dépendances [Exécuté]
-`npm audit` : 13 alertes (2 critiques, 6 élevées, 3 moyennes, 2 faibles), toutes dans les outils de développement ; **0 en production**. Un correctif existe pour toutes. Les dépendances Rust n'ont **pas** été analysées (`cargo-audit` absent).
+`npm audit` : 13 alertes (2 critiques, 6 élevées, 3 moyennes, 2 faibles), toutes dans les outils de développement ; **0 en production**. Un correctif existe pour toutes. 
+
+**Mise à jour (sprint 0) :** les alertes npm sont corrigées (0 restante). L'analyse Rust, faite ensuite, a trouvé 16 alertes ; 14 sont corrigées. Les deux autres sont acceptées et justifiées dans `src-tauri/.cargo/audit.toml` : `rsa`, non compilée, et la version de SQLite, qui demande une version majeure de `sqlx` (tâche 6.1.5).
 
 ### Autres points
 - Les instructions sont passées en argument ; un texte commençant par `-` pourrait être lu comme une option (moyenne) [Hypothèse].

@@ -1,6 +1,8 @@
 # 09 — Plan de sprints
 
-Liste complète des tâches prévues. **Rien n'est commencé** : chaque sprint attend ta validation.
+Liste complète des tâches prévues. Plan validé le 31 décembre 2026. Chaque sprint attend ton accord avant de démarrer.
+
+**Avancement :** sprint 0 terminé en local ; reste 0.1.1, la création du fork sur GitHub.
 
 ## Méthode
 
@@ -68,6 +70,7 @@ flowchart LR
 | 1.2.3 | Détecter une modification externe et proposer recharger, garder ou comparer | D9 | P1 | M |
 | 1.2.4 | Nettoyer les références d'enfants supprimés et les signaler | C6 | P1 | S |
 | 1.2.5 | Tests de sauvegarde et rechargement avec accents, emoji et noms longs | D1 | P0 | S |
+| 1.2.6 | Afficher les workflows existants à l'ouverture d'un projet | U9 | P1 | S |
 
 **Sortie :** D1 à D4 corrigés, vérifiés dans l'application.
 
@@ -126,8 +129,8 @@ flowchart LR
 **Itération 4.1 — Design system**
 | ID | Tâche | Réf. | P | T |
 |---|---|---|---|---|
-| 4.1.1 | Proposer deux ou trois directions visuelles, tu en choisis une | — | P0 | M |
-| 4.1.2 | Variables de couleurs, espacements, typographie ; accent vert distinct du vert « succès » | U5 | P0 | M |
+| 4.1.1 | Proposer deux ou trois maquettes avec les [couleurs de n8n](../design/palette-n8n.md), tu en choisis une | — | P0 | M |
+| 4.1.2 | Variables de couleurs (palette n8n), espacements, typographie ; vert réservé au succès | U5 | P0 | M |
 | 4.1.3 | Composants de base : bouton, champ, onglet, tableau, dialogue, badge d'état | U5 | P0 | L |
 | 4.1.4 | États vide, chargement et erreur communs | U6 | P1 | M |
 
@@ -183,6 +186,7 @@ flowchart LR
 | 6.1.2 | Schéma cible : projets, instantanés, événements, approbations | D5, D8 | P0 | L |
 | 6.1.3 | Reprise des anciennes exécutions dans « Non classé » | D5 | P0 | S |
 | 6.1.4 | Cache et coûts séparés par projet | D5 | P0 | S |
+| 6.1.5 | Passer à une version de `sqlx` avec un SQLite à jour | S10 | P1 | M |
 
 **Itération 6.2 — Exécutions**
 | ID | Tâche | Réf. | P | T |
