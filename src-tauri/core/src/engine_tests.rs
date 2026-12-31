@@ -14,7 +14,7 @@ fn node(id: &str, ty: &str, ins: &str) -> PipelineNode {
         id: id.into(), name: id.into(), node_type: ty.into(), instructions: ins.into(),
         agent: None, inputs: vec![], outputs: vec![], retry: None, timeout: None,
         children: None, pipeline_ref: None, requires_tools: vec![], model: None, cache: false,
-        loop_separator: None, max_iterations: None, loop_timeout: None, loop_model: None,
+        loop_separator: None, max_iterations: None, loop_timeout: None, loop_model: None, config: Default::default(),
         position: Position { x: 0.0, y: 0.0 },
     }
 }

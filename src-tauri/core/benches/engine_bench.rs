@@ -2,7 +2,7 @@ use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criteri
 use std::collections::HashMap;
 
 use agentflow_core::graph::{build_execution_order, find_back_edges, should_execute_edge};
-use agentflow_core::runner::split_items;
+use agentflow_core::nodes::split_items;
 use agentflow_core::engine::{
     hash_instructions, hash_pipeline, parse_cost_from_stderr, parse_structured_outputs,
     NodeStatus,
@@ -32,7 +32,7 @@ fn make_node(id: &str, name: &str) -> PipelineNode {
         loop_separator: None,
         max_iterations: None,
         loop_timeout: None,
-        loop_model: None,
+        loop_model: None, config: Default::default(),
         position: Position { x: 0.0, y: 0.0 },
     }
 }

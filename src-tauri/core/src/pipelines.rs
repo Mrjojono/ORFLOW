@@ -1,6 +1,6 @@
 use crate::engine::NodeStatus;
 use crate::shell::{self, Place, Reference};
-use crate::{files, process, projects, text};
+use crate::{files, nodes, process, projects, text};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -58,7 +58,17 @@ pub struct PipelineNode {
     pub loop_timeout: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_model: Option<String>,
+    /// Settings of the kinds of nodes that have their own. See `nodes::Field`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub config: BTreeMap<String, serde_json::Value>,
     pub position: Position,
+}
+
+impl PipelineNode {
+    /// Every text that may mention a variable, a result or a secret.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.instructions.as_str()).chain(self.config.values().filter_map(|v| v.as_str()))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -400,7 +410,7 @@ The JSON must match this exact schema:
     {
       "id": "node-1",
       "name": "string — human-readable step name",
-      "type": "ai-task | shell | git | parallel | approval-gate | sub-pipeline",
+      "type": "TYPES",
       "instructions": "string — what this node should do (shell command for shell/git, prompt for ai-task)",
       "agent": null,
       "inputs": [],
@@ -438,13 +448,7 @@ Field details:
 - "max_cost_usd": null OR number — budget limit; pipeline stops if total cost exceeds this.
 
 Node types:
-- "shell": Run a shell command. Put the command in "instructions".
-- "ai-task": Ask Claude to perform a task. Put the prompt in "instructions".
-- "git": Run a git command. Put the command in "instructions" (e.g., "git add . && git commit -m 'message'").
-- "parallel": A group node whose "children" array lists node IDs that run concurrently.
-- "approval-gate": Pauses for human approval before continuing.
-- "sub-pipeline": Calls another pipeline by name via "pipeline_ref".
-
+KINDS
 Rules:
 - Node IDs: "node-1", "node-2", etc.
 - Edge IDs: "edge-1", "edge-2", etc.
@@ -471,7 +475,11 @@ pub async fn generate_pipeline(
     // Claude reads the settings of the folder it works in, hooks included.
     projects::check_trusted(&project_path)?;
 
-    let full_prompt = format!("{}{}\"\n\nRespond with ONLY the JSON object.", PIPELINE_SCHEMA_PROMPT, prompt);
+    let known: Vec<_> = nodes::all().iter().map(|k| k.manifest()).filter(|m| !m.how_to_use.is_empty()).collect();
+    let types: Vec<_> = known.iter().map(|m| m.kind).collect();
+    let kinds: String = known.iter().map(|m| format!("- \"{}\": {}\n", m.kind, m.how_to_use)).collect();
+    let schema = PIPELINE_SCHEMA_PROMPT.replace("TYPES", &types.join(" | ")).replace("KINDS\n", &kinds);
+    let full_prompt = format!("{}{}\"\n\nRespond with ONLY the JSON object.", schema, prompt);
 
     let mut command = Command::new(&cli_path);
     command.arg("--print").args(projects::policy(&project_path)?.claude_args()).current_dir(&project_path);
@@ -554,7 +562,7 @@ pub fn modernize_pipeline(mut pipeline: Pipeline) -> Modernized {
             variables.push(Reference { text, var: key.clone(), value: value.clone(), is_data: false });
         }
     }
-    for node in pipeline.nodes.iter_mut().filter(|n| matches!(n.node_type.as_str(), "shell" | "git")) {
+    for node in pipeline.nodes.iter_mut().filter(|n| nodes::find(&n.node_type).is_some_and(|k| k.manifest().commands)) {
         let mut references = variables.clone();
         for start in ["{output.", "{input."] {
             references.extend(names_after(&node.instructions, start).map(|name| Reference {
@@ -639,15 +647,7 @@ fn generate_agent_markdown(pipeline: &Pipeline) -> String {
 
     // Build execution order from edges
     for (i, node) in pipeline.nodes.iter().enumerate() {
-        let type_label = match node.node_type.as_str() {
-            "ai-task" => "AI Task",
-            "shell" => "Shell Command",
-            "git" => "Git Operation",
-            "parallel" => "Parallel Group",
-            "approval-gate" => "Approval Gate",
-            "sub-pipeline" => "Sub-pipeline",
-            _ => &node.node_type,
-        };
+        let type_label = nodes::find(&node.node_type).map_or(node.node_type.as_str(), |k| k.manifest().label);
 
         md.push_str(&format!(
             "### Step {}: {} ({})\n\n",

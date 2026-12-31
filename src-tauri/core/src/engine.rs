@@ -2,11 +2,12 @@
 
 use crate::pipelines::{read_project_pipelines, Pipeline, PipelineNode};
 use crate::runner::{self, PriorStep, Run};
+use crate::nodes::{self, Role};
 use crate::{db, graph, projects, secrets};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -97,104 +98,6 @@ pub struct Engine {
     pub pool: SqlitePool,
     events: Arc<dyn Events>,
     active: ActiveRunHandle,
-}
-
-#[derive(Debug, Deserialize)]
-struct McpConfig {
-    #[serde(default, rename = "mcpServers")]
-    mcp_servers: HashMap<String, serde_json::Value>,
-}
-
-fn read_available_mcp_tools(project_path: &str) -> HashSet<String> {
-    let mut tools = HashSet::new();
-
-    // Read global ~/.claude/mcp.json
-    if let Ok(home) = std::env::var("HOME") {
-        let global_path = std::path::Path::new(&home).join(".claude").join("mcp.json");
-        if let Ok(content) = std::fs::read_to_string(&global_path) {
-            if let Ok(config) = serde_json::from_str::<McpConfig>(&content) {
-                tools.extend(config.mcp_servers.keys().cloned());
-            }
-        }
-    }
-
-    // Read project-level .mcp.json
-    let project_mcp = std::path::Path::new(project_path).join(".mcp.json");
-    if let Ok(content) = std::fs::read_to_string(&project_mcp) {
-        if let Ok(config) = serde_json::from_str::<McpConfig>(&content) {
-            tools.extend(config.mcp_servers.keys().cloned());
-        }
-    }
-
-    tools
-}
-
-fn validate_sub_pipeline_refs(pipeline: &Pipeline) -> Result<(), String> {
-    let mut errors: Vec<String> = Vec::new();
-    for node in &pipeline.nodes {
-        if node.node_type == "sub-pipeline" {
-            match &node.pipeline_ref {
-                None => {
-                    errors.push(format!(
-                        "  Node \"{}\": no pipeline selected",
-                        node.name
-                    ));
-                }
-                Some(r) if r.is_empty() => {
-                    errors.push(format!(
-                        "  Node \"{}\": no pipeline selected",
-                        node.name
-                    ));
-                }
-                _ => {}
-            }
-        }
-    }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "Unconfigured sub-pipeline nodes:\n{}",
-            errors.join("\n")
-        ))
-    }
-}
-
-fn validate_required_tools(pipeline: &Pipeline, project_path: &str) -> Result<(), String> {
-    // Collect all requires_tools from ai-task nodes only
-    let requirements: Vec<(&str, &str)> = pipeline
-        .nodes
-        .iter()
-        .filter(|n| n.node_type == "ai-task" && !n.requires_tools.is_empty())
-        .flat_map(|n| {
-            n.requires_tools
-                .iter()
-                .map(move |t| (n.name.as_str(), t.as_str()))
-        })
-        .collect();
-
-    // Short-circuit if no requirements exist (no file reads)
-    if requirements.is_empty() {
-        return Ok(());
-    }
-
-    let available = read_available_mcp_tools(project_path);
-
-    let mut missing: Vec<String> = Vec::new();
-    for (node_name, tool) in &requirements {
-        if !available.contains(*tool) {
-            missing.push(format!("  Node \"{}\": missing [{}]", node_name, tool));
-        }
-    }
-
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "Missing MCP tools detected. Pipeline cannot run until these are configured:\n{}",
-            missing.join("\n")
-        ))
-    }
 }
 
 pub fn hash_instructions(instructions: &str) -> String {
@@ -391,8 +294,7 @@ impl Engine {
     ) -> Result<String, String> {
         let Request { pipeline, inputs, cli_path, project_path } = request;
         projects::check_trusted(&project_path)?;
-        validate_sub_pipeline_refs(&pipeline)?;
-        validate_required_tools(&pipeline, &project_path)?;
+        nodes::check(&pipeline, &project_path)?;
         graph::group_parents(&pipeline)?;
 
         let run_id = format!("run-{}", chrono::Utc::now().timestamp_millis());
@@ -445,7 +347,11 @@ impl Engine {
         };
         tokio::spawn(async move {
             // The system may ask to unlock the keychain: only when it is needed.
-            let uses_secrets = |n: &PipelineNode| n.node_type == "sub-pipeline" || !secrets::used_in(&n.instructions).is_empty();
+            let uses_secrets = |n: &PipelineNode| {
+                // Another pipeline: what it uses is only known once it is read.
+                let is_other = nodes::is(n, Role::Group) && n.children.is_none();
+                is_other || n.texts().any(|text| !secrets::used_in(text).is_empty())
+            };
             if pipeline.nodes.iter().any(uses_secrets) {
                 let loading = secrets::Secrets::load(run.project_path.clone());
                 tokio::select! {
@@ -601,8 +507,9 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline) -> Result<RunE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use crate::graph::{build_execution_order, find_back_edges, should_execute_edge};
-    use crate::runner::split_items;
+    use crate::nodes::split_items;
     use crate::pipelines::{Pipeline, PipelineEdge, PipelineNode, Position};
 
     fn make_node(id: &str, name: &str) -> PipelineNode {
@@ -624,7 +531,7 @@ mod tests {
             loop_separator: None,
             max_iterations: None,
             loop_timeout: None,
-            loop_model: None,
+            loop_model: None, config: Default::default(),
             position: Position { x: 0.0, y: 0.0 },
         }
     }
@@ -1016,7 +923,7 @@ mod tests {
             default_model: None,
             max_cost_usd: None,
         };
-        assert!(validate_sub_pipeline_refs(&p).is_ok());
+        assert!(nodes::check(&p, "").is_ok());
     }
 
     #[test]
@@ -1036,7 +943,7 @@ mod tests {
             default_model: None,
             max_cost_usd: None,
         };
-        assert!(validate_sub_pipeline_refs(&p).is_err());
+        assert!(nodes::check(&p, "").is_err());
     }
 
     // --- shared_session deserialization ---

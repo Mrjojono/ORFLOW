@@ -5,6 +5,7 @@
 //! outside is therefore seen, at the outer level, as a link with its group.
 
 use crate::engine::{to_env_var_name, NodeStatus};
+use crate::nodes::{self, Role};
 use crate::pipelines::{Pipeline, PipelineNode};
 use std::collections::{HashMap, HashSet};
 
@@ -43,7 +44,7 @@ pub fn should_execute_edge(condition: &Option<String>, status: &NodeStatus) -> b
 pub fn group_parents(pipeline: &Pipeline) -> Result<HashMap<String, String>, String> {
     let ids: HashSet<&str> = pipeline.nodes.iter().map(|n| n.id.as_str()).collect();
     let mut parents: HashMap<String, String> = HashMap::new();
-    for group in pipeline.nodes.iter().filter(|n| matches!(n.node_type.as_str(), "parallel" | "loop")) {
+    for group in pipeline.nodes.iter().filter(|n| nodes::find(&n.node_type).is_some_and(|k| k.manifest().has_children)) {
         for child in group.children.iter().flatten() {
             if *child != group.id && ids.contains(child.as_str()) {
                 parents.entry(child.clone()).or_insert_with(|| group.id.clone());
@@ -150,14 +151,15 @@ pub fn names_given(node: &PipelineNode) -> Vec<String> {
 
 /// Every name the text of this step uses for a result: `{output.name}` and `$NAME`.
 fn names_used(node: &PipelineNode) -> HashSet<String> {
-    let text = &node.instructions;
     let mut names: HashSet<String> = node.inputs.iter().cloned().collect();
-    names.extend(text.split("{output.").skip(1).filter_map(|rest| Some(rest.split_once('}')?.0.to_string())));
-    names.extend(text.split('$').skip(1).filter_map(|rest| {
-        let rest = rest.strip_prefix('{').unwrap_or(rest);
-        let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
-        (end > 0).then(|| format!("${}", &rest[..end]))
-    }));
+    for text in node.texts() {
+        names.extend(text.split("{output.").skip(1).filter_map(|rest| Some(rest.split_once('}')?.0.to_string())));
+        names.extend(text.split('$').skip(1).filter_map(|rest| {
+            let rest = rest.strip_prefix('{').unwrap_or(rest);
+            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
+            (end > 0).then(|| format!("${}", &rest[..end]))
+        }));
+    }
     names
 }
 
@@ -222,7 +224,7 @@ impl Plan {
             Some(at.to_string())
         };
         let inside: Vec<(&PipelineNode, String)> =
-            pipeline.nodes.iter().filter(|n| n.node_type != "comment").filter_map(|n| Some((n, owner(&n.id)?))).collect();
+            pipeline.nodes.iter().filter(|n| !nodes::is(n, Role::Note)).filter_map(|n| Some((n, owner(&n.id)?))).collect();
         let mut givers: HashMap<String, Vec<&String>> = HashMap::new();
         for (node, source) in &inside {
             for name in names_given(node) {

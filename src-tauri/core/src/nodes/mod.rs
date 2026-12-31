@@ -1,0 +1,226 @@
+//! The kinds of nodes. Each one describes itself and does its own work: the engine and the
+//! interface know none of them by name.
+//!
+//! To add one: write its file here, and add it to `all`.
+
+mod ai_task;
+mod approval;
+mod comment;
+mod parallel;
+mod repeat;
+mod shell;
+mod sub_pipeline;
+mod wait;
+
+pub use repeat::split_items;
+
+use crate::pipelines::{Pipeline, PipelineNode};
+use crate::process::Outcome;
+use crate::step::Step;
+use serde::Serialize;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::OnceLock;
+
+pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+pub trait NodeKind: Send + Sync {
+    fn manifest(&self) -> &Manifest;
+
+    /// Is this node ready to run? Asked before a run starts.
+    fn check(&self, _node: &PipelineNode, _project_path: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// What the step has to do. If it is the same as in a previous run, its result is too.
+    fn task(&self, step: &Step) -> String {
+        step.text()
+    }
+
+    /// Do the work, once. The engine takes care of the rest: attempts, state, history, cost.
+    fn run<'a>(&'a self, step: &'a Step) -> Boxed<'a, Outcome>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Does something by itself.
+    Step,
+    /// Runs other steps.
+    Group,
+    /// Does nothing.
+    Note,
+}
+
+/// Everything there is to know about a kind of node, for the engine and for the interface.
+#[derive(Debug, Clone, Serialize)]
+pub struct Manifest {
+    /// Its name in the files. Never change it.
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    /// The same for the simple mode.
+    pub friendly_label: &'static str,
+    pub friendly_description: &'static str,
+    pub icon: &'static str,
+    pub advanced: bool,
+    pub role: Role,
+    pub has_children: bool,
+    /// Uses a model: it has a cost, a conversation, and its result can be kept.
+    pub ai: bool,
+    /// Its instructions are a command.
+    pub commands: bool,
+    /// Trying again after a failure makes sense.
+    pub retries: bool,
+    /// Its result is the answer of the user.
+    pub asks: bool,
+    pub fields: Vec<Field>,
+    /// For the AI that writes pipelines. Empty: it does not use this kind.
+    #[serde(skip)]
+    pub how_to_use: &'static str,
+}
+
+impl Manifest {
+    fn new(kind: &'static str) -> Self {
+        Self {
+            kind,
+            label: kind,
+            description: "",
+            friendly_label: kind,
+            friendly_description: "",
+            icon: kind,
+            advanced: false,
+            role: Role::Step,
+            has_children: false,
+            ai: false,
+            commands: false,
+            retries: false,
+            asks: false,
+            fields: Vec::new(),
+            how_to_use: "",
+        }
+    }
+}
+
+/// A setting that the interface lets the user change.
+#[derive(Debug, Clone, Serialize)]
+pub struct Field {
+    /// Property of the node in its file: `instructions`, or `config.<name>` for a new one.
+    pub key: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub placeholder: &'static str,
+    pub input: Input,
+    pub required: bool,
+    pub advanced: bool,
+}
+
+impl Field {
+    fn new(key: &'static str, label: &'static str, input: Input) -> Self {
+        Self { key, label, help: "", placeholder: "", input, required: false, advanced: false }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Input {
+    Text,
+    Code,
+    Number { min: f64, max: f64 },
+    Switch,
+    /// Several short texts.
+    List,
+    Separator,
+    Agent,
+    Model,
+    Pipeline,
+    /// Other steps of the pipeline.
+    Steps,
+}
+
+pub fn all() -> &'static [Box<dyn NodeKind>] {
+    static ALL: OnceLock<Vec<Box<dyn NodeKind>>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        vec![
+            Box::new(ai_task::ai_task()),
+            Box::new(shell::shell()),
+            Box::new(shell::git()),
+            Box::new(parallel::parallel()),
+            Box::new(repeat::repeat()),
+            Box::new(approval::approval()),
+            Box::new(sub_pipeline::sub_pipeline()),
+            Box::new(wait::wait()),
+            Box::new(comment::comment()),
+            #[cfg(test)]
+            Box::new(tests::Crash(Manifest::new("crash"))),
+        ]
+    })
+}
+
+pub fn find(kind: &str) -> Option<&'static dyn NodeKind> {
+    all().iter().map(Box::as_ref).find(|k| k.manifest().kind == kind)
+}
+
+pub fn is(node: &PipelineNode, role: Role) -> bool {
+    find(&node.node_type).is_some_and(|k| k.manifest().role == role)
+}
+
+pub fn unknown(kind: &str) -> String {
+    format!("this version of AgentFlow does not know the step type '{}'", kind)
+}
+
+/// Can this pipeline run? Every problem at once.
+pub fn check(pipeline: &Pipeline, project_path: &str) -> Result<(), String> {
+    let problem = |node: &PipelineNode| {
+        let checked = match find(&node.node_type) {
+            Some(kind) => kind.check(node, project_path),
+            None => Err(unknown(&node.node_type)),
+        };
+        checked.err().map(|why| format!("  \"{}\": {}", node.name, why))
+    };
+    let problems: Vec<String> = pipeline.nodes.iter().filter_map(problem).collect();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("This pipeline cannot run yet:\n{}", problems.join("\n")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bug in the code of a node.
+    pub struct Crash(pub Manifest);
+    impl NodeKind for Crash {
+        fn manifest(&self) -> &Manifest {
+            &self.0
+        }
+        fn run<'a>(&'a self, _: &'a Step) -> Boxed<'a, Outcome> {
+            panic!("test of a bug in the engine")
+        }
+    }
+
+    #[test]
+    fn every_field_exists_in_the_files() {
+        let empty = serde_json::json!({"id": "a", "name": "a", "type": "x", "position": {"x": 0, "y": 0}});
+        for kind in all() {
+            let manifest = kind.manifest();
+            assert_eq!(all().iter().filter(|k| k.manifest().kind == manifest.kind).count(), 1);
+            for field in &manifest.fields {
+                if field.key.starts_with("config.") {
+                    continue;
+                }
+                let values = [serde_json::json!("1"), serde_json::json!(1), serde_json::json!(["1"]), serde_json::json!(true)];
+                let kept = values.iter().any(|value| {
+                    let mut node = empty.clone();
+                    node[field.key] = value.clone();
+                    let node: Result<PipelineNode, _> = serde_json::from_value(node);
+                    node.is_ok_and(|n| serde_json::to_value(n).unwrap()[field.key] == *value)
+                });
+                assert!(kept, "{}: {} is not a property of a node", manifest.kind, field.key);
+            }
+        }
+    }
+}

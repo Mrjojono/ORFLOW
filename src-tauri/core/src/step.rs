@@ -1,0 +1,431 @@
+//! What a kind of node can use to do its work: its texts, commands, questions, children.
+
+use crate::engine::{to_env_var_name, NodeStatus};
+use crate::graph;
+use crate::pipelines::PipelineNode;
+use crate::policy::Action;
+use crate::process::{self, cancelled, Outcome};
+use crate::projects;
+use crate::runner::{run_graph, Context, Done, Run, Scope, Session};
+use crate::secrets;
+use crate::shell::{self, Place, Reference};
+use crate::text;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::process::Command;
+
+/// Share of each previous result given to an AI step.
+const MAX_CONTEXT: usize = 4096;
+/// Linux refuses a variable of the environment over 128 KB, and 2 MB for all of them.
+const MAX_VALUE: usize = 120_000;
+const MAX_ENVIRONMENT: usize = 1_000_000;
+/// Command shown when asking for a confirmation.
+const MAX_PREVIEW: usize = 20_000;
+/// Would change how commands are found or started.
+const RESERVED: &[&str] = &[
+    "PATH", "HOME", "SHELL", "USER", "PWD", "IFS", "ENV", "BASH_ENV", "PS4", "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS",
+];
+
+/// A node about to run, or running.
+pub struct Step {
+    pub node: PipelineNode,
+    pub(crate) run: Arc<Run>,
+    pub(crate) scope: Arc<Scope>,
+    pub(crate) context: Context,
+    /// Claude conversation to continue.
+    pub(crate) session: Option<Session>,
+    /// For a group: what was done inside it.
+    pub(crate) inside: Mutex<Done>,
+}
+
+/// A command ready to run: its data is in the environment, not in its text.
+struct Script {
+    text: String,
+    environment: Vec<(String, String)>,
+}
+
+impl Step {
+    pub(crate) fn new(
+        run: Arc<Run>,
+        scope: Arc<Scope>,
+        node: PipelineNode,
+        context: Context,
+        session: Option<Session>,
+    ) -> Self {
+        Self { run, scope, node, context, session, inside: Default::default() }
+    }
+
+    pub fn project_path(&self) -> &str {
+        &self.run.project_path
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.run.is_cancelled()
+    }
+
+    /// Show a line in the log of this step. Secrets are hidden.
+    pub fn log(&self, line: impl AsRef<str>) {
+        self.run.log(&self.scope.shown_id(&self.node), line);
+    }
+
+    /// Time left, given the limits of the step and of what contains it.
+    pub fn limit(&self) -> Option<Duration> {
+        let remaining = self.context.deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        [self.node.timeout.map(Duration::from_secs), remaining].into_iter().flatten().min()
+    }
+
+    pub fn model(&self) -> Option<String> {
+        self.node.model.clone().or(self.context.default_model.clone())
+    }
+
+    /// A failure that trying again would not change.
+    pub fn refuse(&self, why: impl Into<String>) -> Outcome {
+        let why = why.into();
+        self.log(&why);
+        Outcome { is_final: true, ..Outcome::new(NodeStatus::Failed, why) }
+    }
+
+    // --- Its texts, with variables, inputs and previous results in place ---
+
+    pub fn text(&self) -> String {
+        self.fill(&self.node.instructions)
+    }
+
+    /// Do not run the result as a command: see `script`.
+    pub fn fill(&self, source: &str) -> String {
+        substitute(source, &self.scope, &self.context)
+    }
+
+    /// A setting of the node, `config.<key>` in its manifest.
+    pub fn setting(&self, key: &str) -> Option<String> {
+        match self.node.config.get(key)? {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(s) => Some(self.fill(s)),
+            other => Some(other.to_string()),
+        }
+    }
+
+    /// All of them, to tell if the step changed since a previous run.
+    pub(crate) fn settings(&self) -> String {
+        let pairs = self.node.config.keys().filter_map(|k| Some(format!("{}={}\n", k, self.setting(k)?)));
+        pairs.collect()
+    }
+
+    /// The text given to an AI, everything included.
+    pub fn prompt(&self) -> String {
+        prompt(&self.scope, &self.node, &self.context, self.session.as_ref())
+    }
+
+    // --- Commands ---
+
+    /// The instructions as a bash command, once the rules of the project and the user agree.
+    pub async fn script(&self) -> Result<Command, Outcome> {
+        let Script { text, environment } = self.allowed_script().await?;
+        let mut command = Command::new("bash");
+        command.arg("-c").arg(text).envs(environment);
+        Ok(command)
+    }
+
+    /// Run a command in the project, showing what it says. `claude`: it speaks `stream-json`.
+    pub async fn execute(&self, mut command: Command, input: Option<String>, claude: bool) -> Outcome {
+        command.current_dir(&self.run.project_path);
+        let (run, shown) = (self.run.clone(), self.scope.shown_id(&self.node));
+        let log = move |lines: Vec<String>| {
+            run.show_lines(&shown, lines.iter().map(|l| run.secrets.hide(l)).collect());
+        };
+        process::run(command, input, claude, self.limit(), &self.run.cancel, log).await
+    }
+
+    /// Prepare a command and make sure that it may run: rules of the project, then the user.
+    async fn allowed_script(&self) -> Result<Script, Outcome> {
+        let Self { run, scope, node, context, .. } = self;
+        let fail = |message: String| self.refuse(message);
+        let references = references(run, scope, node, context).map_err(fail)?;
+        let script = prepare_script(scope, node, context, &references).map_err(fail)?;
+
+        let policy = projects::policy(&run.project_path).map_err(fail)?;
+        // As it will run, except for data: it is never read as a command, whatever it contains.
+        let mut written = node.instructions.clone();
+        let mut author: Vec<&Reference> = references.iter().filter(|r| !r.is_data && !r.var.starts_with("AF_SECRET_")).collect();
+        author.sort_by_key(|r| std::cmp::Reverse(r.text.len()));
+        for reference in author {
+            written = written.replace(&reference.text, &reference.value);
+        }
+        let (mut action, mut why) = policy.check(&written);
+        if action == Action::Allow {
+            let mut data = references;
+            for name in given_names(scope, context).into_keys() {
+                for text in [format!("${}", name), format!("${{{}}}", name)] {
+                    data.push(Reference { text, var: String::new(), value: String::new(), is_data: true });
+                }
+            }
+            if shell::runs_data(&node.instructions, &data) {
+                action = Action::Ask;
+                why = "runs text that comes from a previous step or an input".into();
+            }
+        }
+        if action == Action::Block {
+            return Err(fail(format!("Blocked by the rules of this project: {}", why)));
+        }
+        if action == Action::Ask {
+            let command = run.secrets.hide(&substitute(&node.instructions, scope, context));
+            let known = |command: &str| run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).contains(command);
+            if !known(&command) {
+                let remaining = context.deadline.map(|d| d.saturating_duration_since(Instant::now()));
+                let preview = text::head(&command, MAX_PREVIEW);
+                let cut = if preview.len() < command.len() { "\n[…] The end is not shown" } else { "" };
+                let question = serde_json::json!({ "reason": why, "command": format!("{}{}", preview, cut) });
+                let outcome = self.ask(remaining, question).await;
+                if outcome.status != NodeStatus::Success {
+                    return Err(Outcome { is_final: true, ..outcome });
+                }
+                run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).insert(command);
+            }
+        }
+        Ok(script)
+    }
+
+    /// Wait, unless the run is cancelled or the time is up.
+    pub async fn sleep(&self, time: Duration) -> Outcome {
+        let (time, in_time) = match self.limit() {
+            Some(limit) if limit < time => (limit, false),
+            _ => (time, true),
+        };
+        tokio::select! {
+            _ = tokio::time::sleep(time) => {}
+            _ = cancelled(&self.run.cancel) => return Outcome::new(NodeStatus::Cancelled, "Cancelled"),
+        }
+        if in_time {
+            Outcome::new(NodeStatus::Success, "")
+        } else {
+            self.refuse("The time allowed to this step is over")
+        }
+    }
+
+    // --- Questions ---
+
+    /// Ask the user, who answers in the window. `question` may carry a `reason` and a `command`.
+    pub async fn ask(&self, limit: Option<Duration>, mut question: serde_json::Value) -> Outcome {
+        let Self { run, scope, node, context, .. } = self;
+        let shown = scope.shown_id(node);
+        let request = format!("{}{}", context.key_prefix, node.id);
+        run.log(&shown, format!("Waiting for approval: {}", node.name));
+        let (answer, answered) = tokio::sync::oneshot::channel::<bool>();
+        if let Some(active) = run.active.lock().await.as_mut() {
+            active.approvals.insert(request.clone(), answer);
+        }
+        question["run_id"] = run.id.clone().into();
+        question["request_id"] = request.clone().into();
+        question["node_id"] = shown.clone().into();
+        question["name"] = node.name.clone().into();
+        run.events.send("approval-requested", question);
+        let time_is_up = async {
+            match limit {
+                Some(limit) => tokio::time::sleep(limit).await,
+                None => std::future::pending().await,
+            }
+        };
+        let outcome = tokio::select! {
+            answer = answered => match answer {
+                Ok(true) => Outcome::new(NodeStatus::Success, "Approved"),
+                _ => Outcome::new(NodeStatus::Failed, "Rejected"),
+            },
+            _ = time_is_up => Outcome::new(NodeStatus::Failed, "No answer in time"),
+            _ = cancelled(&run.cancel) => Outcome::new(NodeStatus::Cancelled, "Cancelled"),
+        };
+        if let Some(active) = run.active.lock().await.as_mut() {
+            active.approvals.remove(&request);
+        }
+        run.log(&shown, outcome.output.clone());
+        // The answer is not data for the next steps.
+        Outcome { output: String::new(), ..outcome }
+    }
+
+    // --- Groups ---
+
+    pub fn children(&self) -> Vec<String> {
+        self.scope.children(&self.node)
+    }
+
+    /// Run the children of this group. `in_sequence`: one at a time.
+    pub(crate) async fn run_children(&self, context: Context, in_sequence: bool) -> Done {
+        run_graph(&self.run, &self.scope, &self.children(), context, in_sequence).await
+    }
+
+    /// The results of a group are those of what it contains.
+    pub(crate) fn keep(&self, done: Done) {
+        *self.inside.lock().unwrap_or_else(|e| e.into_inner()) = done;
+    }
+}
+
+/// Longest names first, so that `$KEY` does not eat the start of `$KEY_2`.
+fn by_length(map: &HashMap<String, String>) -> Vec<(&String, &String)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then(a.0.cmp(b.0)));
+    entries
+}
+
+fn substitute(source: &str, scope: &Scope, context: &Context) -> String {
+    let mut result = source.to_string();
+    for (k, v) in by_length(&context.variables) {
+        result = result.replace(&format!("${}", k), v).replace(&format!("${{{}}}", k), v);
+    }
+    for (k, v) in by_length(&scope.inputs) {
+        result = result.replace(&format!("{{input.{}}}", k), v).replace(&format!("{{{}}}", k), v);
+    }
+    for (k, v) in by_length(&context.outputs) {
+        result = result.replace(&format!("{{output.{}}}", k), v);
+    }
+    result
+}
+
+fn prompt(scope: &Scope, node: &PipelineNode, context: &Context, session: Option<&Session>) -> String {
+    // Before data is added: what a previous step wrote cannot ask for a secret.
+    let mut own = node.instructions.clone();
+    let secrets = secrets::used_in(&own);
+    for name in &secrets {
+        let var = format!("${}", secrets::var_of(name));
+        own = own.replace(&format!("${{secret.{}}}", name), &var);
+    }
+    let mut longest_first: Vec<&String> = secrets.iter().collect();
+    longest_first.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    for name in longest_first {
+        own = own.replace(&format!("$secret.{}", name), &format!("${}", secrets::var_of(name)));
+    }
+    let mut result = substitute(&own, scope, context);
+    if !secrets.is_empty() {
+        let vars: Vec<String> = secrets.iter().map(|name| secrets::var_of(name)).collect();
+        result.push_str(&format!(
+            "\n\n--- Secrets ---\nThese variables of the environment hold secrets: {}. Use them by name in commands. Never display their value.",
+            vars.join(", ")
+        ));
+    }
+    let inputs: Vec<String> = node
+        .inputs
+        .iter()
+        .filter_map(|key| {
+            let value = scope
+                .inputs
+                .get(key)
+                .or_else(|| context.outputs.get(key))
+                .or_else(|| context.variables.get(key))?;
+            (!value.is_empty()).then(|| format!("{}: {}", key, value))
+        })
+        .collect();
+    if !inputs.is_empty() {
+        result.push_str("\n\n--- Pipeline Inputs ---\n");
+        result.push_str(&inputs.join("\n"));
+    }
+
+    let mut seen = HashSet::new();
+    let previous: Vec<String> = scope
+        .pipeline
+        .edges
+        .iter()
+        // A continued conversation already holds the results of its own steps, not the others.
+        .filter(|e| e.to == node.id && !session.is_some_and(|s| s.steps.contains(&e.from)))
+        .filter(|e| seen.insert(&e.from))
+        .filter_map(|e| {
+            let output = context.outputs.get(&e.from).filter(|o| !o.is_empty())?;
+            let kept = text::tail(output, MAX_CONTEXT);
+            let mark = if kept.len() < output.len() { "[truncated]\n" } else { "" };
+            Some(format!("[{}]:\n{}{}", e.from, mark, kept))
+        })
+        .collect();
+    if !previous.is_empty() {
+        result.push_str("\n\n--- Previous Step Results ---\n");
+        result.push_str(&previous.join("\n\n"));
+    }
+
+    if !node.outputs.is_empty() {
+        let fields: Vec<String> = node.outputs.iter().map(|k| format!("\"{}\": \"...\"", k)).collect();
+        result.push_str(&format!("\n\nAt the end, output:\n--- OUTPUTS ---\n{{{}}}", fields.join(", ")));
+    }
+    result
+}
+
+/// Everything a script can refer to.
+fn references(run: &Run, scope: &Scope, node: &PipelineNode, context: &Context) -> Result<Vec<Reference>, String> {
+    let is_name = |s: &str| {
+        !s.starts_with(|c: char| c.is_ascii_digit()) && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let mut taken = HashSet::new();
+    let mut var_for = |kind: &str, key: &str| {
+        let slug: String = key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let mut var = format!("AF_{}_{}", kind, slug);
+        while !taken.insert(var.clone()) {
+            var.push('_');
+        }
+        var
+    };
+    let mut references = Vec::new();
+    let mut add = |texts: Vec<String>, var: String, value: &str, is_data: bool| {
+        let value = value.replace('\0', "");
+        references.extend(texts.into_iter().map(|text| Reference { text, var: var.clone(), value: value.clone(), is_data }));
+    };
+    for (key, value) in by_length(&context.variables) {
+        let var = if is_name(key) { key.clone() } else { var_for("VAR", key) };
+        let is_item = key == "LOOP_ITEM" && context.iteration.is_some();
+        add(vec![format!("${}", key), format!("${{{}}}", key)], var, value, is_item);
+    }
+    for (key, value) in by_length(&scope.inputs) {
+        let mut texts = vec![format!("{{input.{}}}", key), format!("{{{}}}", key)];
+        if !context.variables.contains_key(key) {
+            texts.push(format!("${{{}}}", key));
+        }
+        add(texts, var_for("INPUT", key), value, true);
+    }
+    for (key, value) in by_length(&context.outputs) {
+        add(vec![format!("{{output.{}}}", key)], var_for("OUTPUT", key), value, true);
+    }
+    for name in secrets::used_in(&node.instructions) {
+        let value = run.secrets.get(&name)?;
+        add(vec![format!("$secret.{}", name), format!("${{secret.{}}}", name)], secrets::var_of(&name), value, false);
+    }
+    Ok(references)
+}
+
+fn prepare_script(scope: &Scope, node: &PipelineNode, context: &Context, references: &[Reference]) -> Result<Script, String> {
+    let (text, used) = shell::prepare(&node.instructions, references)?;
+    if let Some(found) = used.iter().find(|f| f.place == Place::Command && shell::has_syntax(&f.reference.value)) {
+        let name = &found.reference.text;
+        return Err(format!("{} holds a whole command line. To run it, write: eval \"{}\"", name, name));
+    }
+    // For the programs that the script starts. What it uses itself comes after, and wins.
+    let mut environment = Vec::new();
+    let mut size = 0;
+    let variables = context.variables.iter().filter(|(k, _)| !k.is_empty() && !k.contains(['=', '\0']));
+    let variables = variables.map(|(k, v)| (k.clone(), v.replace('\0', "")));
+    for (name, value) in variables.chain(given_names(scope, context)) {
+        if value.len() <= MAX_VALUE && size + value.len() <= MAX_ENVIRONMENT {
+            size += value.len();
+            environment.push((name, value));
+        }
+    }
+    for found in used {
+        let Reference { text, var, value, .. } = found.reference;
+        if value.len() > MAX_VALUE {
+            return Err(format!(
+                "{} is too large to be given to a command ({} KB). Write it to a file in the step that produces it",
+                text, value.len() / 1024
+            ));
+        }
+        environment.push((var.clone(), value.clone()));
+    }
+    Ok(Script { text, environment })
+}
+
+/// Inputs and previous results, for scripts: `$BRANCH_NAME`, `$WORKTREE_PATH`… Only under
+/// names chosen in the pipeline: a result must not be able to replace `$PATH`.
+fn given_names(scope: &Scope, context: &Context) -> HashMap<String, String> {
+    let mut chosen: HashSet<String> = HashSet::new();
+    for node in &scope.pipeline.nodes {
+        chosen.extend(graph::names_given(node));
+    }
+    let outputs = context.outputs.iter().filter(|(k, _)| chosen.contains(*k));
+    let all = scope.inputs.iter().chain(outputs);
+    all.map(|(k, v)| (to_env_var_name(k), v.replace('\0', "")))
+        .filter(|(k, _)| !k.is_empty() && !k.contains(['=', '\0']) && !RESERVED.contains(&k.as_str()))
+        .collect()
+}
