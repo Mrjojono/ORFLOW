@@ -605,3 +605,14 @@ fn agents_with_accented_descriptions_are_listed() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(listed.is_ok(), "BUG M3: listing agents panicked");
 }
+
+#[tokio::test]
+async fn usage_statistics_can_be_read_after_a_run() {
+    let e = env("usage").await;
+    let cli = fake_cli(&e, r#"echo '{"type":"result","result":"ok","total_cost_usd":0.25,"session_id":"s"}'"#);
+    let p = pipe(vec![node("a", "ai-task", "hello"), node("b", "shell", "echo hi")], vec![edge("a", "b", None)]);
+    assert_eq!(go(&e, "r1", &p, &cli, None).await, "success");
+    crate::db::invalidate_usage_stats_cache();
+    let stats = crate::db::get_usage_stats(&e.pool).await.unwrap();
+    assert_eq!((stats.total_ai_steps, stats.total_cost_usd), (1, 0.25));
+}

@@ -1,113 +1,64 @@
 # AgentFlow
 
-> **Fork in progress.** This is an independent fork of [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) (MIT), being turned into a general desktop app to orchestrate, run and supervise AI agents. It is **not ready for real projects yet**: see the [audit](docs/audit/08-recommendations.md) for known bugs and the [sprint plan](docs/audit/09-sprint-plan.md) for what comes next.
+Build, run and supervise workflows of AI agents, on your own machine.
 
-A desktop application for visually building, managing, and running [Claude Code](https://docs.anthropic.com/en/docs/claude-code) agent pipelines. Design multi-step AI workflows with a drag-and-drop canvas, then execute them with a single click.
+AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code](https://docs.anthropic.com/en/docs/claude-code) agents with shell commands, Git, loops and human approvals. Then you run it and watch every step live.
 
-AgentFlow is a GUI layer on top of what Claude Code already supports — agents are stored as standard `.claude/agents/*.md` files in your git repo, so your team can use the visual editor or the CLI interchangeably.
+![A workflow on the canvas: plan, write the code, run the checks, review, commit](docs/images/canvas.png)
 
-## Features
+> **Work in progress.** This is an independent fork of [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) (MIT). **Do not open projects you do not trust, and do not rely on the secrets panel yet**: the result of a step is still pasted into the commands that use it, and secrets are not really saved. Both are being fixed in the current sprint. See [Status](#status).
 
-### Visual Pipeline Builder
-- Drag-and-drop canvas powered by [React Flow](https://reactflow.dev/)
-- 8 node types with color-coded styling:
-  - **AI Task** — send instructions to Claude Code
-  - **Shell** — run bash commands
-  - **Git** — git operations (commit, push, branch)
-  - **Parallel** — run multiple nodes simultaneously
-  - **Loop** — repeat nodes for each item
-  - **Approval Gate** — pause for human review before continuing
-  - **Sub-pipeline** — call another pipeline as a nested workflow
-  - **Comment** — sticky note, never executed
-- Conditional edges (success/failure branching)
-- Auto-layout with dagre positioning
-- Undo/redo for node drags and auto-layout (Ctrl+Z / Ctrl+Shift+Z)
+## What it does
 
-### Pipeline Execution
-- One-click pipeline runs with real-time canvas status animations
-- Streaming log output per node with "Latest" button navigation
-- Cancel running pipelines at any time
-- Resume failed pipelines from the point of failure
-- Retry policies with configurable max attempts and delay
-- Per-node timeout support
-- Run results scoped to their pipeline — switching pipelines preserves state
+### Draw a workflow
 
-### Cost & Performance Tracking
-- Per-node and per-run token cost estimation (USD)
-- Pre-run cost estimation based on historical averages
-- Cost dashboard with aggregate stats: total spend, top pipelines, top nodes
-- Execution duration displayed across all UI surfaces
-- Per-node model selection (Opus, Sonnet, Haiku)
-- Budget limits with automatic halt when exceeded
-- Output caching — skips re-execution when node instructions haven't changed
-- SQLite-persisted run history
+| Step | Role |
+|---|---|
+| **AI Task** | Gives instructions to Claude Code, with the agent and model of your choice |
+| **Shell** | Runs a bash command |
+| **Git** | Runs a Git command |
+| **Parallel** | Runs several steps at the same time |
+| **Loop** | Repeats steps for each item of a list |
+| **Approval Gate** | Waits for you to approve or reject |
+| **Sub-pipeline** | Calls another workflow |
+| **Comment** | A note, never executed |
 
-### Runtime Performance
-- SQLite WAL mode with indexed queries for non-blocking reads during execution
-- IPC log batching (50ms flush) eliminates per-line event overhead
-- `React.memo` on canvas nodes and log rows prevents cascading re-renders
-- `tokio::sync::watch` channel for zero-cost cancellation instead of mutex polling
-- `JoinSet` processes parallel child results in completion order
-- In-memory layout cache eliminates repeated localStorage JSON parsing
-- Run history output stripping — metadata preserved, heavy strings dropped
-- Memory-bounded stores verified by automated tests (undo: 30, history: 10, logs: 2000/node)
+Links say what happens next: on success (the default), on failure, or always. Steps can have a time limit and several attempts, and pass their results on.
 
-### Agent Library
-- Browse, search, and manage `.claude/agents/*.md` files
-- Markdown editor with live preview
-- Pipelines auto-generate agent markdown for CLI compatibility
+![The settings of a step: instructions, agent, model](docs/images/step.png)
 
-### Error Management
-- Persistent file logging with in-app error log viewer
-- Toast notifications (replacing disruptive browser alerts)
-- One-click GitHub issue creation with pre-filled error context
-- Copy error logs to clipboard for sharing
+### Run it and stay in control
 
-### Team Collaboration
-- Git-native storage — agents and pipelines sync via `git pull`/`git push`
-- File watcher detects when teammates push new agents
-- No central server or infrastructure required
+- Follow the state, logs, duration and cost of each step live.
+- Answer approvals, several at once if needed.
+- Cancel at any time: everything the run started is stopped.
+- Resume a run that failed, was cancelled or was cut short. Finished steps are not run again.
+- Set a budget: the run stops when it is exceeded.
 
-## Architecture
+![A run waiting for an approval before committing](docs/images/approval.png)
 
-```
-┌──────────────────────────────────────────────────────────┐
-│                      Tauri App                           │
-│                                                          │
-│  ┌────────────────────────────────────────────────────┐  │
-│  │                React Frontend                      │  │
-│  │                                                    │  │
-│  │  Canvas (React Flow)  │  Side Panels (config,      │  │
-│  │  always visible       │  logs, library, history)   │  │
-│  │                       │                            │  │
-│  └───────────┬───────────┴────────────────────────────┘  │
-│              │ Tauri IPC (invoke / events)                │
-│  ┌───────────▼────────────────────────────────────────┐  │
-│  │                Rust Backend                        │  │
-│  │                                                    │  │
-│  │  Agent Manager    Pipeline Engine    Executor      │  │
-│  │  (CRUD .md)       (parse/run flow)   (spawn CLI)  │  │
-│  │                                                    │  │
-│  │  Git Watcher      Run History        Error Log     │  │
-│  │  (live reload)    (SQLite)           (file log)    │  │
-│  └────────────────────────────────┬───────────────────┘  │
-└───────────────────────────────────┼──────────────────────┘
-                                    ▼
-                             Claude Code CLI
-                             (child process)
-```
+### Keep track of costs
 
-## Tech Stack
+Each run is recorded on your machine, with its results and what it cost according to Claude Code.
 
-| Layer | Technology |
-|-------|-----------|
-| Desktop shell | [Tauri v2](https://v2.tauri.app/) (Rust) |
-| Frontend | React 19, TypeScript, [Tailwind CSS v4](https://tailwindcss.com/) |
-| State management | [Zustand](https://github.com/pmndrs/zustand) |
-| Flow editor | [@xyflow/react](https://reactflow.dev/) (React Flow) |
-| Database | SQLite via [sqlx](https://github.com/launchbadge/sqlx) |
-| Async runtime | [Tokio](https://tokio.rs/) |
-| Build tool | [Vite 7](https://vite.dev/) |
+![Cost per workflow, per step and per run](docs/images/usage.png)
+
+### Keep your files
+
+Workflows are JSON files and agents are standard Claude Code Markdown files. Both live in your project's `.claude/` folder, so you can commit them and share them with your team. The previous version of a workflow is kept at each save, and changes made by another program, such as a `git pull`, are detected.
+
+## Status
+
+| Sprint | Goal | State |
+|---|---|---|
+| 0 | Independent fork, automated tests | Done |
+| 1 | Never lose data | Done |
+| 2 | An engine that tells the truth | Done |
+| 3 | Security: secrets, permissions, commands | **In progress** |
+| 4 | New interface, inspired by n8n | Planned |
+| 5 to 11 | Extensible steps, several runs at once, agent monitor, project hub, integrations, release | Planned |
+
+Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.
 
 ## Getting Started
 
@@ -162,193 +113,105 @@ Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expect
 
 ## Usage
 
-### 1. Open a Project
+1. **Open a project**: any folder. AgentFlow creates `.claude/` in it if needed.
+2. **Create a pipeline** from the selector in the top bar, or start from a template.
+3. **Add steps** from the palette on the left and link them. Click a step or a link to change its settings.
+4. **Run** with the button in the top bar. You are asked for the inputs, if there are any.
+5. **Resume** from the output or history panel if the run stopped before its end.
 
-Launch AgentFlow and select a project directory that contains (or will contain) a `.claude/` folder. AgentFlow watches this directory for changes.
+### Passing data between steps
 
-### 2. Create a Pipeline
+| Write | To get |
+|---|---|
+| `{output.step-id}` | The result of a previous step |
+| `{input.name}` | An input asked before the run |
+| `$NAME` | A variable of the pipeline |
+| `$LOOP_ITEM`, `$LOOP_INDEX`, `$LOOP_COUNT` | The current item, its position and the number of items |
 
-Click **+ New** in the bottom bar to create a pipeline. Drag nodes from the palette onto the canvas:
-
-- **AI Task**: Provide instructions for Claude to execute
-- **Shell**: Run any bash command
-- **Git**: Execute git operations
-- **Parallel**: Group nodes to run simultaneously
-- **Approval Gate**: Add a human checkpoint
-- **Sub-pipeline**: Reference another pipeline
-
-Connect nodes by dragging edges between them. Click an edge to set success/failure conditions.
-
-### 3. Configure Nodes
-
-Click any node to open the configuration panel:
-- Set the node name and instructions
-- Assign a specific agent (from `.claude/agents/`)
-- Configure retry policies and timeouts
-- Define inputs and outputs
-
-### 4. Run the Pipeline
-
-Click **Run** in the top bar. If the pipeline has required inputs, you'll be prompted to provide them. The canvas switches to run mode:
-
-- **Gray** — pending
-- **Blue pulse** — running
-- **Green** — success
-- **Red** — failed
-- **Yellow** — cancelled
-
-Click any node during or after execution to view its log output.
-
-### 5. Resume from Failure
-
-If a pipeline fails, click **Resume from failure** in the Run History panel. AgentFlow skips completed nodes and retries from the failure point.
-
-## Pipeline Format
-
-Pipelines are stored as JSON in `.claude/pipelines/`:
-
-```json
-{
-  "name": "ticket-to-pr",
-  "description": "Jira ticket to merged PR",
-  "version": "1.0.0",
-  "variables": {
-    "BASE_BRANCH": "develop"
-  },
-  "nodes": [
-    {
-      "id": "fetch-ticket",
-      "name": "Fetch Jira Ticket",
-      "type": "ai-task",
-      "instructions": "Fetch Jira ticket {input.ticketKey}...",
-      "inputs": ["ticketKey"],
-      "outputs": ["summary", "issueType"],
-      "position": { "x": 100, "y": 200 }
-    },
-    {
-      "id": "run-tests",
-      "name": "Run Tests",
-      "type": "shell",
-      "instructions": "npm test",
-      "retry": { "max": 3, "delay": 5 },
-      "position": { "x": 400, "y": 200 }
-    }
-  ],
-  "edges": [
-    { "id": "e1", "from": "fetch-ticket", "to": "run-tests", "condition": "success" }
-  ]
-}
-```
-
-AgentFlow auto-generates a corresponding `.claude/agents/*.md` file so the pipeline works with Claude Code CLI directly — no app required for teammates.
-
-### Node Types
-
-| Type | Description | Executed by |
-|------|------------|-------------|
-| `ai-task` | Sends instructions to Claude for AI-powered work | Claude Code CLI (`claude --agent`) |
-| `shell` | Runs a bash command | Tauri Rust backend |
-| `git` | Git operations (commit, push, branch) | Tauri Rust backend |
-| `parallel` | Runs children simultaneously, waits for all | Pipeline engine |
-| `approval-gate` | Pauses for human approve/reject | Pipeline engine |
-| `sub-pipeline` | Calls another pipeline by name | Pipeline engine |
-
-### Variables
-
-Define pipeline-level variables and reference them in any node with `$VARIABLE_NAME`:
-
-```json
-"variables": {
-  "JIRA_PROJECT_KEY": "ML",
-  "BASE_BRANCH": "develop"
-}
-```
-
-## File Structure
+## File format
 
 ```
 your-project/
   .claude/
-    agents/             # Agent markdown files (Claude Code standard)
+    agents/                     # Claude Code agents
       test-writer.md
-      ticket-to-pr.md   # Auto-generated from pipeline
-    pipelines/          # Pipeline JSON definitions
-      ticket-to-pr.pipeline.json
+      _pipeline--release.md     # Generated: lets Claude Code run the pipeline without the app
+    pipelines/
+      release.pipeline.json     # The pipeline itself
 ```
 
-Both directories are designed to be committed to git and shared across your team.
-
-## Project Structure
-
-```
-agent-flow/
-├── .github/workflows/      # CI and release workflows
-├── src/                     # React frontend
-│   ├── components/
-│   │   ├── canvas/          # React Flow canvas, nodes, edges, palette
-│   │   ├── panels/          # Side panels (config, logs, library, settings)
-│   │   ├── topbar/          # Top bar, pipeline selector
-│   │   ├── bottombar/       # Bottom bar navigation
-│   │   └── modals/          # Input prompt, generate prompt
-│   ├── stores/              # Zustand state management
-│   ├── types/               # TypeScript type definitions
-│   ├── lib/                 # Utilities (Tauri IPC, formatting, error reporting)
-│   └── hooks/               # Custom React hooks
-├── src-tauri/               # Rust backend
-│   └── src/
-│       ├── lib.rs           # Plugin registration, command handlers
-│       ├── executor.rs      # Pipeline execution engine
-│       ├── pipeline_engine.rs   # Pipeline CRUD, agent markdown generation
-│       ├── db.rs            # SQLite persistence
-│       ├── agent_manager.rs # Agent file management
-│       ├── error_log.rs     # Log file operations
-│       ├── settings.rs      # App settings, CLI detection
-│       └── git_watcher.rs   # File system watcher
-└── docs/plans/              # Design documents
+```json
+{
+  "format": 1,
+  "name": "release",
+  "description": "Test, then publish",
+  "version": "1.0.0",
+  "variables": { "BRANCH": "main" },
+  "nodes": [
+    {
+      "id": "test", "name": "Run tests", "type": "shell",
+      "instructions": "npm test",
+      "retry": { "max": 3, "delay": 5 },
+      "position": { "x": 100, "y": 200 }
+    },
+    {
+      "id": "notes", "name": "Write the notes", "type": "ai-task",
+      "instructions": "Write the release notes since the last tag of $BRANCH.",
+      "position": { "x": 400, "y": 200 }
+    }
+  ],
+  "edges": [{ "id": "e1", "from": "test", "to": "notes" }]
+}
 ```
 
-## CI/CD
+## Architecture
 
-### CI (on push/PR to main)
-
-- TypeScript type checking, unit tests, `npm audit`
-- Rust `cargo check`, `cargo clippy`, `cargo test`, `cargo audit`
-- Cross-platform build (Linux, macOS, Windows)
-- Build artifacts uploaded for inspection
-
-### Release (on tag push)
-
-Tag a version to trigger a release:
-
-```bash
-git tag v0.2.0
-git push origin v0.2.0
+```
+┌──────────────────────────────────────────────────────────┐
+│                      Tauri App                           │
+│                                                          │
+│  ┌────────────────────────────────────────────────────┐  │
+│  │                React Frontend                      │  │
+│  │                                                    │  │
+│  │  Canvas (React Flow)  │  Side Panels (config,      │  │
+│  │  always visible       │  logs, library, history)   │  │
+│  │                       │                            │  │
+│  └───────────┬───────────┴────────────────────────────┘  │
+│              │ Tauri IPC (invoke / events)                │
+│  ┌───────────▼────────────────────────────────────────┐  │
+│  │                Rust Backend                        │  │
+│  │                                                    │  │
+│  │  Agent Manager    Pipeline files     Runner        │  │
+│  │  (CRUD .md)       (save, backup)     (graph, CLI)  │  │
+│  │                                                    │  │
+│  │  Git Watcher      Run History        Error Log     │  │
+│  │  (live reload)    (SQLite)           (file log)    │  │
+│  └────────────────────────────────┬───────────────────┘  │
+└───────────────────────────────────┼──────────────────────┘
+                                    ▼
+                             Claude Code CLI
+                             (child process)
 ```
 
-This builds for all platforms and creates a GitHub Release with downloadable installers.
+AgentFlow never calls the Anthropic API itself. Claude Code does, with your own settings, MCP servers and skills.
 
-There is no published build of this fork yet. Automatic updates are disabled until it has its own signing keys.
+## Tech Stack
 
-## How It Works
-
-1. **You design** a pipeline visually on the canvas
-2. **AgentFlow saves** two files:
-   - `.claude/pipelines/{name}.pipeline.json` — the source of truth
-   - `.claude/agents/_pipeline--{name}.md` — auto-generated for Claude Code CLI compatibility
-3. **You click Run** — AgentFlow executes nodes in order, spawning Claude Code CLI for AI tasks and bash for shell commands
-4. **Your team syncs** via git — teammates get both files on `git pull`
-5. **Teammates choose** — use the visual editor or Claude Code CLI directly
-
-AgentFlow never calls the Anthropic API directly. Claude Code CLI is always the execution engine, which means all your existing Claude Code settings, MCP servers, and custom skills work automatically.
+| Layer | Technology |
+|-------|-----------|
+| Desktop shell | [Tauri v2](https://v2.tauri.app/) (Rust) |
+| Frontend | React 19, TypeScript, [Tailwind CSS v4](https://tailwindcss.com/) |
+| State management | [Zustand](https://github.com/pmndrs/zustand) |
+| Flow editor | [@xyflow/react](https://reactflow.dev/) (React Flow) |
+| Database | SQLite via [sqlx](https://github.com/launchbadge/sqlx) |
+| Async runtime | [Tokio](https://tokio.rs/) |
+| Build tool | [Vite 7](https://vite.dev/) |
 
 ## Contributing
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/my-feature`)
-3. Make your changes
-4. Run type checks (`npx tsc --noEmit` and `cargo check`)
-5. Commit and push
-6. Open a pull request
+1. Create a branch and make your changes. [CLAUDE.md](CLAUDE.md) describes the code and its conventions.
+2. Run the [checks](#checks).
+3. Open a pull request. The checks and the Linux, Windows and macOS builds run automatically.
 
 ## License
 

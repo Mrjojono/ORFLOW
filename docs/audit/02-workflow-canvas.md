@@ -41,6 +41,10 @@ Un seul nœud change, mais `setNodes` parcourt tous les nœuds, `Canvas` entier 
 ### C4 — Connexions non typées (élevée pour la cible) [Lu]
 Une entrée et une sortie implicites ; rien n'empêche de relier deux nœuds incompatibles. Conditions limitées à `success`, `failure`, `always` ou rien. → Ports déclarés dans le registre de nœuds (A1) et contrôle par `isValidConnection`.
 
+### C10 — La fenêtre se redessine sans arrêt (moyenne) [Exécuté, trouvé au sprint 3]
+Les pointillés animés des liens font redessiner le canvas même au repos. Sans carte graphique, une commande interne qui prend 0,01 s sans workflow ouvert en prend de 0,05 à plus de 12 avec le canvas affiché, et environ 0,1 une fois les animations coupées.
+→ Animer seulement les étapes en cours (4.3.4).
+
 ### C5 — L'arête par défaut ignore l'échec (critique, voir M2) [Exécuté] — corrigé au sprint 2
 Une arête tracée à la main n'a pas de condition et se déclenche même si l'étape précédente échoue.
 
