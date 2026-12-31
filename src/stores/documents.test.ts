@@ -303,3 +303,46 @@ describe("groups", () => {
     expect(children()).toEqual(["n1"]);
   });
 });
+
+describe("links without a condition in older files", () => {
+  function oldFile(format?: number): string {
+    const path = onDisk("/A", "old");
+    disk[path] = {
+      ...disk[path], format,
+      edges: [{ id: "e1", from: "n1", to: "n1" }, { id: "e2", from: "n1", to: "n1", condition: "failure" }],
+    };
+    return path;
+  }
+  const conditions = () => store().currentPipeline?.edges.map((e) => e.condition);
+  const open = async (path: string) => {
+    await store().openPipeline(path);
+    await vi.waitFor(() => expect(answers).toEqual([]));
+    await Promise.resolve();
+  };
+
+  it("keeps the old behaviour if the user wants it", async () => {
+    answers = ["always"];
+    const path = oldFile();
+    await open(path);
+    expect(conditions()).toEqual(["always", "failure"]);
+    expect(store().dirty).toBe(true);
+    await store().savePipeline();
+    expect(disk[path].edges[0].condition).toBe("always");
+  });
+
+  it("asks once: the answer is kept in the file", async () => {
+    answers = ["success"];
+    const path = oldFile();
+    await open(path);
+    expect(conditions()).toEqual([undefined, "failure"]);
+    await store().savePipeline();
+    store().closePipeline();
+    await store().openPipeline(path); // would throw on an unexpected question
+    expect(questions).toHaveLength(1);
+  });
+
+  it("does not ask about recent files", async () => {
+    await store().openPipeline(oldFile(1));
+    expect(questions).toEqual([]);
+  });
+});

@@ -27,6 +27,25 @@ pub struct RunRow {
     pub pipeline_hash: Option<String>,
 }
 
+/// What a run was started with.
+#[derive(Default)]
+pub struct NewRun<'a> {
+    pub id: &'a str,
+    pub pipeline_name: &'a str,
+    pub inputs: Option<String>,
+    pub resumed_from: Option<&'a str>,
+    pub pipeline_hash: &'a str,
+    pub pipeline_json: Option<String>,
+    pub project_path: &'a str,
+}
+
+/// What is needed to start it again.
+pub struct RunSource {
+    pub pipeline_json: Option<String>,
+    pub project_path: Option<String>,
+    pub inputs: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunStepRow {
     pub id: i64,
@@ -43,6 +62,8 @@ pub struct RunStepRow {
     pub model: Option<String>,
     pub approval_state: Option<String>,
     pub instructions_hash: Option<String>,
+    /// Unique place of the step in the run, loop iterations and sub-pipelines included.
+    pub step_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +134,10 @@ pub async fn init_pool(app: &AppHandle) -> Result<SqlitePool, String> {
         .map_err(|e| format!("Failed to connect to DB: {}", e))?;
 
     run_migrations(&pool).await?;
+    let interrupted = mark_interrupted_runs(&pool).await?;
+    if interrupted > 0 {
+        log::warn!("{} run(s) were interrupted when the app last stopped", interrupted);
+    }
 
     // Enable WAL mode for concurrent reads during writes
     sqlx::query("PRAGMA journal_mode=WAL")
@@ -205,37 +230,56 @@ pub(crate) async fn run_migrations(pool: &SqlitePool) -> Result<(), String> {
     let _ = sqlx::query("ALTER TABLE run_steps ADD COLUMN loop_parent_id TEXT")
         .execute(pool)
         .await;
+    // What a resumed run needs: which step exactly, which pipeline, which project
+    for column in ["run_steps ADD COLUMN step_key", "runs ADD COLUMN pipeline_json", "runs ADD COLUMN project_path"] {
+        let _ = sqlx::query(&format!("ALTER TABLE {} TEXT", column)).execute(pool).await;
+    }
 
     Ok(())
 }
 
 // --- Run persistence ---
 
-pub async fn insert_run(
-    pool: &SqlitePool,
-    id: &str,
-    pipeline_name: &str,
-    status: &str,
-    trigger_input: Option<&str>,
-    resumed_from: Option<&str>,
-    pipeline_hash: &str,
-) -> Result<(), String> {
-    let now = chrono::Utc::now().to_rfc3339();
+pub async fn insert_run(pool: &SqlitePool, run: &NewRun<'_>) -> Result<(), String> {
     sqlx::query(
-        "INSERT INTO runs (id, pipeline_name, started_at, status, trigger_input, resumed_from, pipeline_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO runs (id, pipeline_name, started_at, status, trigger_input, resumed_from, pipeline_hash, pipeline_json, project_path)
+         VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)",
     )
-    .bind(id)
-    .bind(pipeline_name)
-    .bind(&now)
-    .bind(status)
-    .bind(trigger_input)
-    .bind(resumed_from)
-    .bind(pipeline_hash)
+    .bind(run.id)
+    .bind(run.pipeline_name)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(&run.inputs)
+    .bind(run.resumed_from)
+    .bind(run.pipeline_hash)
+    .bind(&run.pipeline_json)
+    .bind(run.project_path)
     .execute(pool)
     .await
     .map_err(|e| format!("insert_run failed: {}", e))?;
     Ok(())
+}
+
+pub async fn get_run_source(pool: &SqlitePool, run_id: &str) -> Result<Option<RunSource>, String> {
+    let row = sqlx::query("SELECT pipeline_json, project_path, trigger_input FROM runs WHERE id = ?")
+        .bind(run_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("get_run_source failed: {}", e))?;
+    Ok(row.map(|r| RunSource {
+        pipeline_json: r.get("pipeline_json"),
+        project_path: r.get("project_path"),
+        inputs: r.get("trigger_input"),
+    }))
+}
+
+/// A run cannot outlive the app: at startup, one still "running" was cut short.
+/// Its end time is unknown, so it is left empty.
+pub(crate) async fn mark_interrupted_runs(pool: &SqlitePool) -> Result<u64, String> {
+    sqlx::query("UPDATE runs SET status = 'interrupted' WHERE status = 'running'")
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected())
+        .map_err(|e| format!("mark_interrupted_runs failed: {}", e))
 }
 
 pub async fn update_run_status(
@@ -309,132 +353,58 @@ pub async fn get_run(pool: &SqlitePool, run_id: &str) -> Result<Option<RunRow>, 
 
 // --- Step persistence ---
 
-pub async fn insert_run_step(
-    pool: &SqlitePool,
-    run_id: &str,
-    node_id: &str,
-    node_name: &str,
-    status: &str,
-    attempt: i32,
-    instructions_hash: &str,
-) -> Result<i64, String> {
-    let now = chrono::Utc::now().to_rfc3339();
-    let result = sqlx::query(
-        "INSERT INTO run_steps (run_id, node_id, node_name, started_at, status, attempt, instructions_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(run_id)
-    .bind(node_id)
-    .bind(node_name)
-    .bind(&now)
-    .bind(status)
-    .bind(attempt)
-    .bind(instructions_hash)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("insert_run_step failed: {}", e))?;
-    Ok(result.last_insert_rowid())
+/// A finished step.
+#[derive(Default)]
+pub struct NewStep<'a> {
+    pub run_id: &'a str,
+    pub step_key: &'a str,
+    pub node_id: &'a str,
+    pub node_name: &'a str,
+    pub started_at: Option<&'a str>,
+    pub finished_at: Option<&'a str>,
+    pub status: &'a str,
+    pub attempt: u32,
+    pub instructions_hash: &'a str,
+    pub exit_code: Option<i32>,
+    pub output: &'a str,
+    /// Only what this very step spent, never the sum of the steps it contains.
+    pub cost_usd: Option<f64>,
+    pub model: Option<&'a str>,
+    pub approval_state: Option<&'a str>,
+    pub iteration_index: Option<u32>,
+    pub loop_parent_id: Option<&'a str>,
 }
 
-pub async fn update_run_step(
-    pool: &SqlitePool,
-    step_id: i64,
-    status: &str,
-    exit_code: Option<i32>,
-    log_output: Option<&str>,
-) -> Result<(), String> {
-    let now = chrono::Utc::now().to_rfc3339();
+pub async fn insert_step(pool: &SqlitePool, step: &NewStep<'_>) -> Result<(), String> {
     sqlx::query(
-        "UPDATE run_steps SET status = ?, exit_code = ?, log_output = ?, finished_at = ? WHERE id = ?",
+        "INSERT INTO run_steps (run_id, step_key, node_id, node_name, started_at, finished_at, status, attempt, instructions_hash, exit_code, log_output, cost_usd, model, approval_state, iteration_index, loop_parent_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(status)
-    .bind(exit_code)
-    .bind(log_output)
-    .bind(&now)
-    .bind(step_id)
+    .bind(step.run_id)
+    .bind(step.step_key)
+    .bind(step.node_id)
+    .bind(step.node_name)
+    .bind(step.started_at)
+    .bind(step.finished_at)
+    .bind(step.status)
+    .bind(step.attempt)
+    .bind(step.instructions_hash)
+    .bind(step.exit_code)
+    .bind(step.output)
+    .bind(step.cost_usd)
+    .bind(step.model)
+    .bind(step.approval_state)
+    .bind(step.iteration_index)
+    .bind(step.loop_parent_id)
     .execute(pool)
     .await
-    .map_err(|e| format!("update_run_step failed: {}", e))?;
+    .map_err(|e| format!("insert_step failed: {}", e))?;
     Ok(())
-}
-
-pub async fn update_step_tokens(
-    pool: &SqlitePool,
-    step_id: i64,
-    cost_usd: f64,
-    model: &str,
-) -> Result<(), String> {
-    sqlx::query("UPDATE run_steps SET cost_usd = ?, model = ? WHERE id = ?")
-        .bind(cost_usd)
-        .bind(model)
-        .bind(step_id)
-        .execute(pool)
-        .await
-        .map_err(|e| format!("update_step_tokens failed: {}", e))?;
-    Ok(())
-}
-
-pub async fn update_step_approval(
-    pool: &SqlitePool,
-    step_id: i64,
-    state: &str,
-) -> Result<(), String> {
-    sqlx::query("UPDATE run_steps SET approval_state = ? WHERE id = ?")
-        .bind(state)
-        .bind(step_id)
-        .execute(pool)
-        .await
-        .map_err(|e| format!("update_step_approval failed: {}", e))?;
-    Ok(())
-}
-
-/// Insert a complete run step in a single query (replaces the 4-step insert+update pattern).
-#[allow(clippy::too_many_arguments)]
-pub async fn insert_complete_run_step(
-    pool: &SqlitePool,
-    run_id: &str,
-    node_id: &str,
-    node_name: &str,
-    status: &str,
-    attempt: i32,
-    instructions_hash: &str,
-    exit_code: Option<i32>,
-    log_output: Option<&str>,
-    cost_usd: Option<f64>,
-    model: Option<&str>,
-    approval_state: Option<&str>,
-    iteration_index: Option<i32>,
-    loop_parent_id: Option<&str>,
-) -> Result<i64, String> {
-    let now = chrono::Utc::now().to_rfc3339();
-    let result = sqlx::query(
-        "INSERT INTO run_steps (run_id, node_id, node_name, started_at, finished_at, status, attempt, instructions_hash, exit_code, log_output, cost_usd, model, approval_state, iteration_index, loop_parent_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(run_id)
-    .bind(node_id)
-    .bind(node_name)
-    .bind(&now)
-    .bind(&now)
-    .bind(status)
-    .bind(attempt)
-    .bind(instructions_hash)
-    .bind(exit_code)
-    .bind(log_output)
-    .bind(cost_usd)
-    .bind(model)
-    .bind(approval_state)
-    .bind(iteration_index)
-    .bind(loop_parent_id)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("insert_complete_run_step failed: {}", e))?;
-    Ok(result.last_insert_rowid())
 }
 
 pub async fn get_run_steps(pool: &SqlitePool, run_id: &str) -> Result<Vec<RunStepRow>, String> {
     let rows = sqlx::query(
-        "SELECT id, run_id, node_id, node_name, started_at, finished_at, status, exit_code, log_output, attempt, cost_usd, model, approval_state, instructions_hash
+        "SELECT id, run_id, node_id, node_name, started_at, finished_at, status, exit_code, log_output, attempt, cost_usd, model, approval_state, instructions_hash, step_key
          FROM run_steps WHERE run_id = ? ORDER BY id ASC",
     )
     .bind(run_id)
@@ -459,6 +429,7 @@ pub async fn get_run_steps(pool: &SqlitePool, run_id: &str) -> Result<Vec<RunSte
             model: r.get("model"),
             approval_state: r.get("approval_state"),
             instructions_hash: r.get("instructions_hash"),
+            step_key: r.get("step_key"),
         })
         .collect())
 }
@@ -683,74 +654,17 @@ pub async fn get_usage_stats(pool: &SqlitePool) -> Result<UsageStats, String> {
     Ok(stats)
 }
 
-/// Find a cached successful step matching the given instructions hash.
-/// Returns (log_output, cost_usd) if found.
-pub async fn find_cached_step(
-    pool: &SqlitePool,
-    hash: &str,
-) -> Result<Option<(String, Option<f64>)>, String> {
-    let row = sqlx::query(
-        "SELECT log_output, cost_usd FROM run_steps
+/// Output of the latest successful step that was given exactly the same thing to do.
+pub async fn find_cached_step(pool: &SqlitePool, hash: &str) -> Result<Option<String>, String> {
+    sqlx::query_scalar(
+        "SELECT log_output FROM run_steps
          WHERE instructions_hash = ? AND status = 'Success' AND log_output IS NOT NULL
          ORDER BY id DESC LIMIT 1",
     )
     .bind(hash)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("find_cached_step failed: {}", e))?;
-
-    Ok(row.map(|r| {
-        let output: String = r.get::<Option<String>, _>("log_output").unwrap_or_default();
-        let cost: Option<f64> = r.get("cost_usd");
-        (output, cost)
-    }))
-}
-
-pub struct RunStepInsert {
-    pub run_id: String,
-    pub node_id: String,
-    pub node_name: String,
-    pub status: String,
-    pub attempt: i32,
-    pub instructions_hash: String,
-    pub exit_code: Option<i32>,
-    pub log_output: Option<String>,
-    pub cost_usd: Option<f64>,
-    pub model: Option<String>,
-    pub approval_state: Option<String>,
-    pub iteration_index: Option<i32>,
-    pub loop_parent_id: Option<String>,
-}
-
-pub async fn insert_run_steps_batch(pool: &SqlitePool, steps: &[RunStepInsert]) -> Result<(), String> {
-    let mut tx = pool.begin().await.map_err(|e| format!("begin tx failed: {}", e))?;
-    let now = chrono::Utc::now().to_rfc3339();
-    for step in steps {
-        sqlx::query(
-            "INSERT INTO run_steps (run_id, node_id, node_name, started_at, finished_at, status, attempt, instructions_hash, exit_code, log_output, cost_usd, model, approval_state, iteration_index, loop_parent_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&step.run_id)
-        .bind(&step.node_id)
-        .bind(&step.node_name)
-        .bind(&now)
-        .bind(&now)
-        .bind(&step.status)
-        .bind(step.attempt)
-        .bind(&step.instructions_hash)
-        .bind(step.exit_code)
-        .bind(step.log_output.as_deref())
-        .bind(step.cost_usd)
-        .bind(step.model.as_deref())
-        .bind(step.approval_state.as_deref())
-        .bind(step.iteration_index)
-        .bind(step.loop_parent_id.as_deref())
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| format!("batch insert failed: {}", e))?;
-    }
-    tx.commit().await.map_err(|e| format!("commit tx failed: {}", e))?;
-    Ok(())
+    .map_err(|e| format!("find_cached_step failed: {}", e))
 }
 
 pub async fn get_avg_ai_step_cost(pool: &SqlitePool) -> Result<Option<f64>, String> {

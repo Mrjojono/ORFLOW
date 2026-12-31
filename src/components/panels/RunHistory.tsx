@@ -3,7 +3,7 @@ import { useRunStore } from "../../stores/runStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useProjectStore } from "../../stores/projectStore";
-import type { RunRow } from "../../types/run";
+import { canResume, type RunRow } from "../../types/run";
 import { formatDuration } from "../../lib/format";
 import { addToast } from "../../lib/errorReporter";
 
@@ -21,7 +21,7 @@ function formatTime(iso: string): string {
   }
 }
 
-type StatusFilter = "all" | "success" | "failed" | "cancelled";
+type StatusFilter = "all" | "success" | "failed" | "cancelled" | "interrupted";
 type DateFilter = "all" | "today" | "week" | "month";
 
 export default memo(function RunHistory() {
@@ -29,7 +29,6 @@ export default memo(function RunHistory() {
   const persistedHistory = useRunStore((s) => s.persistedHistory);
   const running = useRunStore((s) => s.running);
   const resumeRun = useRunStore((s) => s.resumeRun);
-  const lastRunInputs = useRunStore((s) => s.lastRunInputs);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const settings = useSettingsStore((s) => s.settings);
   const currentProject = useProjectStore((s) => s.currentProject);
@@ -86,24 +85,12 @@ export default memo(function RunHistory() {
     });
   }, [allRuns, statusFilter, pipelineFilter, dateFilter]);
 
-  const parseInputs = (triggerInput: string | null): Record<string, string> => {
-    if (!triggerInput) return {};
+  const handleResume = async (runId: string) => {
+    if (!currentProject) return;
     try {
-      return JSON.parse(triggerInput);
-    } catch {
-      return {};
-    }
-  };
-
-  const handleResume = async (runId: string, triggerInput?: string | null) => {
-    if (!currentPipeline || !currentProject) return;
-    const cliPath = settings?.claude_cli_path || "claude";
-    // Use persisted trigger_input if available, fall back to last in-memory inputs
-    const inputs = triggerInput ? parseInputs(triggerInput) : lastRunInputs;
-    try {
-      await resumeRun(runId, currentPipeline, inputs, cliPath, currentProject.path);
+      await resumeRun(runId, currentPipeline, settings?.claude_cli_path || "claude", currentProject.path);
     } catch (e) {
-      console.error("Resume failed:", e);
+      addToast(`Resume failed: ${e}`, "error");
     }
   };
 
@@ -150,7 +137,7 @@ export default memo(function RunHistory() {
       {/* Filter bar */}
       <div className="border-b border-zinc-800 px-4 py-2">
         <div className="mb-2 flex flex-wrap gap-1">
-          {(["all", "success", "failed", "cancelled"] as StatusFilter[]).map((s) => (
+          {(["all", "success", "failed", "cancelled", "interrupted"] as StatusFilter[]).map((s) => (
             <button
               key={s}
               onClick={() => setStatusFilter(s)}
@@ -158,7 +145,7 @@ export default memo(function RunHistory() {
                 statusFilter === s
                   ? s === "success" ? "bg-green-500/20 text-green-400"
                     : s === "failed" ? "bg-red-500/20 text-red-400"
-                    : s === "cancelled" ? "bg-yellow-500/20 text-yellow-400"
+                    : s === "cancelled" || s === "interrupted" ? "bg-yellow-500/20 text-yellow-400"
                     : "bg-zinc-600/30 text-zinc-200"
                   : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
               }`}
@@ -217,7 +204,7 @@ export default memo(function RunHistory() {
                         ? "text-green-400"
                         : run.status === "failed"
                           ? "text-red-400"
-                          : run.status === "cancelled"
+                          : run.status === "cancelled" || run.status === "interrupted"
                             ? "text-yellow-400"
                             : "text-zinc-400"
                     }`}
@@ -241,12 +228,12 @@ export default memo(function RunHistory() {
                 )}
               </div>
               <div className="mt-2 flex gap-2">
-                {run.status === "failed" && !running && (
+                {canResume(run.status) && !running && (
                   <button
                     onClick={() => handleResume(run.run_id)}
                     className="rounded bg-blue-600/20 px-2 py-0.5 text-xs text-blue-400 hover:bg-blue-600/30"
                   >
-                    Resume from failure
+                    Resume
                   </button>
                 )}
               </div>
@@ -275,7 +262,7 @@ export default memo(function RunHistory() {
                         ? "text-green-400"
                         : run.status === "failed"
                           ? "text-red-400"
-                          : run.status === "cancelled"
+                          : run.status === "cancelled" || run.status === "interrupted"
                             ? "text-yellow-400"
                             : "text-zinc-400"
                     }`}
@@ -294,12 +281,12 @@ export default memo(function RunHistory() {
                 <span>{run.id}</span>
               </div>
               <div className="mt-2 flex gap-2">
-                {run.status === "failed" && !running && (
+                {canResume(run.status) && !running && (
                   <button
-                    onClick={() => handleResume(run.id, run.trigger_input)}
+                    onClick={() => handleResume(run.id)}
                     className="rounded bg-blue-600/20 px-2 py-0.5 text-xs text-blue-400 hover:bg-blue-600/30"
                   >
-                    Resume from failure
+                    Resume
                   </button>
                 )}
                 <button

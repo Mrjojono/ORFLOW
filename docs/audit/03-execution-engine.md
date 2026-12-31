@@ -38,41 +38,41 @@ sequenceDiagram
 
 ## Problèmes
 
-### M1 — Les enfants d'un groupe parallèle ou d'une boucle s'exécutent deux fois (critique) [Exécuté]
+### M1 — Les enfants d'un groupe parallèle ou d'une boucle s'exécutent deux fois (critique) [Exécuté] — corrigé au sprint 2
 - Groupe parallèle de `c1` et `c2` : attendu 2 exécutions, observé `c1, c2, c2, c1`.
 - Boucle sur `a, b` : attendu `[a] [b]`, observé `[a] [b] []`, la dernière avec un `$LOOP_ITEM` vide.
 
 Cause : des arêtes implicites groupe → enfant placent les enfants au niveau suivant (l. 1145-1156), alors que le groupe les a déjà exécutés. **Conséquence : deux commits, deux déploiements, double facturation.**
 → Les enfants appartiennent au groupe et ne sont jamais planifiés au premier niveau.
 
-### M2 — La suite s'exécute même après un échec (critique) [Exécuté]
+### M2 — La suite s'exécute même après un échec (critique) [Exécuté] — corrigé au sprint 2
 `should_execute_edge` renvoie vrai sans condition (l. 1029). « test échoue → deploy » relié par l'arête par défaut a bien produit `deployed`.
 → Sans condition = `success`. Migration explicite des anciens fichiers vers `always` si l'utilisateur le souhaite.
 
-### M3 — Un nœud qui plante est ignoré et l'exécution est déclarée réussie (critique) [Exécuté]
+### M3 — Un nœud qui plante est ignoré et l'exécution est déclarée réussie (critique) [Exécuté] — corrigé au sprint 2
 Quand la sortie d'une étape dépasse 4 096 octets et que la coupe tombe au milieu d'un caractère accentué, le nœud IA suivant plante (`executor.rs:850`). Observé : le nœud reste `Running`, Claude n'est jamais appelé, statut final **`success`**. Se produit lorsque la session n'est pas partagée ou pour le premier nœud IA. En français, ce cas arrivera.
 
 Deux défauts : la coupe non sûre, et surtout `if let Ok(result)` (l. 2246), qui ignore **tout** plantage. Même coupe dans `agent_manager.rs:51` (la liste des agents plante si le 120ᵉ octet d'une description est au milieu d'un caractère [Exécuté]) et `pipeline_engine.rs:434` [Lu].
 → Coupe sur frontière de caractère ; plantage = nœud `Failed`.
 
-### M4 — « Annuler » ne fonctionne pas pendant une approbation (élevée) [Exécuté]
+### M4 — « Annuler » ne fonctionne pas pendant une approbation (élevée) [Exécuté] — corrigé au sprint 2
 L'attente n'écoute que la réponse (l. 961-995). Quatre secondes après l'annulation, l'exécution n'était pas terminée. Sans délai configuré, elle reste active et bloque tout nouveau lancement.
 
-### M5 — Deux approbations simultanées : l'une est refusée toute seule (élevée) [Exécuté]
+### M5 — Deux approbations simultanées : l'une est refusée toute seule (élevée) [Exécuté] — corrigé au sprint 2
 Un seul emplacement `approval_tx`. Deux demandes, une acceptation, aucun refus : la première est `Failed`, l'exécution aussi. L'interface ne garde également qu'une demande.
 → Une table de demandes, indexée par exécution et nœud, et conservée en base.
 
-### M6 — Des processus survivent à l'annulation (élevée) [Exécuté]
+### M6 — Des processus survivent à l'annulation (élevée) [Exécuté] — corrigé au sprint 2
 Seul `bash` est tué (l. 653-673). Un sous-processus tournait encore après l'annulation. Un serveur ou un script lancé par un agent continue donc en arrière-plan.
 → Groupe de processus (Unix), Job Object (Windows), nettoyage à la fermeture.
 
-### M7 — La reprise perd les résultats précédents (élevée) [Exécuté]
+### M7 — La reprise perd les résultats précédents (élevée) [Exécuté] — corrigé au sprint 2
 Les étapes réutilisées ont une sortie vide (l. 2951). L'étape suivante a reçu littéralement `{output.a}` au lieu de la valeur. La reprise continue donc sur de mauvaises données, avec un statut `success`. Elle utilise en outre le pipeline ouvert à l'écran, quel que soit son nom [Lu].
 
-### M8 — Coûts des sous-pipelines comptés deux fois (élevée) [Exécuté]
+### M8 — Coûts des sous-pipelines comptés deux fois (élevée) [Exécuté] — corrigé au sprint 2
 Un appel à 0,10 $ dans un sous-pipeline donne 0,20 $ à l'écran et en base. Le budget peut donc arrêter une exécution trop tôt. À l'inverse, le coût des essais échoués est perdu [Lu]. Aucun nombre de tokens n'est stocké.
 
-### M9 — Session Claude partagée par défaut (élevée) [Lu, effet en hypothèse]
+### M9 — Session Claude partagée par défaut (élevée) [Lu, effet en hypothèse] — corrigé au sprint 2
 `--continue` reprend « la conversation la plus récente du dossier ». Si l'utilisateur travaille au même moment avec Claude Code dans ce projet, l'agent pourrait reprendre **sa** conversation. Plusieurs nœuds simultanés peuvent aussi viser la même.
 → Identifiants de session explicites (`--session-id` / `--resume`), à vérifier dans la documentation du CLI.
 
@@ -90,6 +90,16 @@ Un appel à 0,10 $ dans un sous-pipeline donne 0,20 $ à l'écran et en base. Le
 | `$KEY` remplace aussi le début de `$KEY_2`, dans un ordre variable | moyenne | Lu |
 | `bash` obligatoire, y compris sous Windows | moyenne | Lu |
 | Collision d'identifiants de nœuds entre parent et sous-pipeline | moyenne | Lu |
+
+### État après le sprint 2
+Corrigés : **M1 à M9** et, dans M11, les tâches de logs, les descendants d'un nœud ignoré, les exécutions restées `running`, le remplacement de `$KEY` et les collisions d'identifiants. Les numéros de ligne ci-dessus renvoient à l'ancien `executor.rs`.
+
+Le moteur est découpé en `graph.rs` (ordre et liens), `runner.rs` (exécution) et `process.rs` (processus). Règles actuelles :
+- Une étape démarre si au moins une entrée l'autorise et si aucune n'est bloquée par un échec non traité.
+- Un lien sans condition signifie « si succès ». `failure` et `always` se choisissent sur le lien.
+- La reprise repart du workflow et des entrées enregistrés, ou de la version à l'écran si c'est le même workflow.
+
+Restent : M10 (sprint 6), la barrière entre niveaux (5.2.4), les secrets des sous-pipelines (sprint 3), `bash` obligatoire et les sorties limitées à 100 Ko. L'arrêt des processus sous Windows (`taskkill`) est écrit mais n'a pas été essayé à la main. Un programme laissé en arrière-plan par une étape **terminée** continue de tourner.
 
 ## Recommandation : REFACTOR du noyau, pas du langage
 

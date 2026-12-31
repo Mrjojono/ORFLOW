@@ -30,7 +30,12 @@ agent-flow/
 │   └── src/
 │       ├── lib.rs          # Plugin registration, command handlers
 │       ├── main.rs         # Entry point
-│       ├── executor.rs     # Pipeline execution engine (process spawning, CLI invocation)
+│       ├── executor.rs     # Run commands (start, resume, cancel, approvals) and run state
+│       ├── runner.rs       # Runs the steps: scheduling, groups, sub-pipelines, sessions, costs
+│       ├── graph.rs        # Execution order, link conditions, retry links (no I/O)
+│       ├── process.rs      # Child processes: output, timeout, cancel, whole-tree kill
+│       ├── files.rs        # Atomic writes and backups
+│       ├── text.rs         # UTF-8-safe cuts: never slice a string by bytes
 │       ├── pipeline_engine.rs  # Pipeline CRUD, agent markdown generation
 │       ├── db.rs           # SQLite persistence (runs, costs, usage stats)
 │       ├── agent_manager.rs    # Agent file management
@@ -53,6 +58,10 @@ agent-flow/
 - **State management**: Zustand stores with actions that call Tauri commands. No Redux.
 - **Error handling**: Use `logError()` / `logWarning()` from `src/lib/errorReporter.ts` + `addToast()` from `uiStore`. Never use `alert()` or `confirm()`: Tauri makes `confirm()` async, so it is always truthy. Ask with `useUIStore.getState().ask()`.
 - **Saving**: every pipeline write goes through `save_pipeline` (Rust), other files through `files::write_atomic`. Side panels declare unapplied edits with `useDraft`.
+- **Links**: no condition means `success`; `failure` and `always` are explicit. A step waits for all its entries. Children of loop/parallel only run through their group.
+- **Processes**: always start them with `process::run`, so cancelling and quitting stop everything they started.
+- **Claude sessions**: resumed by id, only when `shared_session` is on. Never use `--continue`.
+- **Approvals**: several can wait at once, each identified by `request_id`.
 - **Styling**: Tailwind utility classes. Dark theme (zinc/violet palette). No CSS modules or styled-components.
 - **Pipeline data**: JSON files in `.claude/pipelines/`. Agent markdown in `.claude/agents/`. Both are git-trackable.
 

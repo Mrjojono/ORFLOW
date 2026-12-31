@@ -3,7 +3,8 @@ import { useRunStore } from "../../stores/runStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useProjectStore } from "../../stores/projectStore";
-import type { NodeStatus, NodeResult } from "../../types/run";
+import { canResume, type ApprovalRequest, type NodeResult, type NodeStatus } from "../../types/run";
+import { addToast } from "../../lib/errorReporter";
 import { formatDuration } from "../../lib/format";
 import VirtualLogPane from "./VirtualLogPane";
 
@@ -255,14 +256,13 @@ export default memo(function LiveLog() {
   const runState = useRunStore((s) => s.runState);
   const running = useRunStore((s) => s.running);
   const logs = useRunStore((s) => s.logs);
-  const approvalRequest = useRunStore((s) => s.approvalRequest);
+  const approvalRequests = useRunStore((s) => s.approvalRequests);
   const respondToApproval = useRunStore((s) => s.respondToApproval);
   const cancelRun = useRunStore((s) => s.cancelRun);
   const resumeRun = useRunStore((s) => s.resumeRun);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const settings = useSettingsStore((s) => s.settings);
   const currentProject = useProjectStore((s) => s.currentProject);
-  const lastRunInputs = useRunStore((s) => s.lastRunInputs);
   const approvalResponse = useRunStore((s) => s.approvalResponse);
   const loopCostSnapshot = useRunStore((s) => s.loopCostSnapshot);
   const logEndRef = useRef<HTMLDivElement>(null);
@@ -387,6 +387,10 @@ export default memo(function LiveLog() {
     );
   }
 
+  const answer = (request: ApprovalRequest, approved: boolean) => {
+    respondToApproval(request, approved).catch((e) => addToast(String(e), "warning"));
+  };
+
   const handleResume = async () => {
     if (!currentPipeline || !currentProject || !runState) return;
     const cliPath = settings?.claude_cli_path || "claude";
@@ -394,12 +398,11 @@ export default memo(function LiveLog() {
       await resumeRun(
         runState.run_id,
         currentPipeline,
-        lastRunInputs,
         cliPath,
         currentProject.path,
       );
     } catch (e) {
-      console.error("Resume failed:", e);
+      addToast(`Resume failed: ${e}`, "error");
     }
   };
 
@@ -451,7 +454,7 @@ export default memo(function LiveLog() {
                 Export
               </button>
             )}
-            {runState.status === "failed" && !running && (
+            {canResume(runState.status) && !running && (
               <button
                 onClick={handleResume}
                 className="rounded bg-blue-600/20 px-2 py-0.5 text-xs text-blue-400 hover:bg-blue-600/30"
@@ -472,30 +475,30 @@ export default memo(function LiveLog() {
       </div>
 
       {/* Approval request banner */}
-      {approvalRequest && (
-        <div className="border-b border-yellow-500/30 bg-yellow-500/10 px-4 py-3">
+      {approvalRequests.map((request) => (
+        <div key={request.request_id} className="border-b border-yellow-500/30 bg-yellow-500/10 px-4 py-3">
           <div className="mb-2 text-sm text-yellow-300">
-            Approval required for: <strong>{approvalRequest.name}</strong>
+            Approval required for: <strong>{request.name}</strong>
           </div>
           <div className="flex gap-2">
             <button
-              onClick={() => respondToApproval(true)}
+              onClick={() => answer(request, true)}
               className="rounded bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-500"
             >
               Approve
             </button>
             <button
-              onClick={() => respondToApproval(false)}
+              onClick={() => answer(request, false)}
               className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-500"
             >
               Reject
             </button>
           </div>
         </div>
-      )}
+      ))}
 
       {/* Approval response confirmation */}
-      {approvalResponse && !approvalRequest && (
+      {approvalResponse && approvalRequests.length === 0 && (
         <div className={`border-b px-4 py-2 text-xs font-medium ${
           approvalResponse === "approved"
             ? "border-green-500/30 bg-green-500/10 text-green-400"
@@ -512,7 +515,7 @@ export default memo(function LiveLog() {
             <NodeRow
               key={nodeId}
               nodeId={nodeId}
-              name={nodeNames[nodeId] || nodeId}
+              name={nodeNames[nodeId] || runState.node_results[nodeId]?.node_name || nodeId}
               result={runState.node_results[nodeId]}
               nodeLogs={logs[nodeId] || []}
               isActive={runState.current_node === nodeId}

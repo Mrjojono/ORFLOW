@@ -100,8 +100,8 @@ Le greffon de dialogue de Tauri remplace `window.confirm` par une fonction async
 Les panneaux gardaient un brouillon jusqu'au clic sur « Apply Changes ». Ctrl+S, l'exécution, un clic sur un autre nœud ou la fermeture du panneau l'ignoraient ou le perdaient.
 → `useDraft` : le brouillon est appliqué avant toute action.
 
-### État après le sprint 1
-Corrigés : **D1, D2, D3, D4, D9, D10, D11**, et D7 pour les fichiers. Restent D5, D6, D8 et la partie SQLite de D7 (sprint 6).
+### État après le sprint 2
+Corrigés : **D1, D2, D3, D4, D9, D10, D11**, et D7 pour les fichiers. D8 en partie : durées réelles, workflow exécuté et projet conservés en base. Restent D5, D6, la suite de D8 (pagination, purge, export, tokens) et la partie SQLite de D7 (sprint 6).
 
 ## Schéma cible proposé
 

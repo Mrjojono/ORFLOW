@@ -17,27 +17,30 @@ pub struct LogInfo {
     pub entries: Vec<LogEntry>,
 }
 
+/// Name of the log file, without its extension. Shared with the logger set up in `lib.rs`.
+pub const LOG_FILE: &str = "agentflow";
+const LEVELS: [&str; 5] = ["ERROR", "WARN", "INFO", "DEBUG", "TRACE"];
+
 fn log_file_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let log_dir = app
         .path()
         .app_log_dir()
         .map_err(|e| format!("Failed to get log dir: {}", e))?;
-    Ok(log_dir.join("agentflow.log"))
+    Ok(log_dir.join(format!("{}.log", LOG_FILE)))
 }
 
 fn parse_log_line(line: &str) -> Option<LogEntry> {
-    // Format: [date][level][target] message
+    // Format: [2024-01-01][12:00:00][target][LEVEL] message
     // or: 2024-01-01T12:00:00.000 [LEVEL] message
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return None;
     }
 
-    // Try bracket format: [2024-01-01][12:00:00][LEVEL] message
     if trimmed.starts_with('[') {
         let mut parts = Vec::new();
         let mut rest = trimmed;
-        while rest.starts_with('[') {
+        while rest.starts_with('[') && !parts.last().is_some_and(|p| LEVELS.contains(p)) {
             if let Some(end) = rest.find(']') {
                 parts.push(&rest[1..end]);
                 rest = &rest[end + 1..];
@@ -45,10 +48,10 @@ fn parse_log_line(line: &str) -> Option<LogEntry> {
                 break;
             }
         }
-        if parts.len() >= 3 {
+        if let [date, time, .., level] = parts[..] {
             return Some(LogEntry {
-                timestamp: format!("{} {}", parts[0], parts[1]),
-                level: parts[2].to_string(),
+                timestamp: format!("{} {}", date, time),
+                level: level.to_string(),
                 message: rest.trim().to_string(),
             });
         }
@@ -149,4 +152,16 @@ pub fn clear_error_log(app: AppHandle) -> Result<(), String> {
         file.flush().map_err(|e| format!("Failed to flush: {}", e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_level_written_by_the_logger() {
+        let entry = parse_log_line("[2026-01-02][10:20:30][app_lib::db][ERROR] [x] broken").unwrap();
+        assert_eq!((entry.level.as_str(), entry.message.as_str()), ("ERROR", "[x] broken"));
+        assert_eq!(entry.timestamp, "2026-01-02 10:20:30");
+    }
 }

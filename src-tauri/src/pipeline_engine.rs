@@ -1,4 +1,4 @@
-use crate::files;
+use crate::{files, text};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -72,6 +72,9 @@ pub struct Pipeline {
     /// Stable identity: survives renames. Older files get one on their next save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// Rules the file was written with, see `FORMAT`. Absent from older files.
+    #[serde(default)]
+    pub format: u32,
     pub name: String,
     #[serde(default)]
     pub description: String,
@@ -81,7 +84,8 @@ pub struct Pipeline {
     pub variables: HashMap<String, String>,
     pub nodes: Vec<PipelineNode>,
     pub edges: Vec<PipelineEdge>,
-    #[serde(default = "default_true")]
+    /// Consecutive AI steps continue the same Claude conversation.
+    #[serde(default)]
     pub shared_session: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
@@ -98,10 +102,6 @@ fn default_version() -> String {
     "1.0.0".to_string()
 }
 
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PipelineInfo {
     pub name: String,
@@ -116,6 +116,8 @@ pub struct SavedPipeline {
     pub pipeline: Pipeline,
 }
 
+/// Since 1, a link without a condition means "on success". It used to mean "always".
+const FORMAT: u32 = 1;
 const FILE_SUFFIX: &str = ".pipeline.json";
 /// File systems stop at 255 bytes; leave room for prefixes and suffixes.
 const MAX_STEM_BYTES: usize = 120;
@@ -152,6 +154,12 @@ fn pipeline_files(project_path: &str) -> Result<Vec<(PathBuf, serde_json::Value)
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(files)
+}
+
+/// Every readable pipeline of the project.
+pub fn read_project_pipelines(project_path: &str) -> Vec<Pipeline> {
+    let files = pipeline_files(project_path).unwrap_or_default();
+    files.into_iter().filter_map(|(_, value)| serde_json::from_value(value).ok()).collect()
 }
 
 /// First file for this name that no other pipeline uses, whatever the letter case.
@@ -261,6 +269,7 @@ pub fn save_pipeline(
             }
         }
     };
+    pipeline.format = FORMAT;
     pipeline.id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
 
     let json = serde_json::to_string_pretty(&pipeline)
@@ -402,7 +411,7 @@ The JSON must match this exact schema:
       "id": "edge-1",
       "from": "node-1",
       "to": "node-2",
-      "condition": "success | failure | null"
+      "condition": "success | failure | always | null"
     }
   ]
 }
@@ -431,7 +440,7 @@ Rules:
 - Node IDs: "node-1", "node-2", etc.
 - Edge IDs: "edge-1", "edge-2", etc.
 - Lay out nodes top-to-bottom: first node at {x: 300, y: 100}, increment y by 150 for each subsequent node.
-- Connect sequential nodes with edges. Use "condition": "success" for conditional flows.
+- Connect sequential nodes with edges. Without a "condition" the target only runs on success; use "failure" for recovery steps and "always" for cleanup.
 - For parallel tasks, create a "parallel" node with children, then connect the parallel node to the next step.
 - Keep the pipeline practical and minimal — don't over-engineer.
 - Use "shell" type for running commands, linters, tests, builds, deployments.
@@ -486,7 +495,7 @@ pub async fn generate_pipeline(
                 serde_json::from_str(&json)
                     .map_err(|e| format!("Failed to parse extracted JSON: {}", e))
             })
-    }).map_err(|e| format!("Failed to parse Claude's response as a pipeline: {}. Raw output starts with: {}", e, &stdout[..stdout.len().min(200)]))?;
+    }).map_err(|e| format!("Failed to parse Claude's response as a pipeline: {}. Raw output starts with: {}", e, text::head(stdout, 200)))?;
 
     // Validate edge references
     let node_ids: Vec<&str> = pipeline.nodes.iter().map(|n| n.id.as_str()).collect();
@@ -501,6 +510,7 @@ pub async fn generate_pipeline(
 
     // If name is empty, generate from prompt
     let mut pipeline = pipeline;
+    pipeline.format = FORMAT;
     if pipeline.name.is_empty() {
         let name: String = prompt
             .chars()

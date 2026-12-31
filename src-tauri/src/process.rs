@@ -1,0 +1,347 @@
+//! External commands: started, streamed, and stopped with everything they started.
+
+use crate::executor::{parse_cost_from_stderr, NodeStatus};
+use crate::text;
+use std::collections::BTreeSet;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, watch};
+
+/// Output kept per step and handed to the next ones.
+const MAX_CAPTURE: usize = 102_400;
+/// Time left to a program to finish cleanly before it is killed.
+const GRACE: Duration = Duration::from_secs(2);
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub status: NodeStatus,
+    pub exit_code: Option<i32>,
+    pub cost_usd: Option<f64>,
+    pub output: String,
+    /// Claude conversation, to continue it in a later step.
+    pub session_id: Option<String>,
+}
+
+impl Outcome {
+    pub fn new(status: NodeStatus, output: impl Into<String>) -> Self {
+        let exit_code = match status {
+            NodeStatus::Success | NodeStatus::Skipped => Some(0),
+            NodeStatus::Failed => Some(1),
+            _ => None,
+        };
+        Self { status, exit_code, cost_usd: None, output: output.into(), session_id: None }
+    }
+}
+
+/// Resolves when the run is cancelled, immediately if it already is.
+pub async fn cancelled(cancel: &watch::Receiver<bool>) {
+    let mut cancel = cancel.clone();
+    // An error means the run no longer exists: same thing.
+    let _ = cancel.wait_for(|c| *c).await.is_ok();
+}
+
+// --- Process trees ---
+
+/// Commands being executed, to stop them if the app quits.
+static RUNNING: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+
+fn running() -> std::sync::MutexGuard<'static, BTreeSet<u32>> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A command and everything it started. Dropping it before `release` kills them all.
+struct Tree(u32);
+
+impl Tree {
+    fn new(pid: u32) -> Self {
+        running().insert(pid);
+        Self(pid)
+    }
+
+    /// The command ended by itself. What it left in the background was meant to stay.
+    fn release(self) {
+        running().remove(&self.0);
+        std::mem::forget(self);
+    }
+
+    async fn stop(self, child: &mut Child) {
+        ask_to_stop(self.0);
+        let ended = tokio::time::timeout(GRACE, async {
+            let _ = child.wait().await;
+            while is_alive(self.0) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        if ended.await.is_ok() {
+            self.release();
+        } else {
+            drop(self);
+            let _ = child.wait().await;
+        }
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        kill(self.0);
+        running().remove(&self.0);
+    }
+}
+
+/// Stop every command still running. Called when the app quits.
+pub fn stop_all() {
+    let pids: Vec<u32> = running().iter().copied().collect();
+    pids.iter().for_each(|pid| ask_to_stop(*pid));
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(1) && pids.iter().any(|pid| is_alive(*pid)) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    pids.into_iter().filter(|pid| is_alive(*pid)).for_each(kill);
+}
+
+// Each command leads its own process group, which its children join.
+#[cfg(unix)]
+fn signal(pid: u32, signal: i32) -> bool {
+    // SAFETY: plain system call. `pid` is a group we created, never 0 or 1.
+    unsafe { libc::killpg(pid as i32, signal) == 0 }
+}
+#[cfg(unix)]
+fn ask_to_stop(pid: u32) {
+    signal(pid, libc::SIGTERM);
+}
+#[cfg(unix)]
+fn is_alive(pid: u32) -> bool {
+    signal(pid, 0)
+}
+#[cfg(unix)]
+fn kill(pid: u32) {
+    signal(pid, libc::SIGKILL);
+}
+
+// Windows has no polite way to stop a console program: the whole tree is ended at once.
+#[cfg(windows)]
+fn ask_to_stop(pid: u32) {
+    kill(pid);
+}
+#[cfg(windows)]
+fn is_alive(_pid: u32) -> bool {
+    false
+}
+#[cfg(windows)]
+fn kill(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = std::process::Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+// --- Output ---
+
+#[derive(Default)]
+struct Capture {
+    stdout: String,
+    stderr: Vec<String>,
+    stderr_size: usize,
+    /// Claude's final answer, better than the text gathered along the way.
+    answer: Option<String>,
+    cost_usd: Option<f64>,
+    session_id: Option<String>,
+    reported_error: bool,
+    cut: bool,
+}
+
+impl Capture {
+    /// Keep a line of output, up to the limit.
+    fn keep(&mut self, line: &str) {
+        let room = MAX_CAPTURE.saturating_sub(self.stdout.len());
+        if !self.stdout.is_empty() && room > 0 {
+            self.stdout.push('\n');
+        }
+        let kept = text::head(line, room);
+        self.cut |= kept.len() < line.len();
+        self.stdout.push_str(kept);
+    }
+
+    fn keep_stderr(&mut self, line: &str) {
+        if self.stderr_size < MAX_CAPTURE {
+            self.stderr_size += line.len() + 1;
+            self.stderr.push(line.to_string());
+        }
+    }
+
+    /// Read one `stream-json` event of the Claude CLI. Returns the lines to show.
+    fn claude_event(&mut self, line: &str) -> Vec<String> {
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            return vec![];
+        };
+        let mut shown = Vec::new();
+        match event["type"].as_str() {
+            Some("assistant") => {
+                for item in event["message"]["content"].as_array().into_iter().flatten() {
+                    match item["type"].as_str() {
+                        Some("text") => {
+                            let text = item["text"].as_str().unwrap_or_default();
+                            shown.extend(text.lines().filter(|l| !l.is_empty()).map(str::to_string));
+                            self.keep(text);
+                        }
+                        Some("tool_use") => {
+                            shown.push(format!("[tool] {}", item["name"].as_str().unwrap_or("unknown")));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("result") => {
+                self.answer = event["result"].as_str().map(str::to_string);
+                self.cost_usd = event["total_cost_usd"].as_f64();
+                self.session_id = event["session_id"].as_str().map(str::to_string);
+                self.reported_error = event["is_error"].as_bool().unwrap_or(false);
+                if self.reported_error {
+                    let detail = self.answer.as_deref().or(event["subtype"].as_str()).unwrap_or("no detail");
+                    shown.push(format!("Claude reported an error: {}", detail));
+                }
+            }
+            _ => {}
+        }
+        shown
+    }
+}
+
+/// Call `on_line` for each line. Bytes that are not valid text are replaced, not fatal:
+/// a reader that stops would block the command.
+async fn read_lines(source: impl AsyncRead + Unpin, mut on_line: impl FnMut(&str)) {
+    let mut reader = BufReader::new(source);
+    let mut bytes = Vec::new();
+    while matches!(reader.read_until(b'\n', &mut bytes).await, Ok(n) if n > 0) {
+        while matches!(bytes.last(), Some(b'\n' | b'\r')) {
+            bytes.pop();
+        }
+        on_line(&String::from_utf8_lossy(&bytes));
+        bytes.clear();
+    }
+}
+
+/// Run a command to its end, its time limit or the cancellation, whichever comes first.
+pub async fn run(
+    mut command: Command,
+    claude: bool,
+    limit: Option<Duration>,
+    cancel: &watch::Receiver<bool>,
+    log: impl Fn(Vec<String>) + Send + Sync + 'static,
+) -> Outcome {
+    // No input: a program that asks a question must fail, not wait for nobody.
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.process_group(0);
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            let message = format!("Could not start the command: {}", e);
+            log(vec![message.clone()]);
+            return Outcome { exit_code: None, ..Outcome::new(NodeStatus::Failed, message) };
+        }
+    };
+    let pid = child.id().expect("a process that was just started has an id");
+    let tree = Tree::new(pid);
+
+    let capture = Arc::new(Mutex::new(Capture::default()));
+    let lock = |c: &Arc<Mutex<Capture>>| -> Capture {
+        std::mem::take(&mut *c.lock().unwrap_or_else(|e| e.into_inner()))
+    };
+    let log = Arc::new(log);
+    let (lines, mut to_show) = mpsc::unbounded_channel::<String>();
+
+    if let Some(stdout) = child.stdout.take() {
+        let (lines, capture) = (lines.clone(), capture.clone());
+        tokio::spawn(read_lines(stdout, move |line| {
+            let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
+            if claude {
+                capture.claude_event(line).into_iter().for_each(|l| drop(lines.send(l)));
+            } else {
+                capture.keep(line);
+                let _ = lines.send(line.to_string());
+            }
+        }));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        let capture = capture.clone();
+        tokio::spawn(read_lines(stderr, move |line| {
+            capture.lock().unwrap_or_else(|e| e.into_inner()).keep_stderr(line);
+            let _ = lines.send(format!("[stderr] {}", line));
+        }));
+    } else {
+        drop(lines);
+    }
+    // Shows lines in small batches. Ends when both readers have reached the end.
+    let shown = log.clone();
+    let mut display = tokio::spawn(async move {
+        while let Some(first) = to_show.recv().await {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let mut batch = vec![first];
+            while let Ok(line) = to_show.try_recv() {
+                batch.push(line);
+            }
+            shown(batch);
+        }
+    });
+
+    let time_is_up = async {
+        match limit {
+            Some(limit) => tokio::time::sleep(limit).await,
+            None => std::future::pending().await,
+        }
+    };
+    let ended = tokio::select! {
+        exit = child.wait() => Some(exit),
+        _ = time_is_up => None,
+        _ = cancelled(cancel) => None,
+    };
+    let Some(exit) = ended else {
+        tree.stop(&mut child).await;
+        let _ = tokio::time::timeout(Duration::from_millis(500), &mut display).await;
+        let stopped = *cancel.borrow() || cancel.has_changed().is_err();
+        let (status, message) = if stopped {
+            (NodeStatus::Cancelled, "Cancelled: the command was stopped".to_string())
+        } else {
+            let secs = limit.unwrap_or_default().as_secs_f64();
+            (NodeStatus::Failed, format!("Timeout after {:.0}s: the command was stopped", secs))
+        };
+        log(vec![message]);
+        return Outcome { exit_code: None, ..Outcome::new(status, lock(&capture).stdout) };
+    };
+
+    // The end of the output can arrive after the end of the command. If a process left in
+    // the background still holds it open, do not wait for that one.
+    if tokio::time::timeout(Duration::from_millis(500), &mut display).await.is_err() && !is_alive(pid) {
+        let _ = tokio::time::timeout(Duration::from_secs(10), &mut display).await;
+    }
+    tree.release();
+
+    let done = lock(&capture);
+    if done.cut {
+        log(vec![format!("Only the first {} KB of this output are passed to the next steps", MAX_CAPTURE / 1024)]);
+    }
+    let code = match exit {
+        Ok(exit) => exit.code(),
+        Err(e) => {
+            log(vec![format!("Process error: {}", e)]);
+            None
+        }
+    };
+    let status = if code == Some(0) && !done.reported_error { NodeStatus::Success } else { NodeStatus::Failed };
+    Outcome {
+        status,
+        exit_code: code,
+        cost_usd: if claude { done.cost_usd.or_else(|| parse_cost_from_stderr(&done.stderr)) } else { None },
+        output: done.answer.unwrap_or(done.stdout),
+        session_id: done.session_id,
+    }
+}

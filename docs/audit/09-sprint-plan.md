@@ -2,7 +2,7 @@
 
 Liste complète des tâches prévues. Plan validé le 31 décembre 2026. Chaque sprint attend ton accord avant de démarrer.
 
-**Avancement :** sprints 0 et 1 terminés, en attente de fusion dans `main`. Les vérifications automatiques n'ont pas encore tourné sur GitHub.
+**Avancement :** sprints 0 et 1 fusionnés dans `main` (PR 1 et 2, vérifications GitHub réussies sous Linux, Windows et macOS). Sprint 2 terminé sur la branche `sprint-2/moteur`, en attente de fusion.
 
 ## Méthode
 
@@ -106,7 +106,16 @@ flowchart LR
 | 2.2.6 | Sessions Claude explicites, partage désactivé par défaut | M9 | P0 | M |
 | 2.2.7 | Réparer le journal d'erreurs sous Linux | U1 | P1 | S |
 
-**Sortie :** toutes les sondes du moteur donnent le résultat attendu.
+**Ajouté en cours de sprint**
+| ID | Tâche | Réf. | P | T |
+|---|---|---|---|---|
+| 2.1.7 | Une étape attend toutes ses entrées ; un échec non traité bloque la suite | M2 | P0 | M |
+| 2.1.8 | Une boucle ne saute plus les répétitions identiques | M1 | P0 | S |
+| 2.1.9 | Étapes de même identifiant dans un sous-pipeline : plus de mélange | M11 | P1 | S |
+| 2.2.8 | Une commande qui attend une saisie, écrit du binaire ou laisse un serveur en fond ne bloque plus l'exécution | M6 | P0 | S |
+| 2.2.9 | Demander avant de fermer pendant une exécution ; elle peut ensuite être reprise | M6 | P0 | S |
+
+**Sortie :** toutes les sondes du moteur donnent le résultat attendu. **Atteinte** (92 tests Rust, 102 tests d'interface, 22 vérifications dans l'application réelle sous Linux).
 
 ## Sprint 3 — Sécurité
 **But :** ouvrir un projet inconnu ne met pas la machine en danger.

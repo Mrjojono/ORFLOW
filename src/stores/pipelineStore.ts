@@ -82,6 +82,40 @@ function withoutMissingChildren(p: Pipeline): Pipeline {
   };
 }
 
+/**
+ * Older files: a link without a condition also ran after a failure. It now needs a
+ * success, so let the user decide what those links should do. Dismissing changes nothing.
+ */
+async function settleOldLinks<T extends Partial<Pipeline>>(p: T): Promise<T> {
+  const count = p.format ? 0 : (p.edges ?? []).filter((e) => !e.condition).length;
+  if (count === 0) return p;
+  const answer = await useUIStore.getState().ask({
+    title: "Links without a condition",
+    message:
+      `"${p.name}" was made with an older version. ${count === 1 ? "One link has" : `${count} links have`} no condition: ` +
+      "the next step used to run even after a failure. It now runs only after a success.",
+    buttons: [
+      { value: "success", label: "Only after a success", style: "primary" },
+      { value: "always", label: "Run even after a failure" },
+    ],
+  });
+  if (!answer) return p;
+  const edges = p.edges?.map((e) => (e.condition || answer === "success" ? e : { ...e, condition: "always" }));
+  return { ...p, format: 1, edges };
+}
+
+/** Ask about the open document, once it is on screen. */
+async function settleOpenDocument() {
+  const { currentPipeline: opened, currentPipelinePath: path } = usePipelineStore.getState();
+  if (!opened) return;
+  const { format, edges } = await settleOldLinks(opened);
+  if (format === opened.format) return;
+  usePipelineStore.setState((s) => {
+    if (s.currentPipelinePath !== path || !s.currentPipeline) return {};
+    return { currentPipeline: { ...s.currentPipeline, format, edges: edges ?? [] }, dirty: true };
+  });
+}
+
 function hasUnsavedChanges({ currentPipeline, savedPipeline, dirty }: PipelineState): boolean {
   if (!currentPipeline || !dirty) return false;
   return !savedPipeline || !samePipeline(currentPipeline, savedPipeline);
@@ -250,6 +284,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       if (cleaned !== pipeline) {
         useUIStore.getState().addToast("References to deleted steps were removed from this pipeline.", "warning");
       }
+      void settleOpenDocument();
       return true;
     } finally {
       if (request === latestOpen) set({ loading: false });
@@ -269,7 +304,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
         // Another document was opened meanwhile: this one is safely on disk, leave it there.
         if (s.currentPipelinePath !== path || !s.currentPipeline) return {};
         return {
-          currentPipeline: { ...s.currentPipeline, id: saved.pipeline.id },
+          currentPipeline: { ...s.currentPipeline, id: saved.pipeline.id, format: saved.pipeline.format },
           currentPipelinePath: saved.path,
           savedPipeline: saved.pipeline,
           dirty: s.currentPipeline !== sent, // edited while saving
@@ -280,6 +315,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
     }),
 
   createPipeline: async (projectPath, pipeline) => {
+    pipeline = await settleOldLinks(pipeline);
     // Saved before leaving the current one: whatever the user answers, nothing is lost.
     const saved = await api.savePipeline(
       projectPath,

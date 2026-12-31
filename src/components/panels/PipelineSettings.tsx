@@ -14,6 +14,7 @@ export default memo(function PipelineSettings() {
   const [description, setDescription] = useState("");
   const [defaultModel, setDefaultModel] = useState("");
   const [maxCostUsd, setMaxCostUsd] = useState("");
+  const [sharedSession, setSharedSession] = useState(false);
   const [variables, setVariables] = useState<[string, string][]>([]);
   const [newKey, setNewKey] = useState("");
   const [newValue, setNewValue] = useState("");
@@ -33,6 +34,7 @@ export default memo(function PipelineSettings() {
       currentPipeline?.description,
       currentPipeline?.default_model,
       currentPipeline?.max_cost_usd,
+      currentPipeline?.shared_session,
       currentPipeline?.variables,
     ],
   );
@@ -45,6 +47,7 @@ export default memo(function PipelineSettings() {
       setDescription(saved.description);
       setDefaultModel(saved.default_model || "");
       setMaxCostUsd(saved.max_cost_usd != null ? String(saved.max_cost_usd) : "");
+      setSharedSession(saved.shared_session ?? false);
       setVariables(Object.entries(saved.variables || {}));
     }
   }, [saved]);
@@ -71,6 +74,7 @@ export default memo(function PipelineSettings() {
       variables: vars,
       default_model: defaultModel || undefined,
       max_cost_usd: !isNaN(parsedCost) && parsedCost > 0 ? parsedCost : undefined,
+      shared_session: sharedSession,
     },
     (changes) => updatePipelineMeta(changes),
   );
@@ -177,6 +181,23 @@ export default memo(function PipelineSettings() {
           />
           <p className="mt-1 text-[10px] text-zinc-600">
             Pipeline stops if total cost exceeds this limit. Leave empty for no limit.
+          </p>
+        </div>
+
+        {/* Shared conversation */}
+        <div>
+          <label className="flex items-center gap-2 text-xs font-medium text-zinc-400">
+            <input
+              type="checkbox"
+              checked={sharedSession}
+              onChange={(e) => setSharedSession(e.target.checked)}
+              className="accent-violet-500"
+            />
+            Share the Claude conversation
+          </label>
+          <p className="mt-1 text-[10px] text-zinc-600">
+            Each AI step continues the conversation of the AI step before it, if both use the same agent.
+            Otherwise it starts fresh and only receives the previous results.
           </p>
         </div>
 

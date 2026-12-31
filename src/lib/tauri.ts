@@ -124,8 +124,12 @@ export async function cancelRun(): Promise<void> {
   return invoke("cancel_run");
 }
 
-export async function respondToApproval(approved: boolean): Promise<void> {
-  return invoke("respond_to_approval", { approved });
+export async function respondToApproval(
+  runId: string,
+  requestId: string,
+  approved: boolean,
+): Promise<void> {
+  return invoke("respond_to_approval", { runId, requestId, approved });
 }
 
 export async function getRunState(): Promise<RunState | null> {
@@ -144,15 +148,13 @@ export async function getRunDetails(
 
 export async function resumeRun(
   originalRunId: string,
-  pipeline: RunPipeline,
-  inputs: Record<string, string>,
+  onScreen: RunPipeline | null,
   claudeCliPath: string,
   projectPath: string,
 ): Promise<string> {
   return invoke("resume_run", {
     originalRunId,
-    pipeline,
-    inputs,
+    onScreen,
     claudeCliPath,
     projectPath,
   });

@@ -4,6 +4,7 @@ import { usePipelineStore } from "./stores/pipelineStore";
 import { useAgentStore } from "./stores/agentStore";
 import { useRunStore } from "./stores/runStore";
 import { useSettingsStore } from "./stores/settingsStore";
+import { useUIStore } from "./stores/uiStore";
 import { startWatching, stopWatching } from "./lib/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -49,7 +50,18 @@ export default function App() {
   // Settle unsaved changes before the window closes
   useEffect(() => {
     const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
-      const leave = await usePipelineStore.getState().leavePipeline().catch(() => true);
+      let leave = await usePipelineStore.getState().leavePipeline().catch(() => true);
+      if (leave && useRunStore.getState().running) {
+        const answer = await useUIStore.getState().ask({
+          title: "A run is in progress",
+          message: "Closing the app stops it. You will be able to resume it from the run history.",
+          buttons: [
+            { value: "stay", label: "Keep running", style: "primary" },
+            { value: "close", label: "Stop and close", style: "danger" },
+          ],
+        });
+        leave = answer === "close";
+      }
       if (!leave) event.preventDefault();
     });
     return () => {

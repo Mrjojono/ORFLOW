@@ -189,3 +189,10 @@ fn atomic_writes_leave_no_trace_and_respect_links() {
 
     assert!(files::write_atomic(&project.0.join("missing/x"), "new").is_err());
 }
+
+#[test]
+fn saving_marks_the_file_as_following_the_current_rules() {
+    let project = Project::new();
+    assert_eq!(pipeline("old", "").format, 0);
+    assert_eq!(read_pipeline(project.create("new").path).unwrap().format, FORMAT);
+}

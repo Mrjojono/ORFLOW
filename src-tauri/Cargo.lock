@@ -21,6 +21,7 @@ dependencies = [
  "chrono",
  "criterion",
  "keyring",
+ "libc",
  "log",
  "notify",
  "serde",

@@ -48,7 +48,7 @@ fn extract_description(content: &str) -> String {
 
     // Truncate to ~120 chars
     if description.len() > 120 {
-        let truncated = &description[..120];
+        let truncated = crate::text::head(&description, 120);
         // Try to break at a word boundary
         if let Some(pos) = truncated.rfind(' ') {
             return format!("{}...", &truncated[..pos]);

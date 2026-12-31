@@ -78,20 +78,20 @@ export default memo(function EdgeConfig() {
             Condition
           </label>
           <select
-            value={condition}
+            value={condition || "success"}
             onChange={(e) => setCondition(e.target.value)}
             className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
           >
-            <option value="">Always (default)</option>
-            <option value="success">On Success</option>
-            <option value="failure">On Failure</option>
+            <option value="success">On success (default)</option>
+            <option value="failure">On failure</option>
+            <option value="always">Always</option>
           </select>
           <p className="mt-1 text-[10px] text-zinc-600">
-            {condition === "success"
-              ? "This edge only triggers when the source node succeeds."
-              : condition === "failure"
-                ? "This edge only triggers when the source node fails."
-                : "This edge always triggers when the source node completes."}
+            {condition === "failure"
+              ? "The next step only runs if this one fails."
+              : condition === "always"
+                ? "The next step runs even if this one fails. Useful for cleaning up."
+                : "The next step only runs if this one succeeds."}
           </p>
         </div>
 
