@@ -74,6 +74,7 @@ export interface RunRow {
   trigger_input: string | null;
   resumed_from: string | null;
   failed_node_id: string | null;
+  failed_step: string | null;
   pipeline_hash: string | null;
 }
 

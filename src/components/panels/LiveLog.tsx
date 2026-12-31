@@ -1,46 +1,24 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRunStore } from "../../stores/runStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
-import { useSettingsStore } from "../../stores/settingsStore";
-import { useProjectStore } from "../../stores/projectStore";
-import { canResume, type ApprovalRequest, type NodeResult, type NodeStatus } from "../../types/run";
-import { addToast } from "../../lib/errorReporter";
-import { formatDuration } from "../../lib/format";
-import { ArrowDown, ChevronRight, ShieldQuestionMark, SquarePlay } from "lucide-react";
+import { canResume, type NodeResult, type NodeStatus } from "../../types/run";
+import { useElapsed } from "../../hooks/useElapsed";
+import { resume } from "../../lib/actions";
+import { formatCost, formatDuration } from "../../lib/format";
+import { ArrowDown, ChevronRight, SquarePlay } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/sheet";
 import { Status, StatusIcon } from "../ui/status";
+import Approvals from "./Approvals";
 import VirtualLogPane from "./VirtualLogPane";
-
-/** Hook that returns elapsed seconds since `startIso`, ticking every second while active. */
-function useElapsed(startIso: string | null | undefined, active: boolean): number | null {
-  const [elapsed, setElapsed] = useState<number | null>(null);
-  useEffect(() => {
-    if (!active || !startIso) {
-      setElapsed(null);
-      return;
-    }
-    const start = new Date(startIso).getTime();
-    const tick = () => setElapsed(Math.floor((Date.now() - start) / 1000));
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [startIso, active]);
-  return elapsed;
-}
 
 function formatElapsed(secs: number): string {
   if (secs < 60) return `${secs}s`;
   const m = Math.floor(secs / 60);
   const s = secs % 60;
   return `${m}m ${s}s`;
-}
-
-function formatCost(cost: number): string {
-  if (cost < 0.01) return `$${cost.toFixed(4)}`;
-  return `$${cost.toFixed(2)}`;
 }
 
 /* ── Loop progress indicator ── */
@@ -223,12 +201,8 @@ export default memo(function LiveLog() {
   const running = useRunStore((s) => s.running);
   const logs = useRunStore((s) => s.logs);
   const approvalRequests = useRunStore((s) => s.approvalRequests);
-  const respondToApproval = useRunStore((s) => s.respondToApproval);
   const cancelRun = useRunStore((s) => s.cancelRun);
-  const resumeRun = useRunStore((s) => s.resumeRun);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
-  const settings = useSettingsStore((s) => s.settings);
-  const currentProject = useProjectStore((s) => s.currentProject);
   const approvalResponse = useRunStore((s) => s.approvalResponse);
   const loopCostSnapshot = useRunStore((s) => s.loopCostSnapshot);
   const logEndRef = useRef<HTMLDivElement>(null);
@@ -351,26 +325,6 @@ export default memo(function LiveLog() {
     );
   }
 
-  const answer = (request: ApprovalRequest, approved: boolean) => {
-    respondToApproval(request, approved).catch((e) => addToast(String(e), "warning"));
-  };
-
-  const handleResume = async () => {
-    if (!currentPipeline || !currentProject || !runState) return;
-    const cliPath = settings?.claude_cli_path || "claude";
-    try {
-      if (!(await useProjectStore.getState().ensureTrusted())) return;
-      await resumeRun(
-        runState.run_id,
-        currentPipeline,
-        cliPath,
-        currentProject.path,
-      );
-    } catch (e) {
-      addToast(`Resume failed: ${e}`, "error");
-    }
-  };
-
   const budget = currentPipeline?.max_cost_usd;
 
   return (
@@ -400,38 +354,16 @@ export default memo(function LiveLog() {
           </Button>
         )}
         {canResume(runState.status) && !running && (
-          <Button size="sm" onClick={handleResume}>Resume</Button>
+          <Button size="sm" onClick={() => void resume(runState.run_id)}>Resume</Button>
         )}
         {running && (
           <Button variant="danger" size="sm" onClick={() => cancelRun()}>Cancel</Button>
         )}
       </div>
 
-      {/* Approval requests */}
       {approvalRequests.length > 0 && (
-        <div className="flex max-h-[60%] shrink-0 flex-col gap-2 overflow-y-auto border-b border-border p-3">
-          {approvalRequests.map((request) => (
-            <div key={request.request_id} role="group" aria-label={`Approval: ${request.name}`} className="shrink-0 rounded-lg border border-border-strong bg-elevated p-3">
-              <div className="flex items-start gap-2 text-sm text-secondary">
-                <ShieldQuestionMark className="mt-0.5 size-4 shrink-0 text-warning" />
-                <span className="min-w-0 break-words">
-                  Approval required for: <strong className="font-semibold text-foreground">{request.name}</strong>
-                </span>
-              </div>
-              {request.command && (
-                <div className="mt-2 text-xs text-muted">
-                  This command {request.reason}:
-                  <pre className="mt-1 max-h-40 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-2xs break-all whitespace-pre-wrap text-secondary">
-                    {request.command}
-                  </pre>
-                </div>
-              )}
-              <div className="mt-3 flex justify-end gap-2">
-                <Button variant="danger" size="sm" onClick={() => answer(request, false)}>Reject</Button>
-                <Button variant="primary" size="sm" onClick={() => answer(request, true)}>Approve</Button>
-              </div>
-            </div>
-          ))}
+        <div className="max-h-[60%] shrink-0 overflow-y-auto border-b border-border p-3">
+          <Approvals />
         </div>
       )}
 

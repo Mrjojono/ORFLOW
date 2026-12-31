@@ -302,6 +302,16 @@
   overflow: hidden;
 }
 
+/* Between two panels, the room goes to the steps */
+.af-canvas {
+  container-type: size;
+}
+@container (width < 620px) or (height < 380px) {
+  .react-flow__minimap {
+    display: none;
+  }
+}
+
 .react-flow__edge path {
   shape-rendering: geometricPrecision;
 }

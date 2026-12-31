@@ -4,17 +4,17 @@ import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
 import { useRunStore } from "../../stores/runStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useUIStore } from "../../stores/uiStore";
-import { open } from "@tauri-apps/plugin-dialog";
 import {
-  Check, ChevronsUpDown, CircleQuestionMark, Folder, FolderPlus, FolderX, Lock, Play, Redo2, Settings as SettingsIcon, Sparkles, Square, Undo2,
+  Check, ChevronsUpDown, Folder, FolderPlus, FolderX, Lock, Play, Redo2, Sparkles, Square, Undo2,
 } from "lucide-react";
+import { chooseProject, saveCurrent, switchProject } from "../../lib/actions";
 import { requestRun } from "../../lib/requestRun";
 import { logError, addToast } from "../../lib/errorReporter";
+import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Segmented } from "../ui/tabs";
 import PipelineSelector from "./PipelineSelector";
-import AboutModal from "../AboutModal";
 import InputPrompt from "../modals/InputPrompt";
 import GeneratePrompt from "../modals/GeneratePrompt";
 import DiffModal from "../modals/DiffModal";
@@ -23,12 +23,10 @@ import SetupWizard from "../modals/SetupWizard";
 export default function TopBar() {
   const currentProject = useProjectStore((s) => s.currentProject);
   const recentProjects = useProjectStore((s) => s.recentProjects);
-  const openProject = useProjectStore((s) => s.openProject);
   const ensureTrusted = useProjectStore((s) => s.ensureTrusted);
   const closeProject = useProjectStore((s) => s.closeProject);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const dirty = usePipelineStore((s) => s.dirty);
-  const savePipeline = usePipelineStore((s) => s.savePipeline);
   const undo = usePipelineStore((s) => s.undo);
   const redo = usePipelineStore((s) => s.redo);
   const canUndo = usePipelineStore((s) => s.canUndo);
@@ -54,9 +52,8 @@ export default function TopBar() {
     }
     setModeRaw(newMode);
   };
-  const togglePanel = useUIStore((s) => s.togglePanel);
-  const openPanel = useUIStore((s) => s.openPanel);
-  const [aboutOpen, setAboutOpen] = useState(false);
+  const openDock = useUIStore((s) => s.openDock);
+  const inStudio = useUIStore((s) => s.page === "studio");
   const runDialog = useUIStore((s) => s.runDialog);
   const askToRun = useUIStore((s) => s.askToRun);
   const [generateOpen, setGenerateOpen] = useState(false);
@@ -64,34 +61,10 @@ export default function TopBar() {
   const savedPipeline = usePipelineStore((s) => s.savedPipeline);
   const createPipeline = usePipelineStore((s) => s.createPipeline);
 
-  const switchTo = async (path: string) => {
-    try {
-      await openProject(path);
-    } catch (e) {
-      logError(`Failed to open project: ${e}`, "TopBar");
-      addToast(`Failed to open project: ${e}`);
-    }
-  };
-
-  const handleOpenProject = async () => {
-    const selected = await open({ directory: true, multiple: false });
-    if (selected) await switchTo(selected as string);
-  };
-
-  const handleSave = async () => {
-    if (!currentProject || !currentPipeline) return;
-    try {
-      await savePipeline();
-    } catch (e) {
-      logError(`Save failed: ${e}`, "TopBar");
-      addToast(`Save failed: ${e}`);
-    }
-  };
-
   const doRun = async (inputs: Record<string, string>) => {
     if (!currentPipeline || !currentProject) return;
     askToRun(null);
-    openPanel("liveLog");
+    openDock("liveLog");
     try {
       await startRun(
         currentPipeline,
@@ -110,12 +83,12 @@ export default function TopBar() {
     function handleKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key === "s") {
         e.preventDefault();
-        handleSave();
+        void saveCurrent();
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [currentProject, currentPipeline, savePipeline]);
+  }, []);
 
   return (
     <div className="nokey flex h-12 items-center justify-between gap-3 border-b border-border bg-surface px-3">
@@ -129,7 +102,7 @@ export default function TopBar() {
           </Button>
         </MenuTrigger>
         <MenuContent className="w-72">
-          <MenuItem onSelect={() => void handleOpenProject()}>
+          <MenuItem onSelect={() => void chooseProject()}>
             <FolderPlus />
             Open Another Project...
           </MenuItem>
@@ -138,7 +111,7 @@ export default function TopBar() {
               <MenuSeparator />
               <MenuLabel>Recent</MenuLabel>
               {recentProjects.map((p) => (
-                <MenuItem key={p.path} onSelect={() => void switchTo(p.path)} className="h-auto py-1.5">
+                <MenuItem key={p.path} onSelect={() => void switchProject(p.path)} className="h-auto py-1.5">
                   <div className="min-w-0 flex-1">
                     <div className="truncate">{p.name}</div>
                     <div className="truncate text-2xs text-subtle">{p.path}</div>
@@ -161,7 +134,7 @@ export default function TopBar() {
       </Menu>
 
       {/* Center: Pipeline selector + Generate */}
-      <div className="flex min-w-0 items-center gap-1">
+      <div className={cn("flex min-w-0 items-center gap-1", !inStudio && "hidden")}>
         <PipelineSelector />
         {currentProject && (
           <Button variant="ghost" size="icon" onClick={() => setGenerateOpen(true)} title="Generate Pipeline with AI">
@@ -172,7 +145,7 @@ export default function TopBar() {
 
       {/* Right: Actions */}
       <div className="flex shrink-0 items-center gap-2">
-        {currentPipeline && (
+        {inStudio && currentPipeline && (
           <div className="flex items-center">
             <Button variant="ghost" size="icon" onClick={undo} disabled={!canUndo()} title="Undo (Ctrl+Z)">
               <Undo2 />
@@ -193,7 +166,7 @@ export default function TopBar() {
           </Button>
         )}
         {/* Mode Toggle — only visible with a pipeline open */}
-        {currentPipeline && (
+        {inStudio && currentPipeline && (
           <Segmented
             aria-label="Mode"
             value={mode}
@@ -202,7 +175,7 @@ export default function TopBar() {
             className="h-8"
           />
         )}
-        {currentPipeline && dirty && (
+        {inStudio && currentPipeline && dirty && (
           <>
             {savedPipeline && (
               <Button
@@ -216,28 +189,21 @@ export default function TopBar() {
                 Review
               </Button>
             )}
-            <Button onClick={handleSave}>Save</Button>
+            <Button onClick={() => void saveCurrent()}>Save</Button>
           </>
         )}
-        <Button
-          variant={running ? "danger" : "primary"}
-          disabled={!currentPipeline}
-          onClick={() => void requestRun()}
-        >
-          {running ? <Square className="!size-3 fill-current" /> : <Play className="!size-3 fill-current" />}
-          {running ? "Cancel" : "Run"}
-        </Button>
-        <div className="flex items-center border-l border-border pl-2">
-          <Button variant="ghost" size="icon" onClick={() => togglePanel("settings")} title="Settings">
-            <SettingsIcon />
+        {(inStudio || running) && (
+          <Button
+            variant={running ? "danger" : "primary"}
+            disabled={!running && !currentPipeline}
+            onClick={() => void requestRun()}
+          >
+            {running ? <Square className="!size-3 fill-current" /> : <Play className="!size-3 fill-current" />}
+            {running ? "Cancel" : "Run"}
           </Button>
-          <Button variant="ghost" size="icon" onClick={() => setAboutOpen(true)} title="About AgentFlow">
-            <CircleQuestionMark />
-          </Button>
-        </div>
+        )}
       </div>
 
-      <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
       <InputPrompt
         open={runDialog === "inputs"}
         pipeline={currentPipeline}

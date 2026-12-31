@@ -79,6 +79,8 @@ function stripForHistory(state: RunState): RunState {
   return { ...state, node_results: stripped };
 }
 
+let historyOf: string | null = null;
+
 interface RunStoreState {
   runState: RunState | null;
   running: boolean;
@@ -113,6 +115,8 @@ interface RunStoreState {
   handleApprovalRequest: (req: ApprovalRequest) => void;
   clearRun: () => void;
   getNodeLogs: (nodeId: string) => string[];
+  /** Show the history of this project only. */
+  setProject: (path: string | null) => void;
   loadHistory: () => Promise<void>;
 }
 
@@ -255,10 +259,20 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     return get().logs[nodeId] || [];
   },
 
+  setProject: (path) => {
+    if (path === historyOf) return;
+    historyOf = path;
+    get().clearRun();
+    set({ runHistory: [], persistedHistory: [] });
+    void get().loadHistory();
+  },
+
   loadHistory: async () => {
+    const project = historyOf;
+    if (!project) return;
     try {
-      const history = await api.listRunHistory(50);
-      set({ persistedHistory: history });
+      const history = await api.listRunHistory(project, 50);
+      if (project === historyOf) set({ persistedHistory: history });
     } catch {
       // DB might not be ready yet
     }

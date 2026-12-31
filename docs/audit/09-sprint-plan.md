@@ -2,7 +2,7 @@
 
 Liste complète des tâches prévues. Plan validé le 31 décembre 2026. Chaque sprint attend ton accord avant de démarrer.
 
-**Avancement :** sprints 0 à 3, nouveau style (4.1) et noyau du moteur (5.1.1, 5.2.1 à 5.2.4) fusionnés dans `main` (PR 1 à 6, vérifications GitHub réussies sous Linux, Windows et macOS). Sur `sprint-5/suite` : tests d'arrêt des programmes sur les trois systèmes (5.1.2 ; passés sous Linux, à lancer sur GitHub pour Windows et macOS), conversions de format numérotées (5.1.3) et contrôle des liens (5.2.5). Les sorties nommées viendront avec le nœud Condition (sprint 7), premier à en avoir besoin. L'isolation des étapes (5.1.4, P2) reste à évaluer. Sprint 4 : restent la navigation (4.2) et le canvas (4.3). À vérifier au sprint 11 : sous Windows, `bash` peut désigner celui de WSL plutôt que Git Bash.
+**Avancement :** sprints 0 à 3, nouveau style (4.1) et sprint 5 fusionnés dans `main` (PR 1 à 7, vérifications GitHub réussies sous Linux, Windows et macOS, y compris l'arrêt des programmes). L'isolation des étapes (5.1.4) reste à évaluer, et 59 tests de workflows complets ne tournent que sous Linux. Navigation (4.2.1 à 4.2.4) faite sur `sprint-4/navigation`, pas encore fusionnée : barre latérale, moniteur, projets, historique par projet, intégrations, panneaux redimensionnables, palette de commandes (Ctrl+K). Reste au sprint 4 : le canvas (4.3). Les sorties nommées viendront avec le nœud Condition (sprint 7), premier à en avoir besoin. À vérifier au sprint 11 : sous Windows, `bash` peut désigner celui de WSL plutôt que Git Bash.
 
 ## Méthode
 

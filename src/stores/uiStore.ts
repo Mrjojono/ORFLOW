@@ -1,7 +1,13 @@
 import { create } from "zustand";
 import type { DiffEntry } from "../lib/pipelineDiff";
 
-export type PanelView = "library" | "editor" | "settings" | "nodeConfig" | "edgeConfig" | "pipelineSettings" | "liveLog" | "runHistory" | "costDashboard" | "errorLog" | null;
+/** The modules of the app. The studio is where pipelines are drawn. */
+export type Page = "studio" | "monitor" | "projects" | "history" | "integrations" | "settings";
+
+/** On the right of the canvas. */
+export type PanelView = "library" | "editor" | "nodeConfig" | "edgeConfig" | "pipelineSettings";
+/** Below the canvas, so that it can be read next to the settings of a step. */
+export type DockView = "liveLog" | "errorLog";
 
 export interface Toast {
   id: string;
@@ -30,8 +36,17 @@ interface UIState {
   runDialog: "setup" | "inputs" | null;
   askToRun: (dialog: "setup" | "inputs" | null) => void;
 
-  panelView: PanelView;
+  page: Page;
+  goTo: (page: Page) => void;
+  sidebarOpen: boolean;
+  toggleSidebar: () => void;
+  commandsOpen: boolean;
+  setCommandsOpen: (open: boolean) => void;
+
+  panelView: PanelView | null;
   panelOpen: boolean;
+  dockView: DockView;
+  dockOpen: boolean;
   zoomLevel: number;
   fitViewTrigger: number;
   toasts: Toast[];
@@ -41,6 +56,9 @@ interface UIState {
   openPanel: (view: PanelView) => void;
   closePanel: () => void;
   togglePanel: (view: PanelView) => void;
+  openDock: (view: DockView) => void;
+  closeDock: () => void;
+  toggleDock: (view: DockView) => void;
   setZoomLevel: (level: number) => void;
   triggerFitView: () => void;
   addToast: (message: string, level?: "error" | "warning" | "info", onClick?: () => void) => void;
@@ -50,6 +68,7 @@ interface UIState {
   toggleCompactCanvas: () => void;
 }
 
+const SIDEBAR = "af-sidebar";
 let toastCounter = 0;
 
 export const useUIStore = create<UIState>((set, get) => ({
@@ -69,8 +88,21 @@ export const useUIStore = create<UIState>((set, get) => ({
   runDialog: null,
   askToRun: (runDialog) => set({ runDialog }),
 
+  page: "studio",
+  goTo: (page) => set({ page }),
+  sidebarOpen: localStorage.getItem(SIDEBAR) !== "closed",
+  toggleSidebar: () => {
+    const sidebarOpen = !get().sidebarOpen;
+    localStorage.setItem(SIDEBAR, sidebarOpen ? "open" : "closed");
+    set({ sidebarOpen });
+  },
+  commandsOpen: false,
+  setCommandsOpen: (commandsOpen) => set({ commandsOpen }),
+
   panelView: null,
   panelOpen: false,
+  dockView: "liveLog",
+  dockOpen: false,
   zoomLevel: 1,
   fitViewTrigger: 0,
   toasts: [],
@@ -78,7 +110,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   compactCanvas: false,
 
   openPanel: (view: PanelView) => {
-    set({ panelView: view, panelOpen: true });
+    set({ page: "studio", panelView: view, panelOpen: true });
   },
 
   closePanel: () => {
@@ -92,6 +124,13 @@ export const useUIStore = create<UIState>((set, get) => ({
     } else {
       set({ panelView: view, panelOpen: true });
     }
+  },
+
+  openDock: (view) => set({ page: "studio", dockView: view, dockOpen: true }),
+  closeDock: () => set({ dockOpen: false }),
+  toggleDock: (view) => {
+    const { dockView, dockOpen } = get();
+    set({ dockView: view, dockOpen: !(dockOpen && dockView === view) });
   },
 
   setZoomLevel: (level: number) => {
@@ -112,7 +151,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   focusNode: (nodeId: string) => {
-    set({ focusNodeId: nodeId });
+    set({ page: "studio", focusNodeId: nodeId });
   },
 
   clearFocusNode: () => {

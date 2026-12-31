@@ -65,7 +65,8 @@ async fn go(e: &Env, id: &str, p: &Pipeline, cli: &str, resumed: Option<&str>) -
 async fn go_with(
     e: &Env, id: &str, p: &Pipeline, cli: &str, resumed: Option<&str>, inputs: HashMap<String, String>, secrets: &[(&str, &str)],
 ) -> String {
-    let new = crate::db::NewRun { id, pipeline_name: "main", ..Default::default() };
+    let project_path = &e.dir.to_string_lossy();
+    let new = crate::db::NewRun { id, pipeline_name: "main", project_path, ..Default::default() };
     crate::db::insert_run(&e.pool, &new).await.unwrap();
     let prior = match resumed {
         Some(id) => runner::prior_steps(crate::db::get_run_steps(&e.pool, id).await.unwrap()),
@@ -591,6 +592,17 @@ async fn a_run_cut_short_is_marked_as_interrupted() {
     crate::db::insert_run(&e.pool, &new).await.unwrap();
     assert_eq!(crate::db::mark_interrupted_runs(&e.pool).await.unwrap(), 1);
     assert_eq!(crate::db::get_run(&e.pool, "old").await.unwrap().unwrap().status, "interrupted");
+}
+
+#[tokio::test]
+async fn the_history_of_a_project_is_its_own() {
+    let (e, other) = (env("history").await, env("history-other").await);
+    let failing = pipe(vec![node("a", "shell", "true"), node("b", "shell", "false")], vec![edge("a", "b", None)]);
+    assert_eq!(run(&e, &failing).await, "failed");
+    crate::db::update_run_status(&e.pool, "r1", "failed", Some("b")).await.unwrap();
+    let runs = crate::db::list_runs(&e.pool, &e.dir.to_string_lossy(), 50).await.unwrap();
+    assert_eq!((runs.len(), runs[0].failed_step.as_deref()), (1, Some(failing.nodes[1].name.as_str())));
+    assert!(crate::db::list_runs(&e.pool, &other.dir.to_string_lossy(), 50).await.unwrap().is_empty());
 }
 
 // --- Security ---

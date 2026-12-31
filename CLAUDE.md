@@ -9,10 +9,12 @@ agent-flow/
 ├── src/                    # React frontend (TypeScript)
 │   ├── components/
 │   │   ├── canvas/         # React Flow canvas, BaseNode, NodeIcons, NodeConfig
-│   │   ├── panels/         # SidePanel, LiveLog, RunHistory, CostDashboard, ErrorLog, AgentLibrary, Settings
+│   │   ├── pages/          # One per module: Monitor, Projects, HistoryPage, Integrations, SettingsPage
+│   │   ├── panels/         # SidePanel (right of the canvas), Dock (below it), and what they and the pages show
 │   │   ├── ui/             # Shared controls: Button, Field, Input, Select, Dialog, Sheet, Menu, Status...
 │   │   ├── topbar/         # TopBar, PipelineSelector
 │   │   ├── bottombar/      # BottomBar
+│   │   ├── Sidebar.tsx, CommandPalette.tsx
 │   │   ├── Toast.tsx       # Toast notification stack
 │   │   ├── ErrorBoundary.tsx
 │   │   └── WelcomeScreen.tsx
@@ -25,7 +27,7 @@ agent-flow/
 │   │   ├── uiStore.ts
 │   │   └── errorLogStore.ts
 │   ├── types/              # TypeScript type definitions
-│   ├── lib/                # Utilities (tauri.ts, format.ts, errorReporter.ts, autoLayout.ts)
+│   ├── lib/                # Utilities (tauri.ts, actions.ts, format.ts, errorReporter.ts, autoLayout.ts)
 │   └── hooks/              # Custom React hooks
 ├── src-tauri/
 │   ├── core/src/           # `agentflow-core`: the whole engine, without Tauri
@@ -74,6 +76,9 @@ agent-flow/
 - **Projects**: a command that takes a path starts with `projects::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
 - **Rules**: `policy.rs` decides if a command runs, asks or is blocked. Claude gets the same rules through `claude_args`.
 - **Starting a run**: only through `requestRun()` (`src/lib/requestRun.ts`).
+- **Navigation**: `uiStore.page` is the module shown, changed with `goTo()`. The studio stays mounted but `inert` behind the others: anything that listens to the whole window must check `page === "studio"`. `openPanel()` shows settings on the right, `openDock()` what happens, below; both go to the studio.
+- **Shared actions**: what several places can ask for (save, open, resume...) is in `src/lib/actions.ts`, and in the command palette.
+- **History**: `list_runs` takes the project. `runStore.setProject()` empties and reloads it.
 - **Markdown**: only through `renderMarkdown()` (`src/lib/markdown.ts`).
 - **Processes**: always start them with `process::run`, so cancelling and quitting stop everything they started.
 - **Claude sessions**: resumed by id, only when `shared_session` is on. Never use `--continue`.
