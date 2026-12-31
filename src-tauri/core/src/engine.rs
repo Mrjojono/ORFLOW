@@ -449,7 +449,7 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline) -> Result<RunE
     // Build a map of loop-child node IDs to their estimated iteration count
     let mut loop_multipliers: HashMap<String, usize> = HashMap::new(); // child_id -> estimated iterations
     for node in &pipeline.nodes {
-        if node.node_type == "loop" {
+        if nodes::find(&node.node_type).is_some_and(|k| k.manifest().repeats) {
             let iterations = node.max_iterations.unwrap_or(10) as usize; // default 10 if unknown
             if let Some(children) = &node.children {
                 for cid in children {
@@ -464,16 +464,12 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline) -> Result<RunE
     let mut ai_count: usize = 0;
     let mut shell_count: usize = 0;
     for node in &pipeline.nodes {
-        match node.node_type.as_str() {
-            "ai-task" => {
-                ai_count += 1;
-                let multiplier = loop_multipliers.get(&node.id).copied().unwrap_or(1);
-                effective_ai_count += multiplier;
-            }
-            "shell" | "git" => {
-                shell_count += 1;
-            }
-            _ => {}
+        let Some(kind) = nodes::find(&node.node_type).map(|k| k.manifest()) else { continue };
+        if kind.ai {
+            ai_count += 1;
+            effective_ai_count += loop_multipliers.get(&node.id).copied().unwrap_or(1);
+        } else if kind.commands {
+            shell_count += 1;
         }
     }
     let other_count = pipeline.nodes.len() - ai_count - shell_count;

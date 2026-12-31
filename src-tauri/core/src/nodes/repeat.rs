@@ -130,6 +130,7 @@ pub fn repeat() -> Loop {
         advanced: true,
         role: Role::Group,
         has_children: true,
+        repeats: true,
         fields: vec![
             Field { required: true, ..Field::new("instructions", "Items to repeat for", Input::Text) },
             Field { required: true, ..Field::new("children", "Steps to repeat", Input::Steps) },

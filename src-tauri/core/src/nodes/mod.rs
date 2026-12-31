@@ -67,6 +67,8 @@ pub struct Manifest {
     pub advanced: bool,
     pub role: Role,
     pub has_children: bool,
+    /// Runs its children several times.
+    pub repeats: bool,
     /// Uses a model: it has a cost, a conversation, and its result can be kept.
     pub ai: bool,
     /// Its instructions are a command.
@@ -93,6 +95,7 @@ impl Manifest {
             advanced: false,
             role: Role::Step,
             has_children: false,
+            repeats: false,
             ai: false,
             commands: false,
             retries: false,

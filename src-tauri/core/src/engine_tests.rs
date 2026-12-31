@@ -920,3 +920,40 @@ fn a_large_pipeline_is_planned_quickly() {
     println!("planned in {:?}", started.elapsed());
     assert!(started.elapsed() < Duration::from_secs(5));
 }
+
+#[tokio::test]
+async fn a_new_kind_of_step_takes_part_in_a_run_like_the_others() {
+    let e = env("wait").await;
+    let mut wait = node("w", "wait", "");
+    wait.config.insert("seconds".into(), serde_json::json!("$PAUSE"));
+    let mut p = pipe(
+        vec![node("a", "shell", "echo 1"), wait, node("b", "shell", "echo after")],
+        vec![edge("a", "w", None), edge("w", "b", None)],
+    );
+    for (pause, expected) in [("0.3", "success"), ("many", "failed")] {
+        p.variables.insert("PAUSE".into(), pause.into());
+        let started = std::time::Instant::now();
+        assert_eq!(go(&e, pause, &p, "no-cli", None).await, expected);
+        if expected == "success" {
+            assert!(started.elapsed() >= Duration::from_millis(300));
+        }
+    }
+    // The setting changed: the step is not taken from the previous run.
+    p.variables.insert("PAUSE".into(), "0.4".into());
+    let started = std::time::Instant::now();
+    assert_eq!(go(&e, "again", &p, "no-cli", Some("0.3")).await, "success");
+    assert!(started.elapsed() >= Duration::from_millis(400));
+
+    p.variables.insert("PAUSE".into(), "60".into());
+    cancel_after(&e, 300);
+    assert_eq!(within(10, go(&e, "cancelled", &p, "no-cli", None)).await, "cancelled");
+}
+
+#[test]
+fn a_pipeline_that_cannot_run_says_everything_that_is_missing() {
+    let p = pipe(vec![node("x", "from-the-future", ""), node("y", "sub-pipeline", ""), node("z", "wait", "")], vec![]);
+    let why = nodes::check(&p, "").unwrap_err();
+    for expected in ["\"x\": this version", "from-the-future", "\"y\": no pipeline", "\"z\": no duration"] {
+        assert!(why.contains(expected), "{expected}: {why}");
+    }
+}

@@ -1,7 +1,14 @@
 //! Commands of the interface about pipelines. See `agentflow_core::pipelines`.
 
+use agentflow_core::nodes::{self, Manifest};
 use agentflow_core::pipelines::{self, Modernized, Pipeline, PipelineInfo, SavedPipeline};
 use tauri_plugin_dialog::DialogExt;
+
+/// Everything the interface needs to show the kinds of steps, and to let the user set them up.
+#[tauri::command]
+pub fn list_node_types() -> Vec<&'static Manifest> {
+    nodes::all().iter().map(|kind| kind.manifest()).collect()
+}
 
 #[tauri::command]
 pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String> {

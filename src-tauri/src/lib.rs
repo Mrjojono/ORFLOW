@@ -27,6 +27,7 @@ pub fn run() {
             agent_manager::delete_agent,
             agent_manager::create_agent,
             // Pipeline CRUD
+            pipeline_engine::list_node_types,
             pipeline_engine::list_pipelines,
             pipeline_engine::read_pipeline,
             pipeline_engine::save_pipeline,
