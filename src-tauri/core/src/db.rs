@@ -1,8 +1,10 @@
 use crate::migrations;
+use crate::process::Tokens;
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::sqlite::{SqliteJournalMode, SqliteSynchronous};
 use sqlx::{AssertSqlSafe, Row, SqlitePool};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +62,8 @@ pub struct RunStepRow {
     pub instructions_hash: Option<String>,
     /// Unique place of the step in the run, loop iterations and sub-pipelines included.
     pub step_key: Option<String>,
+    pub tokens: Option<Tokens>,
+    pub results: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -209,7 +213,7 @@ pub async fn forget_results(pool: &SqlitePool, before: &str) -> Result<Vec<Strin
     let old = "SELECT id FROM runs WHERE started_at < ? AND status NOT IN ('running', 'queued')";
     let ids = sqlx::query_scalar(old).bind(before).fetch_all(pool).await.map_err(failed)?;
     let done = sqlx::query(
-        "UPDATE run_steps SET log_output = NULL WHERE log_output IS NOT NULL AND run_id IN
+        "UPDATE run_steps SET log_output = NULL, results_json = NULL WHERE log_output IS NOT NULL AND run_id IN
          (SELECT id FROM runs WHERE started_at < ? AND status NOT IN ('running', 'queued'))",
     );
     done.bind(before).execute(pool).await.map_err(failed)?;
@@ -307,6 +311,8 @@ pub struct NewStep<'a> {
     pub output: &'a str,
     /// Only what this very step spent, never the sum of the steps it contains.
     pub cost_usd: Option<f64>,
+    pub tokens: Option<Tokens>,
+    pub results: Option<&'a BTreeMap<String, String>>,
     pub model: Option<&'a str>,
     pub approval_state: Option<&'a str>,
     pub iteration_index: Option<u32>,
@@ -315,8 +321,8 @@ pub struct NewStep<'a> {
 
 pub async fn insert_step(pool: &SqlitePool, step: &NewStep<'_>) -> Result<(), String> {
     sqlx::query(
-        "INSERT INTO run_steps (run_id, step_key, node_id, node_name, started_at, finished_at, status, attempt, instructions_hash, exit_code, log_output, cost_usd, model, approval_state, iteration_index, loop_parent_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO run_steps (run_id, step_key, node_id, node_name, started_at, finished_at, status, attempt, instructions_hash, exit_code, log_output, cost_usd, model, approval_state, iteration_index, loop_parent_id, input_tokens, output_tokens, results_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(step.run_id)
     .bind(step.step_key)
@@ -334,6 +340,9 @@ pub async fn insert_step(pool: &SqlitePool, step: &NewStep<'_>) -> Result<(), St
     .bind(step.approval_state)
     .bind(step.iteration_index)
     .bind(step.loop_parent_id)
+    .bind(step.tokens.map(|t| t.input))
+    .bind(step.tokens.map(|t| t.output))
+    .bind(step.results.filter(|r| !r.is_empty()).map(|r| serde_json::json!(r).to_string()))
     .execute(pool)
     .await
     .map_err(|e| format!("insert_step failed: {}", e))?;
@@ -342,7 +351,8 @@ pub async fn insert_step(pool: &SqlitePool, step: &NewStep<'_>) -> Result<(), St
 
 pub async fn get_run_steps(pool: &SqlitePool, run_id: &str) -> Result<Vec<RunStepRow>, String> {
     let rows = sqlx::query(
-        "SELECT id, run_id, node_id, node_name, started_at, finished_at, status, exit_code, log_output, attempt, cost_usd, model, approval_state, instructions_hash, step_key
+        "SELECT id, run_id, node_id, node_name, started_at, finished_at, status, exit_code, log_output, attempt, cost_usd, model, approval_state, instructions_hash, step_key,
+                input_tokens, output_tokens, results_json
          FROM run_steps WHERE run_id = ? ORDER BY id ASC",
     )
     .bind(run_id)
@@ -368,6 +378,8 @@ pub async fn get_run_steps(pool: &SqlitePool, run_id: &str) -> Result<Vec<RunSte
             approval_state: r.get("approval_state"),
             instructions_hash: r.get("instructions_hash"),
             step_key: r.get("step_key"),
+            tokens: Option::zip(r.get("input_tokens"), r.get("output_tokens")).map(|(input, output)| Tokens { input, output }),
+            results: read_results(r.get("results_json")),
         })
         .collect())
 }
@@ -604,16 +616,22 @@ pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> R
     })
 }
 
-/// Output of the latest successful step that was given exactly the same thing to do.
-pub async fn find_cached_step(pool: &SqlitePool, hash: &str) -> Result<Option<String>, String> {
-    sqlx::query_scalar(
-        "SELECT log_output FROM run_steps
+fn read_results(json: Option<String>) -> BTreeMap<String, String> {
+    json.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+}
+
+/// What the latest successful step that was given exactly the same thing to do gave: its
+/// output, and its results that have a name.
+pub async fn find_cached_step(pool: &SqlitePool, hash: &str) -> Result<Option<(String, BTreeMap<String, String>)>, String> {
+    sqlx::query(
+        "SELECT log_output, results_json FROM run_steps
          WHERE instructions_hash = ? AND status = 'Success' AND log_output IS NOT NULL
          ORDER BY id DESC LIMIT 1",
     )
     .bind(hash)
     .fetch_optional(pool)
     .await
+    .map(|row| row.map(|r| (r.get("log_output"), read_results(r.get("results_json")))))
     .map_err(|e| format!("find_cached_step failed: {}", e))
 }
 

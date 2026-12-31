@@ -16,7 +16,8 @@ pub enum Action {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
-    /// Words of a command, `*` standing for anything: `git push`, `rm -*r*`.
+    /// Words of a command, `*` standing for anything: `git push`, `rm -*r*`. For an HTTP request:
+    /// `POST https://example.com/*`.
     pub pattern: String,
     pub action: Action,
 }
@@ -34,7 +35,7 @@ pub struct Policy {
 const TO_CONFIRM: &[&str] = &[
     "git push", "git reset --hard", "git clean", "git branch -D", "rm -*r*", "sudo", "*deploy*", "npm publish",
     "cargo publish", "docker push", "gh pr merge", "gh release", "terraform apply", "terraform destroy",
-    "kubectl apply", "kubectl delete", "mkfs*", "dd",
+    "kubectl apply", "kubectl delete", "mkfs*", "dd", "DELETE",
 ];
 /// Programs that run the command given to them.
 const LAUNCHERS: &[&str] = &[

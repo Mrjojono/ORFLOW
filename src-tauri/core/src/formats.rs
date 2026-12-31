@@ -27,6 +27,8 @@ const CHANGES: &[Change] = &[
     // 4: links that start from one way out of a step, loops that follow a condition, pipelines
     // that give something back. An older version would lose or ignore them.
     Change { question: |_| None, apply: |_, _| true },
+    // 5: git steps that hold an operation instead of a command. An older version would run nothing.
+    Change { question: |_| None, apply: |_, _| true },
 ];
 
 /// The format of the files this version writes.

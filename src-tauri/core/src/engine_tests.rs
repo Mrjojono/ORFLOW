@@ -1431,3 +1431,237 @@ async fn silence_can_be_an_answer() {
         assert_eq!(crate::db::get_approvals(&e.pool, &id).await.unwrap()[0].decision.as_deref(), Some(decision));
     }
 }
+
+// --- HTTP ---
+
+/// A server that answers each request with the next of these, and keeps what it was sent.
+async fn server(answers: Vec<String>) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let received: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let kept = received.clone();
+    tokio::spawn(async move {
+        for answer in answers {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 4096];
+            loop {
+                let size = socket.read(&mut buffer).await.unwrap();
+                request.extend_from_slice(&buffer[..size]);
+                let text = String::from_utf8_lossy(&request);
+                let length = text.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ").and_then(|n| n.trim().parse().ok()));
+                if size == 0 || text.split_once("\r\n\r\n").is_some_and(|(_, body)| body.len() >= length.unwrap_or(0)) {
+                    break;
+                }
+            }
+            kept.lock().unwrap().push(String::from_utf8_lossy(&request).into_owned());
+            if !answer.is_empty() {
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            } else {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        }
+    });
+    (address, received)
+}
+fn says_http(status: &str, body: &str) -> String {
+    format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+}
+fn configured(id: &str, ty: &str, config: serde_json::Value) -> PipelineNode {
+    PipelineNode { config: serde_json::from_value(config).unwrap(), ..node(id, ty, "") }
+}
+
+#[tokio::test]
+async fn a_request_sends_data_that_stays_data() {
+    let e = env("http").await;
+    let (url, received) = server(vec![says_http("201 Created", r#"{"items": [{"id": 42}]}"#)]).await;
+    let request = configured("send", "http", serde_json::json!({
+        "method": "POST", "url": format!("{url}/notes/{{output.a}}?q={{output.a}}"), "headers": {"X-Name": "agent"},
+        "body": r#"{"text": "{output.a}"}"#, "pick": {"id": "items.0.id"},
+    }));
+    let p = pipe(
+        vec![node("a", "shell", r#"printf 'a/b&admin=1"'"#), request, node("c", "shell", "echo {output.send.id} {output.send.status} > out")],
+        vec![edge("a", "send", None), edge("send", "c", None)],
+    );
+    assert_eq!(run(&e, &p).await, "success");
+    assert_eq!(read(&e, "out").trim(), "42 201");
+    let sent = received.lock().unwrap()[0].clone();
+    assert!(sent.starts_with("POST /notes/a%2Fb%26admin%3D1%22?q=a%2Fb%26admin%3D1%22 HTTP/1.1"), "{sent}");
+    assert!(sent.contains("x-name: agent") && sent.contains("content-type: application/json"), "{sent}");
+    assert!(sent.ends_with(r#"{"text":"a/b&admin=1\""}"#), "{sent}");
+}
+
+#[tokio::test]
+async fn a_failed_request_fails_the_step_unless_told_otherwise() {
+    let e = env("http-status").await;
+    let ask = |url: &str, more: serde_json::Value| {
+        let mut config = serde_json::json!({"url": url});
+        config.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        PipelineNode { retry: Some(crate::pipelines::RetryPolicy { max: 3, delay: 0 }), ..configured("a", "http", config) }
+    };
+    // It would be the same again: a single request
+    let (url, received) = server(vec![says_http("404 Not Found", "nothing here")]).await;
+    assert_eq!(run(&e, &pipe(vec![ask(&url, serde_json::json!({}))], vec![])).await, "failed");
+    assert_eq!((output(&e, "a").await.as_str(), received.lock().unwrap().len()), ("404 Not Found\nnothing here", 1));
+    // The server is busy: this can change
+    let (url, received) = server(vec![says_http("503 Service Unavailable", ""), says_http("200 OK", "back")]).await;
+    assert_eq!(go(&e, "r2", &pipe(vec![ask(&url, serde_json::json!({}))], vec![]), "no-cli", None).await, "success");
+    assert_eq!((output(&e, "a").await.as_str(), received.lock().unwrap().len()), ("back", 2));
+    let (url, _) = server(vec![says_http("404 Not Found", "")]).await;
+    let after = node("b", "shell", "echo {output.a.status} > out");
+    let p = pipe(vec![ask(&url, serde_json::json!({"any_status": true})), after], vec![edge("a", "b", None)]);
+    assert_eq!(go(&e, "r3", &p, "no-cli", None).await, "success");
+    assert_eq!(read(&e, "out").trim(), "404");
+}
+
+#[tokio::test]
+async fn a_secret_only_goes_to_the_server_of_the_author() {
+    let e = env("http-secret").await;
+    let secrets = [("TOKEN", "s3cret/value")];
+    let (other, stolen) = server(vec![says_http("200 OK", "")]).await;
+    let moved = format!("HTTP/1.1 302 Found\r\nLocation: {other}/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let (url, received) = server(vec![says_http("200 OK", "you sent s3cret/value and s3cret%2Fvalue"), moved]).await;
+    let ask = |config| pipe(vec![configured("a", "http", config)], vec![]);
+    let p = ask(serde_json::json!({"url": format!("{url}/?key=${{secret.TOKEN}}"), "auth": "bearer", "token": "TOKEN", "headers": {"X-Key": "$secret.TOKEN"}}));
+    assert_eq!(go_with(&e, "r1", &p, "no-cli", None, HashMap::new(), &secrets).await, "success");
+    let sent = received.lock().unwrap()[0].clone();
+    assert!(sent.contains("/?key=s3cret%2Fvalue") && sent.contains("authorization: Bearer s3cret/value") && sent.contains("x-key: s3cret/value"), "{sent}");
+    assert_eq!(output(&e, "a").await, "you sent ••••• and •••••");
+    // Sent elsewhere by the server
+    let p = ask(serde_json::json!({"url": url, "headers": {"X-Key": "$secret.TOKEN"}}));
+    assert_eq!(go_with(&e, "r2", &p, "no-cli", None, HashMap::new(), &secrets).await, "failed");
+    assert!(output(&e, "a").await.contains("must not receive the secret"), "{}", output(&e, "a").await);
+    assert_eq!(stolen.lock().unwrap().len(), 0);
+    // As the name of the server
+    let p = ask(serde_json::json!({"url": "https://$secret.TOKEN/"}));
+    assert_eq!(go_with(&e, "r3", &p, "no-cli", None, HashMap::new(), &secrets).await, "failed");
+}
+
+#[tokio::test]
+async fn a_request_follows_the_rules_of_the_project() {
+    let e = env("http-rules").await;
+    let (url, received) = server(vec![says_http("200 OK", "done")]).await;
+    let mut policy = crate::policy::Policy::default();
+    policy.rules.push(crate::policy::Rule { pattern: "POST http://127.0.0.1*".into(), action: crate::policy::Action::Block });
+    allow(&e.dir, policy);
+    let p = pipe(vec![configured("a", "http", serde_json::json!({"method": "POST", "url": url}))], vec![]);
+    assert_eq!(run(&e, &p).await, "failed");
+    assert!(output(&e, "a").await.contains("Blocked by the rules"));
+    // To delete, and to call a server that a step chose: only with an answer
+    let asked = answer_all(&e, false);
+    let p = pipe(vec![configured("a", "http", serde_json::json!({"method": "DELETE", "url": url}))], vec![]);
+    assert_eq!(go(&e, "r2", &p, "no-cli", None).await, "failed");
+    let p = pipe(
+        vec![node("a", "shell", &format!("echo {url}/x")), configured("b", "http", serde_json::json!({"url": "{output.a}"}))],
+        vec![edge("a", "b", None)],
+    );
+    assert_eq!(go(&e, "r3", &p, "no-cli", None).await, "failed");
+    assert_eq!((asked.lock().unwrap().len(), received.lock().unwrap().len()), (2, 0));
+}
+
+#[tokio::test]
+async fn a_silent_server_does_not_hold_the_run() {
+    let e = env("http-silent").await;
+    let (url, _) = server(vec![String::new(), String::new()]).await;
+    let ask = PipelineNode { timeout: Some(1), ..configured("a", "http", serde_json::json!({"url": url})) };
+    assert_eq!(within(10, run(&e, &pipe(vec![ask.clone()], vec![]))).await, "failed");
+    assert!(output(&e, "a").await.contains("No answer after 1s"));
+    let (url, _) = server(vec![String::new()]).await;
+    let ask = configured("a", "http", serde_json::json!({"url": url}));
+    cancel_after(&e, 300);
+    *e.run.lock().await = None;
+    assert_eq!(within(10, go(&e, "r2", &pipe(vec![ask], vec![]), "no-cli", None)).await, "cancelled");
+}
+
+#[tokio::test]
+async fn results_with_a_name_survive_a_resume() {
+    let e = env("http-resume").await;
+    let (url, received) = server(vec![says_http("200 OK", r#"{"id": "x7"}"#)]).await;
+    let ask = configured("a", "http", serde_json::json!({"url": url, "pick": {"id": "id"}}));
+    let p = pipe(vec![ask, node("b", "shell", "test -f ready && echo {output.a.id}-{output.a.status} > out")], vec![edge("a", "b", None)]);
+    assert_eq!(run(&e, &p).await, "failed");
+    std::fs::write(e.dir.join("ready"), "").unwrap();
+    assert_eq!(go(&e, "r2", &p, "no-cli", Some("r1")).await, "success");
+    assert_eq!((read(&e, "out").trim(), received.lock().unwrap().len()), ("x7-200", 1));
+}
+
+// --- Git ---
+
+fn git_in(e: &Env, args: &[&str]) -> String {
+    let done = std::process::Command::new("git").args(args).current_dir(&e.dir).output().unwrap();
+    assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+    String::from_utf8_lossy(&done.stdout).trim().to_string()
+}
+async fn repository(name: &str) -> Env {
+    let e = env(name).await;
+    git_in(&e, &["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")] {
+        git_in(&e, &["config", key, value]);
+    }
+    std::fs::write(e.dir.join(".git/info/exclude"), "t.db*\nruns\nout\n").unwrap();
+    e
+}
+
+#[tokio::test]
+async fn a_commit_holds_the_files_chosen_and_nothing_else() {
+    let e = repository("git-commit").await;
+    for file in ["a.txt", "b.txt", "*.txt"] {
+        std::fs::write(e.dir.join(file), file).unwrap();
+    }
+    git_in(&e, &["add", "b.txt"]);
+    let commit = |files: &str| configured("a", "git", serde_json::json!({"operation": "commit", "files": files, "message": "{output.m}", "unattended": true}));
+    let p = |files| pipe(
+        vec![node("m", "shell", "printf -- '--amend \"$(touch hacked)\"'"), commit(files), node("c", "shell", "echo {output.a.branch} {output.a.commit} > out")],
+        vec![edge("m", "a", None), edge("a", "c", None)],
+    );
+    // A name is not a pattern: this one is a file
+    assert_eq!(run(&e, &p("*.txt")).await, "success", "{}", output(&e, "a").await);
+    assert_eq!(git_in(&e, &["show", "--name-only", "--format=%s", "HEAD"]), "--amend \"$(touch hacked)\"\n\n*.txt");
+    assert_eq!(read(&e, "out").trim(), format!("main {}", git_in(&e, &["rev-parse", "HEAD"])));
+    assert_eq!(git_in(&e, &["diff", "--cached", "--name-only"]), "b.txt");
+    assert_eq!(go(&e, "r2", &p(""), "no-cli", None).await, "success");
+    assert_eq!(git_in(&e, &["status", "--short"]), "");
+    // Nothing more: not a failure
+    assert_eq!(go(&e, "r3", &p(""), "no-cli", None).await, "success");
+    assert_eq!((output(&e, "a").await.as_str(), git_in(&e, &["rev-list", "--count", "HEAD"]).as_str()), ("Nothing to commit", "2"));
+    assert!(!e.dir.join("hacked").exists());
+}
+
+#[tokio::test]
+async fn git_shows_what_it_will_do_and_waits() {
+    let e = repository("git-ask").await;
+    std::fs::write(e.dir.join("a.txt"), "a").unwrap();
+    let step = |config| pipe(vec![configured("a", "git", config)], vec![]);
+    let asked = answer_all(&e, false);
+    let commit = serde_json::json!({"operation": "commit", "message": "First"});
+    assert_eq!(run(&e, &step(commit.clone())).await, "failed");
+    assert_eq!(asked.lock().unwrap().len(), 1, "a step that says nothing about it asks");
+    assert!(git_in(&e, &["status", "--short"]).starts_with("??"), "nothing was prepared");
+    asked.lock().unwrap().clear();
+    git_in(&e, &["add", "a.txt"]);
+    git_in(&e, &["commit", "-qm", "First"]);
+    let away = temp_dir("git-ask-remote");
+    git_in(&e, &["init", "-q", "--bare", away.to_str().unwrap()]);
+    git_in(&e, &["remote", "add", "origin", away.to_str().unwrap()]);
+    // The rules ask, even if the step does not
+    assert_eq!(go(&e, "r2", &step(serde_json::json!({"operation": "push", "unattended": true})), "no-cli", None).await, "failed");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    let _ = answer_all(&e, true);
+    let _ = std::fs::remove_dir_all(away);
+}
+
+#[tokio::test]
+async fn a_branch_is_never_an_option() {
+    let e = repository("git-branch").await;
+    git_in(&e, &["commit", "-q", "--allow-empty", "-m", "First"]);
+    let step = |name: &str| pipe(vec![configured("a", "git", serde_json::json!({"operation": "branch", "branch": name, "unattended": true}))], vec![]);
+    assert_eq!(run(&e, &step("feature/été")).await, "success", "{}", output(&e, "a").await);
+    assert_eq!(git_in(&e, &["branch", "--show-current"]), "feature/été");
+    for name in ["--orphan", "a b", "a..b"] {
+        assert_eq!(go(&e, &format!("r{name}"), &step(name), "no-cli", None).await, "failed", "{name}");
+    }
+    let by_hand = pipe(vec![node("a", "git", "git tag v1 && git tag")], vec![]);
+    assert_eq!(go(&e, "r9", &by_hand, "no-cli", None).await, "success");
+    assert_eq!(output(&e, "a").await, "v1");
+}

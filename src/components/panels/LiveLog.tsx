@@ -6,7 +6,7 @@ import { usePipelineStore } from "../../stores/pipelineStore";
 import { canResume, type NodeResult, type NodeStatus } from "../../types/run";
 import { useElapsed } from "../../hooks/useElapsed";
 import { resume } from "../../lib/actions";
-import { formatCost, formatDuration } from "../../lib/format";
+import { formatCost, formatDuration, formatTokens } from "../../lib/format";
 import { ArrowDown, ChevronRight, Clock, SquarePlay } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
@@ -136,6 +136,7 @@ const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive
           {/* Completed duration, or live timer while running */}
           {result?.started_at && result?.finished_at && <span>{formatDuration(result.started_at, result.finished_at)}</span>}
           {isRunning && elapsed != null && <span className="text-info">{formatElapsed(elapsed)}</span>}
+          {result?.tokens && <span title={`${result.tokens.input} read, ${result.tokens.output} written`}>{formatTokens(result.tokens)}</span>}
           {result?.cost_usd != null && result.cost_usd > 0 && (
             <span className="font-medium text-secondary">{formatCost(result.cost_usd)}</span>
           )}
@@ -407,11 +408,11 @@ export default memo(function LiveLog() {
           <div ref={logEndRef} />
         </div>
 
-        {/* Floating scroll-to-latest button */}
-        <Button size="sm" onClick={scrollToLatest} className="absolute right-3 bottom-3 z-10 bg-elevated">
+        {/* Not over a question: it would hide its answers */}
+        {questions.length === 0 && <Button size="sm" onClick={scrollToLatest} className="absolute right-3 bottom-3 z-10 bg-elevated">
           <ArrowDown />
           Latest
-        </Button>
+        </Button>}
       </div>
     </div>
   );

@@ -11,11 +11,13 @@
     "has_children": false,
     "repeats": false,
     "ai": true,
+    "talks": true,
     "commands": false,
     "retries": true,
     "asks": false,
     "entry": true,
     "exit": true,
+    "results": [],
     "fields": [
       {
         "key": "instructions",
@@ -75,6 +77,162 @@
     ]
   },
   {
+    "type": "llm",
+    "label": "LLM",
+    "description": "Ask a model, without access to the project",
+    "friendly_label": "Ask Claude",
+    "friendly_description": "Sort, summarise or extract from a text",
+    "icon": "message",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": true,
+    "talks": false,
+    "commands": false,
+    "retries": true,
+    "asks": false,
+    "entry": true,
+    "exit": true,
+    "results": [],
+    "fields": [
+      {
+        "key": "instructions",
+        "label": "What do you ask?",
+        "help": "",
+        "placeholder": "e.g., Is this message a bug or a question? {output.previous-step}",
+        "input": {
+          "kind": "text"
+        },
+        "required": true,
+        "advanced": false
+      },
+      {
+        "key": "config.answer",
+        "label": "Parts of the answer",
+        "help": "Each part becomes a result that the next steps can use. None: a free text.",
+        "placeholder": "",
+        "input": {
+          "kind": "shape",
+          "types": [
+            {
+              "value": "",
+              "label": "Text"
+            },
+            {
+              "value": "number",
+              "label": "Number"
+            },
+            {
+              "value": "boolean",
+              "label": "Yes or no"
+            },
+            {
+              "value": "list",
+              "label": "List of texts"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "model",
+        "label": "Model",
+        "help": "Haiku is the fastest, Opus the most capable",
+        "placeholder": "",
+        "input": {
+          "kind": "model"
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "config.key",
+        "label": "Key of the Claude API",
+        "help": "Billed by the Claude API, apart from a claude.ai plan. None: the key or the sign-in of this computer.",
+        "placeholder": "",
+        "input": {
+          "kind": "secret"
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "cache",
+        "label": "Reuse the result if nothing changed",
+        "help": "Skips this step when its instructions are the same as last time",
+        "placeholder": "",
+        "input": {
+          "kind": "switch"
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "config.system",
+        "label": "Role of the model",
+        "help": "",
+        "placeholder": "e.g., You sort the messages of a support team.",
+        "input": {
+          "kind": "text"
+        },
+        "required": false,
+        "advanced": true
+      },
+      {
+        "key": "config.effort",
+        "label": "Effort",
+        "help": "How much it thinks before it answers. More is better, slower and more expensive.",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "The usual one"
+            },
+            {
+              "value": "low",
+              "label": "Low"
+            },
+            {
+              "value": "medium",
+              "label": "Medium"
+            },
+            {
+              "value": "high",
+              "label": "High"
+            },
+            {
+              "value": "xhigh",
+              "label": "Very high"
+            },
+            {
+              "value": "max",
+              "label": "Maximum"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": true
+      },
+      {
+        "key": "config.max_tokens",
+        "label": "Longest answer",
+        "help": "In tokens, thinking included",
+        "placeholder": "32000",
+        "input": {
+          "kind": "number",
+          "min": 1.0,
+          "max": 64000.0
+        },
+        "required": false,
+        "advanced": true
+      }
+    ]
+  },
+  {
     "type": "shell",
     "label": "Shell",
     "description": "Execute a shell command",
@@ -86,11 +244,13 @@
     "has_children": false,
     "repeats": false,
     "ai": false,
+    "talks": false,
     "commands": true,
     "retries": true,
     "asks": false,
     "entry": true,
     "exit": true,
+    "results": [],
     "fields": [
       {
         "key": "instructions",
@@ -106,33 +266,443 @@
     ]
   },
   {
+    "type": "http",
+    "label": "HTTP Request",
+    "description": "Call an API or a webhook",
+    "friendly_label": "Call a Service",
+    "friendly_description": "Send or read data on the web",
+    "icon": "globe",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "talks": false,
+    "commands": false,
+    "retries": true,
+    "asks": false,
+    "entry": true,
+    "exit": true,
+    "results": [
+      "status"
+    ],
+    "fields": [
+      {
+        "key": "config.method",
+        "label": "Method",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "GET"
+            },
+            {
+              "value": "POST",
+              "label": "POST"
+            },
+            {
+              "value": "PUT",
+              "label": "PUT"
+            },
+            {
+              "value": "PATCH",
+              "label": "PATCH"
+            },
+            {
+              "value": "DELETE",
+              "label": "DELETE"
+            },
+            {
+              "value": "HEAD",
+              "label": "HEAD"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": false,
+        "plain": true
+      },
+      {
+        "key": "config.url",
+        "label": "Address",
+        "help": "Results placed after the server are encoded: they cannot change the rest of the address.",
+        "placeholder": "https://api.example.com/items/{output.previous-step}",
+        "input": {
+          "kind": "line"
+        },
+        "required": true,
+        "advanced": false,
+        "plain": true
+      },
+      {
+        "key": "config.auth",
+        "label": "Authentication",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "None"
+            },
+            {
+              "value": "bearer",
+              "label": "Token (Bearer)"
+            },
+            {
+              "value": "basic",
+              "label": "User and password"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "config.token",
+        "label": "Token",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "secret"
+        },
+        "required": true,
+        "advanced": false,
+        "only": [
+          "config.auth",
+          [
+            "bearer"
+          ]
+        ]
+      },
+      {
+        "key": "config.user",
+        "label": "User",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "line"
+        },
+        "required": true,
+        "advanced": false,
+        "only": [
+          "config.auth",
+          [
+            "basic"
+          ]
+        ]
+      },
+      {
+        "key": "config.password",
+        "label": "Password",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "secret"
+        },
+        "required": true,
+        "advanced": false,
+        "only": [
+          "config.auth",
+          [
+            "basic"
+          ]
+        ]
+      },
+      {
+        "key": "config.body_type",
+        "label": "What is sent",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "JSON"
+            },
+            {
+              "value": "form",
+              "label": "Form"
+            },
+            {
+              "value": "text",
+              "label": "Text"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": false,
+        "only": [
+          "config.method",
+          [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        ]
+      },
+      {
+        "key": "config.body",
+        "label": "Content",
+        "help": "In JSON, write a result in quotes for a text, without quotes for a number or a list.",
+        "placeholder": "{\"title\": \"{output.previous-step}\"}",
+        "input": {
+          "kind": "code"
+        },
+        "required": false,
+        "advanced": false,
+        "only": [
+          "config.method",
+          [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        ]
+      },
+      {
+        "key": "config.headers",
+        "label": "Headers",
+        "help": "For a key: ${secret.NAME}",
+        "placeholder": "",
+        "input": {
+          "kind": "pairs",
+          "gives": false
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "config.pick",
+        "label": "Take from the answer",
+        "help": "Name a part of a JSON answer to use it in the next steps: items.0.id",
+        "placeholder": "",
+        "input": {
+          "kind": "pairs",
+          "gives": true
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "config.any_status",
+        "label": "Go on whatever the status",
+        "help": "Otherwise, 404 or 500 makes the step fail. Its status is a result.",
+        "placeholder": "",
+        "input": {
+          "kind": "switch"
+        },
+        "required": false,
+        "advanced": true
+      }
+    ]
+  },
+  {
     "type": "git",
     "label": "Git",
     "description": "Run a git operation",
     "friendly_label": "Git Action",
-    "friendly_description": "Run a git operation",
+    "friendly_description": "Save or read the changes of your project",
     "icon": "git",
     "advanced": false,
     "role": "step",
     "has_children": false,
     "repeats": false,
     "ai": false,
+    "talks": false,
     "commands": true,
     "retries": true,
     "asks": false,
     "entry": true,
     "exit": true,
+    "results": [
+      "branch",
+      "commit"
+    ],
     "fields": [
+      {
+        "key": "config.operation",
+        "label": "What to do",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "Another command"
+            },
+            {
+              "value": "status",
+              "label": "Show what changed"
+            },
+            {
+              "value": "diff",
+              "label": "Show the changes in detail"
+            },
+            {
+              "value": "log",
+              "label": "List the last commits"
+            },
+            {
+              "value": "commit",
+              "label": "Commit the changes"
+            },
+            {
+              "value": "branch",
+              "label": "Create a branch"
+            },
+            {
+              "value": "switch",
+              "label": "Go to a branch"
+            },
+            {
+              "value": "pull",
+              "label": "Pull"
+            },
+            {
+              "value": "push",
+              "label": "Push the branch"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": false,
+        "initial": "status",
+        "plain": true
+      },
       {
         "key": "instructions",
         "label": "Git command",
         "help": "",
-        "placeholder": "e.g., git add -A && git commit",
+        "placeholder": "e.g., git fetch --all",
         "input": {
           "kind": "code"
         },
         "required": true,
-        "advanced": false
+        "advanced": false,
+        "only": [
+          "config.operation",
+          [
+            ""
+          ]
+        ]
+      },
+      {
+        "key": "config.message",
+        "label": "Message",
+        "help": "",
+        "placeholder": "e.g., Fix {output.previous-step}",
+        "input": {
+          "kind": "code"
+        },
+        "required": true,
+        "advanced": false,
+        "only": [
+          "config.operation",
+          [
+            "commit"
+          ]
+        ]
+      },
+      {
+        "key": "config.files",
+        "label": "Files",
+        "help": "Separated by commas. None: everything that changed.",
+        "placeholder": "src/app.ts, README.md",
+        "input": {
+          "kind": "line"
+        },
+        "required": false,
+        "advanced": false,
+        "only": [
+          "config.operation",
+          [
+            "commit"
+          ]
+        ]
+      },
+      {
+        "key": "config.branch",
+        "label": "Name of the branch",
+        "help": "",
+        "placeholder": "feature/login",
+        "input": {
+          "kind": "line"
+        },
+        "required": true,
+        "advanced": false,
+        "only": [
+          "config.operation",
+          [
+            "branch",
+            "switch"
+          ]
+        ]
+      },
+      {
+        "key": "config.from",
+        "label": "Starting from",
+        "help": "",
+        "placeholder": "The current one",
+        "input": {
+          "kind": "line"
+        },
+        "required": false,
+        "advanced": false,
+        "only": [
+          "config.operation",
+          [
+            "branch"
+          ]
+        ]
+      },
+      {
+        "key": "config.count",
+        "label": "How many",
+        "help": "",
+        "placeholder": "10",
+        "input": {
+          "kind": "number",
+          "min": 1.0,
+          "max": 200.0
+        },
+        "required": false,
+        "advanced": false,
+        "only": [
+          "config.operation",
+          [
+            "log"
+          ]
+        ]
+      },
+      {
+        "key": "config.unattended",
+        "label": "Go on without asking me",
+        "help": "Otherwise this step shows what will change and waits for your answer. The rules of the project can ask anyway.",
+        "placeholder": "",
+        "input": {
+          "kind": "switch"
+        },
+        "required": false,
+        "advanced": false,
+        "only": [
+          "config.operation",
+          [
+            "commit",
+            "branch",
+            "switch",
+            "pull",
+            "push"
+          ]
+        ]
       }
     ]
   },
@@ -148,11 +718,13 @@
     "has_children": false,
     "repeats": false,
     "ai": false,
+    "talks": false,
     "commands": false,
     "retries": false,
     "asks": false,
     "entry": true,
     "exit": true,
+    "results": [],
     "fields": [
       {
         "key": "config.branches",
@@ -237,13 +809,13 @@
         "advanced": false,
         "initial": [
           {
-            "any": false,
             "id": "b1",
             "name": "Yes",
+            "any": false,
             "rules": [
               {
-                "test": "is",
                 "value": "",
+                "test": "is",
                 "with": ""
               }
             ]
@@ -264,11 +836,13 @@
     "has_children": false,
     "repeats": false,
     "ai": false,
+    "talks": false,
     "commands": false,
     "retries": false,
     "asks": false,
     "entry": true,
     "exit": true,
+    "results": [],
     "fields": [
       {
         "key": "config.gather",
@@ -309,11 +883,13 @@
     "has_children": true,
     "repeats": false,
     "ai": false,
+    "talks": false,
     "commands": false,
     "retries": false,
     "asks": false,
     "entry": true,
     "exit": true,
+    "results": [],
     "fields": [
       {
         "key": "children",
@@ -340,11 +916,13 @@
     "has_children": true,
     "repeats": true,
     "ai": false,
+    "talks": false,
     "commands": false,
     "retries": false,
     "asks": false,
     "entry": true,
     "exit": true,
+    "results": [],
     "fields": [
       {
         "key": "config.mode",
@@ -379,7 +957,9 @@
         "advanced": false,
         "only": [
           "config.mode",
-          ""
+          [
+            ""
+          ]
         ]
       },
       {
@@ -461,7 +1041,9 @@
         "advanced": false,
         "only": [
           "config.mode",
-          "while"
+          [
+            "while"
+          ]
         ]
       },
       {
@@ -487,7 +1069,9 @@
         "advanced": true,
         "only": [
           "config.mode",
-          ""
+          [
+            ""
+          ]
         ]
       },
       {
@@ -517,7 +1101,9 @@
         "advanced": true,
         "only": [
           "config.mode",
-          ""
+          [
+            ""
+          ]
         ]
       },
       {
@@ -558,11 +1144,13 @@
     "has_children": false,
     "repeats": false,
     "ai": false,
+    "talks": false,
     "commands": false,
     "retries": false,
     "asks": true,
     "entry": true,
     "exit": true,
+    "results": [],
     "fields": [
       {
         "key": "instructions",
@@ -610,11 +1198,13 @@
     "has_children": false,
     "repeats": false,
     "ai": false,
+    "talks": false,
     "commands": false,
     "retries": false,
     "asks": false,
     "entry": true,
     "exit": true,
+    "results": [],
     "fields": [
       {
         "key": "pipeline_ref",
@@ -652,11 +1242,13 @@
     "has_children": false,
     "repeats": false,
     "ai": false,
+    "talks": false,
     "commands": false,
     "retries": false,
     "asks": false,
     "entry": true,
     "exit": true,
+    "results": [],
     "fields": [
       {
         "key": "config.seconds",
@@ -685,11 +1277,13 @@
     "has_children": false,
     "repeats": false,
     "ai": false,
+    "talks": false,
     "commands": false,
     "retries": false,
     "asks": false,
     "entry": false,
     "exit": false,
+    "results": [],
     "fields": [
       {
         "key": "instructions",

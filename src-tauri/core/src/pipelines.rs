@@ -551,7 +551,7 @@ Field details:
 - "pipeline_ref": null OR "pipeline-name" — only used for "sub-pipeline" type nodes.
 - "agent": null OR "agent-name" — only used for "ai-task" nodes, specifies a custom Claude agent.
 - "requires_tools": [] — MCP tools required by ai-task nodes.
-- "model": null OR "claude-sonnet-4-6" | "claude-opus-4-6" | "claude-haiku-4-5-20251001" — per-node model override for ai-task nodes.
+- "model": null OR "claude-opus-5-6" | "claude-sonnet-5-6" | "claude-haiku-5-5" | "claude-fable-5-2" — per-node model override for ai-task and llm nodes.
 - "config": {} — settings of the node types that have their own, described below.
 - "output" of an edge: null, except when it leaves a "condition" node.
 - "cache": false — when true, reuse cached output if instructions haven't changed (ai-task only).

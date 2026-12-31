@@ -74,3 +74,9 @@ export function formatSize(bytes: number): string {
   }
   return `${bytes < 10 && i > 0 ? bytes.toFixed(1) : Math.round(bytes)} ${units[i]}`;
 }
+
+/** "950 tokens", "12.4k tokens". */
+export function formatTokens({ input, output }: { input: number; output: number }): string {
+  const total = input + output;
+  return `${total < 1000 ? total : `${(total / 1000).toFixed(1)}k`} tokens`;
+}

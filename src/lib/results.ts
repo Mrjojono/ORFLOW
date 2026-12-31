@@ -1,6 +1,6 @@
 import type { Pipeline, PipelineInfo, PipelineNode } from "../types/pipeline";
 import { calledPipeline } from "./calledPipeline";
-import { nodeType } from "./nodeTypes";
+import { nodeType, resultNames } from "./nodeTypes";
 
 /** A result that a text can mention, and the way to write it. */
 export interface Result {
@@ -12,7 +12,8 @@ function resultsOf(node: PipelineNode, pipelines: PipelineInfo[]): Result[] {
   const whole = { ref: `{output.${node.id}}`, label: node.name };
   const returns = (node.pipeline_ref && calledPipeline(pipelines, node.pipeline_ref)?.returns) || [];
   // With a single one, it is the result of the step
-  return returns.length > 1 ? [whole, ...returns.map((name) => ({ ref: `{output.${node.id}.${name}}`, label: `${node.name} › ${name}` }))] : [whole];
+  const names = [...(returns.length > 1 ? returns : []), ...resultNames(node)];
+  return [whole, ...names.map((name) => ({ ref: `{output.${node.id}.${name}}`, label: `${node.name} › ${name}` }))];
 }
 
 const isStep = (node: PipelineNode) => nodeType(node.type).role !== "note";

@@ -18,6 +18,18 @@ pub fn tail(s: &str, max: usize) -> &str {
     &s[start..]
 }
 
+/// A text inside an address: nothing in it can add a parameter or change the path.
+pub fn percent_encode(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => result.push(byte as char),
+            _ => result.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
