@@ -1,0 +1,60 @@
+# 02 — Workflow Canvas
+
+Fichiers : `src/components/canvas/{Canvas.tsx, nodes/BaseNode.tsx, edges/ConditionalEdge.tsx, NodePalette.tsx}`, `src/stores/pipelineStore.ts`, `src/lib/{autoLayout,autoLayoutAsync,layoutCache,validatePipeline}.ts`.
+
+## Fonctionnement [Lu]
+- Bibliothèque : `@xyflow/react` 12.10. Un seul type de nœud React (`pipelineNode` → `BaseNode`) et une seule arête (`conditional`).
+- Le modèle est dans `pipelineStore` ; `Canvas.tsx` le convertit en nœuds React Flow (`pipelineNodesToFlow`, `pipelineEdgesToFlow`).
+- Les statuts arrivent de `runStore` et sont réinjectés dans les nœuds (`Canvas.tsx:515-534`).
+- Les positions sont enregistrées dans le JSON **et** dans `localStorage` (20 dispositions au maximum), la seconde étant prioritaire.
+
+## Performance mesurée [Exécuté]
+
+Composant `Canvas` réel, build de production, Chromium sans interface, rendu logiciel, fenêtre 1440×900. Deux passages sur machine disponible (les deux valeurs sont données). Un temps d'image normal est de 16,6 ms.
+
+| Médiane par action | 50 nœuds | 100 | 250 | 500 |
+|---|---:|---:|---:|---:|
+| Ouverture | 145 / 157 ms | 205 / 250 | 411 / 442 | 846 / 844 |
+| Disposition dagre | 50 / 37 ms | 75 / 89 | 179 / 206 | 604 / 624 |
+| **Changement d'état d'un nœud** | 17 / 19 ms | 36 / 64 | **103 / 125** | **356 / 396** |
+| **Déplacement d'un nœud** | 17 / 17 ms | 17 / 28 | **52 / 62** | **169 / 197** |
+| Déplacement du canvas | 17 / 17 ms | 17 / 16 | 25 / 29 | 60 / 66 |
+| Zoom | 17 / 17 ms | 17 / 22 | 25 / 30 | 62 / 67 |
+| Éléments DOM | 1 540 | 2 898 | 7 008 | 13 915 |
+
+Lecture : **fluide jusqu'à 100 nœuds environ, gênant à 250, inutilisable à 500** pendant une exécution (moins de 3 images par seconde à chaque changement d'état).
+
+Limites : l'application réelle utilise WebKitGTK sous Linux, pas Chromium ; les valeurs absolues différeront. La tendance vient du code, pas du navigateur.
+
+## Problèmes
+
+### C1 — Coût d'un changement d'état proportionnel à tout le graphe (élevée) [Exécuté]
+Un seul nœud change, mais `setNodes` parcourt tous les nœuds, `Canvas` entier se rend de nouveau (il s'abonne à `runState`, l. 395) et React Flow réconcilie l'ensemble.
+→ Que chaque `BaseNode` s'abonne à son propre statut (`useRunStore(s => s.runState?.node_results[id])`), sans toucher au tableau de nœuds. Regrouper les deltas par image.
+
+### C2 — Pas de rendu limité à la zone visible (élevée) [Lu]
+`onlyRenderVisibleElements` n'est pas activé ; les 500 nœuds restent dans le DOM. → L'activer au-delà d'un seuil, et prévoir une version simplifiée des nœuds à faible zoom.
+
+### C3 — Recalcul complet des arêtes (moyenne) [Lu]
+`computeRouteOffsets` compare chaque arête à chaque nœud et repart de zéro à chaque changement de structure. `buildChildParentMap` fait un `find` par enfant. → Index par position, recalcul limité aux arêtes touchées.
+
+### C4 — Connexions non typées (élevée pour la cible) [Lu]
+Une entrée et une sortie implicites ; rien n'empêche de relier deux nœuds incompatibles. Conditions limitées à `success`, `failure`, `always` ou rien. → Ports déclarés dans le registre de nœuds (A1) et contrôle par `isValidConnection`.
+
+### C5 — L'arête par défaut ignore l'échec (critique, voir M2) [Exécuté]
+Une arête tracée à la main n'a pas de condition et se déclenche même si l'étape précédente échoue.
+
+### C6 — Enfants fantômes (moyenne) [Exécuté]
+Supprimer un nœud enfant laisse son identifiant dans `children` du groupe ; la validation ne signale rien (0 erreur). → Nettoyer dans `removeNode`, et le signaler dans `validatePipeline`.
+
+### C7 — Édition limitée (moyenne) [Lu]
+Copier-coller d'un seul nœud, suppression multiple annulée nœud par nœud, pas de groupes visuels, pas d'exécution partielle.
+
+### C8 — Les statuts disparaissent après une modification (moyenne) [Lu]
+Modifier la structure reconstruit les nœuds sans statut (l. 504-507), et l'effet qui les restaure ne dépend pas de la structure. Réglé par C1.
+
+### C9 — Undo par copies complètes (faible) [Lu]
+30 copies du pipeline. Borné, donc acceptable à court terme. Le vrai problème de l'undo est D2.
+
+## Conclusion
+**IMPROVE, pas de réécriture.** React Flow convient. C1 et C2 sont des changements localisés, à refaire mesurer avec le même banc. Objectif proposé : 250 nœuds fluides en exécution, 500 utilisables (moins de 50 ms par changement d'état).

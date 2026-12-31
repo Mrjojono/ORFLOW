@@ -88,7 +88,7 @@ jobs:
       - name: Generate latest.json for updater
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          REPO="jadessoriano/agent-flow"
+          REPO="${GITHUB_REPOSITORY}"
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
           # Read signatures (empty string if file not found)

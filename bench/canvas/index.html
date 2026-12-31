@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Canvas benchmark</title>
+    <style>html, body, #root { height: 100%; margin: 0 }</style>
+    <script>
+      // Minimal stand-in for the Tauri bridge: the canvas only needs calls not to throw.
+      window.__TAURI_INTERNALS__ = {
+        invoke: async () => null,
+        transformCallback: () => 1,
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+      };
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

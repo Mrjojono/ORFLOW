@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, memo } from "react";
+import { useEffect, useRef, memo } from "react";
 import { useProjectStore } from "./stores/projectStore";
 import { usePipelineStore } from "./stores/pipelineStore";
 import { useAgentStore } from "./stores/agentStore";
@@ -14,7 +14,6 @@ import Canvas from "./components/canvas/Canvas";
 import SidePanel from "./components/panels/SidePanel";
 import BottomBar from "./components/bottombar/BottomBar";
 import ToastStack from "./components/Toast";
-import UpdateBanner from "./components/UpdateBanner";
 
 // Memoize heavy children so they don't re-render when App re-renders
 const MemoCanvas = memo(Canvas);
@@ -36,7 +35,6 @@ export default function App() {
   const loadSettings = useSettingsStore((s) => s.loadSettings);
   const settings = useSettingsStore((s) => s.settings);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [updateInfo, setUpdateInfo] = useState<{ version: string } | null>(null);
 
   useKeyboardShortcuts();
 
@@ -45,15 +43,6 @@ export default function App() {
     detectFromCwd();
     loadSettings();
     loadHistory();
-
-    // Check for updates on startup (skip in dev to avoid error spam)
-    if (!import.meta.env.DEV) {
-      import("./lib/updater").then(({ checkForUpdate }) => {
-        checkForUpdate().then((info) => {
-          if (info) setUpdateInfo(info);
-        }).catch(() => {});
-      }).catch(() => {});
-    }
   }, [loadRecentProjects, detectFromCwd, loadSettings, loadHistory]);
 
   // Warn before closing with unsaved changes
@@ -146,12 +135,6 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]" data-theme={settings.theme}>
       <MemoTopBar />
-      {updateInfo && (
-        <UpdateBanner
-          version={updateInfo.version}
-          onDismiss={() => setUpdateInfo(null)}
-        />
-      )}
       <div className="relative flex-1 overflow-hidden">
         <MemoCanvas />
         <MemoSidePanel />

@@ -6,10 +6,16 @@ use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Mutex;
+
+/// Tests drive the engine without a window, through Tauri's mock runtime.
+#[cfg(not(test))]
+type AppHandle = tauri::AppHandle;
+#[cfg(test)]
+type AppHandle = tauri::AppHandle<tauri::test::MockRuntime>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum NodeStatus {
@@ -3859,3 +3865,7 @@ mod tests {
         assert!(items.is_empty());
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "engine_tests.rs"]
+mod engine_tests;

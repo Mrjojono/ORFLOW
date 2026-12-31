@@ -1,5 +1,7 @@
 # AgentFlow
 
+> **Fork in progress.** This is an independent fork of [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) (MIT), being turned into a general desktop app to orchestrate, run and supervise AI agents. It is **not ready for real projects yet**: see the [audit](docs/audit/08-recommendations.md) for known bugs and the [sprint plan](docs/audit/09-sprint-plan.md) for what comes next.
+
 A desktop application for visually building, managing, and running [Claude Code](https://docs.anthropic.com/en/docs/claude-code) agent pipelines. Design multi-step AI workflows with a drag-and-drop canvas, then execute them with a single click.
 
 AgentFlow is a GUI layer on top of what Claude Code already supports — agents are stored as standard `.claude/agents/*.md` files in your git repo, so your team can use the visual editor or the CLI interchangeably.
@@ -8,13 +10,15 @@ AgentFlow is a GUI layer on top of what Claude Code already supports — agents 
 
 ### Visual Pipeline Builder
 - Drag-and-drop canvas powered by [React Flow](https://reactflow.dev/)
-- 6 node types with color-coded styling:
+- 8 node types with color-coded styling:
   - **AI Task** — send instructions to Claude Code
   - **Shell** — run bash commands
   - **Git** — git operations (commit, push, branch)
   - **Parallel** — run multiple nodes simultaneously
+  - **Loop** — repeat nodes for each item
   - **Approval Gate** — pause for human review before continuing
   - **Sub-pipeline** — call another pipeline as a nested workflow
+  - **Comment** — sticky note, never executed
 - Conditional edges (success/failure branching)
 - Auto-layout with dagre positioning
 - Undo/redo for node drags and auto-layout (Ctrl+Z / Ctrl+Shift+Z)
@@ -120,7 +124,7 @@ AgentFlow is a GUI layer on top of what Claude Code already supports — agents 
 ### Installation
 
 ```bash
-git clone https://github.com/jadessoriano/agent-flow.git
+git clone https://github.com/Mrjojono/agent-flow.git
 cd agent-flow
 npm install
 ```
@@ -145,15 +149,16 @@ Outputs platform-specific installers in `src-tauri/target/release/bundle/`:
 - **macOS**: `.dmg`
 - **Windows**: `.msi`, `.exe`
 
-### Type Checking
+### Checks
 
 ```bash
-# Frontend
-npx tsc --noEmit
-
-# Backend
-cd src-tauri && cargo check
+npx tsc --noEmit                      # frontend types
+npm test                              # frontend tests
+npm run bench:canvas                  # canvas speed at 50 to 500 nodes (needs Chromium)
+cd src-tauri && cargo clippy && cargo test
 ```
+
+Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expected = "BUG …")]` (Rust). They pass while the bug exists; fixing it means removing the mark.
 
 ## Usage
 
@@ -306,8 +311,8 @@ agent-flow/
 
 ### CI (on push/PR to main)
 
-- TypeScript type checking
-- Rust `cargo check` + `cargo clippy`
+- TypeScript type checking, unit tests, `npm audit`
+- Rust `cargo check`, `cargo clippy`, `cargo test`, `cargo audit`
 - Cross-platform build (Linux, macOS, Windows)
 - Build artifacts uploaded for inspection
 
@@ -322,24 +327,14 @@ git push origin v0.2.0
 
 This builds for all platforms and creates a GitHub Release with downloadable installers.
 
-### Download Links
-
-| Platform | Format | Link |
-|----------|--------|------|
-| Linux | `.deb` | [agent-flow_0.2.0_amd64.deb](https://github.com/jadessoriano/agent-flow/releases/download/v0.2.0/agent-flow_0.2.0_amd64.deb) |
-| Linux | `.AppImage` | [agent-flow_0.2.0_amd64.AppImage](https://github.com/jadessoriano/agent-flow/releases/download/v0.2.0/agent-flow_0.2.0_amd64.AppImage) |
-| macOS | `.dmg` | [AgentFlow_0.2.0_aarch64.dmg](https://github.com/jadessoriano/agent-flow/releases/download/v0.2.0/AgentFlow_0.2.0_aarch64.dmg) |
-| Windows | `.msi` | [AgentFlow_0.2.0_x64_en-US.msi](https://github.com/jadessoriano/agent-flow/releases/download/v0.2.0/AgentFlow_0.2.0_x64_en-US.msi) |
-| Windows | `.exe` | [AgentFlow_0.2.0_x64-setup.exe](https://github.com/jadessoriano/agent-flow/releases/download/v0.2.0/AgentFlow_0.2.0_x64-setup.exe) |
-
-> **Note**: Download links become available after the release is published. Visit the [Releases page](https://github.com/jadessoriano/agent-flow/releases/latest) for the latest version.
+There is no published build of this fork yet. Automatic updates are disabled until it has its own signing keys.
 
 ## How It Works
 
 1. **You design** a pipeline visually on the canvas
 2. **AgentFlow saves** two files:
    - `.claude/pipelines/{name}.pipeline.json` — the source of truth
-   - `.claude/agents/{name}.md` — auto-generated for Claude Code CLI compatibility
+   - `.claude/agents/_pipeline--{name}.md` — auto-generated for Claude Code CLI compatibility
 3. **You click Run** — AgentFlow executes nodes in order, spawning Claude Code CLI for AI tasks and bash for shell commands
 4. **Your team syncs** via git — teammates get both files on `git pull`
 5. **Teammates choose** — use the visual editor or Claude Code CLI directly

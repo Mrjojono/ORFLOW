@@ -185,31 +185,6 @@ export default memo(function Settings() {
         </p>
       </div>
 
-      {/* Check for Updates */}
-      <div>
-        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-          Updates
-        </label>
-        <button
-          onClick={async () => {
-            try {
-              const { checkForUpdate } = await import("../../lib/updater");
-              const info = await checkForUpdate();
-              if (info) {
-                addToast(`Update available: v${info.version}`, "info");
-              } else {
-                addToast("You're on the latest version", "info");
-              }
-            } catch {
-              addToast("Could not check for updates", "warning");
-            }
-          }}
-          className="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-700"
-        >
-          Check for Updates
-        </button>
-      </div>
-
       {/* Save */}
       <button
         onClick={handleSave}
