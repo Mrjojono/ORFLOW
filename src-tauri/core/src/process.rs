@@ -1,6 +1,6 @@
 //! External commands: started, streamed, and stopped with everything they started.
 
-use crate::executor::{parse_cost_from_stderr, NodeStatus};
+use crate::engine::{parse_cost_from_stderr, NodeStatus};
 use crate::text;
 use std::collections::BTreeSet;
 use std::process::Stdio;

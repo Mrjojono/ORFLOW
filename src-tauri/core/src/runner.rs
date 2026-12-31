@@ -1,16 +1,15 @@
 //! Runs a pipeline: one code path for steps, groups, loops, sub-pipelines and retries.
 
 use crate::db::{self, NewStep};
-use crate::executor::{
-    emit_node_log, emit_node_log_batch, emit_run_delta, hash_instructions,
-    parse_structured_outputs, to_env_var_name, ActiveRunHandle, AppHandle, NodeResult, NodeStatus,
+use crate::engine::{
+    hash_instructions, parse_structured_outputs, to_env_var_name, ActiveRunHandle, Events, NodeResult, NodeStatus,
     RunStateDelta,
 };
 use crate::graph::{self, Link, Plan};
-use crate::pipeline_engine::{load_pipeline_by_name, safe_name_of, Pipeline, PipelineNode};
+use crate::pipelines::{load_pipeline_by_name, safe_name_of, Pipeline, PipelineNode};
 use crate::policy::Action;
 use crate::process::{self, cancelled, Outcome};
-use crate::project_manager as projects;
+use crate::projects;
 use crate::secrets::{self, Secrets};
 use crate::shell::{self, Place, Reference};
 use crate::text;
@@ -20,7 +19,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::Emitter;
 use tokio::process::Command;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -43,7 +41,7 @@ const RESERVED: &[&str] = &[
 
 /// One run, from start to end.
 pub struct Run {
-    pub app: AppHandle,
+    pub events: Arc<dyn Events>,
     pub pool: SqlitePool,
     pub id: String,
     pub cli_path: String,
@@ -799,7 +797,7 @@ async fn attempt_step(
     let speaker = run.clone();
     let log = move |lines: Vec<String>| {
         let lines = lines.iter().map(|l| speaker.secrets.hide(l)).collect();
-        emit_node_log_batch(&speaker.app, &speaker.id, &shown, lines);
+        speaker.show_lines(&shown, lines);
     };
     let outcome = process::run(command, input, node.node_type == "ai-task", limit, &run.cancel, log).await;
     Outcome { output: run.secrets.hide(&outcome.output), ..outcome }
@@ -824,7 +822,7 @@ async fn ask_approval(
     question["request_id"] = request.clone().into();
     question["node_id"] = shown.clone().into();
     question["name"] = node.name.clone().into();
-    let _ = run.app.emit("approval-requested", question);
+    run.events.send("approval-requested", question);
     let time_is_up = async {
         match limit {
             Some(limit) => tokio::time::sleep(limit).await,
@@ -1065,7 +1063,14 @@ impl Run {
     }
 
     fn log(&self, shown_id: &str, line: impl AsRef<str>) {
-        emit_node_log(&self.app, &self.id, shown_id, &self.secrets.hide(line.as_ref()));
+        let line = self.secrets.hide(line.as_ref());
+        self.events.send("node-log", serde_json::json!({ "run_id": self.id, "node_id": shown_id, "line": line }));
+    }
+
+    fn show_lines(&self, shown_id: &str, lines: Vec<String>) {
+        if !lines.is_empty() {
+            self.events.send("node-log-batch", serde_json::json!({ "run_id": self.id, "node_id": shown_id, "lines": lines }));
+        }
     }
 
     /// Update the state of a step in the interface.
@@ -1082,16 +1087,14 @@ impl Run {
             active.state.current_node = Some(shown.clone());
         }
         active.state.node_results.insert(shown.clone(), result.clone());
-        emit_run_delta(
-            &self.app,
-            RunStateDelta {
-                run_id: self.id.clone(),
-                status: None,
-                current_node: current.then_some(Some(shown)),
-                total_cost_usd: Some(active.state.total_cost_usd),
-                node_result: Some(result),
-            },
-        );
+        let delta = RunStateDelta {
+            run_id: self.id.clone(),
+            status: None,
+            current_node: current.then_some(Some(shown)),
+            total_cost_usd: Some(active.state.total_cost_usd),
+            node_result: Some(result),
+        };
+        self.events.send("run-update-delta", serde_json::json!(delta));
     }
 
     /// Returns the start time.

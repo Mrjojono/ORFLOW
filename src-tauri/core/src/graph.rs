@@ -4,8 +4,8 @@
 //! belong to their group, which runs them itself. A link that touches a child from
 //! outside is therefore seen, at the outer level, as a link with its group.
 
-use crate::executor::{to_env_var_name, NodeStatus};
-use crate::pipeline_engine::{Pipeline, PipelineNode};
+use crate::engine::{to_env_var_name, NodeStatus};
+use crate::pipelines::{Pipeline, PipelineNode};
 use std::collections::{HashMap, HashSet};
 
 /// A link between two steps of the same plan.

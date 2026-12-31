@@ -29,22 +29,34 @@ dependencies = [
 name = "agent-flow"
 version = "0.2.0-beta.1"
 dependencies = [
+ "agentflow-core",
  "chrono",
- "criterion",
- "keyring",
- "libc",
  "log",
  "notify",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "sqlx",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-log",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "tokio",
+]
+
+[[package]]
+name = "agentflow-core"
+version = "0.2.0-beta.1"
+dependencies = [
+ "chrono",
+ "criterion",
+ "keyring",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
  "tokio",
  "uuid",
 ]

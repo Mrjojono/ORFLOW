@@ -12,7 +12,7 @@ pub struct WatcherState {
 
 #[tauri::command]
 pub fn start_watching(app: AppHandle, project_path: String) -> Result<(), String> {
-    crate::project_manager::check(&project_path)?;
+    agentflow_core::projects::check(&project_path)?;
     let claude_dir = Path::new(&project_path).join(".claude");
     if !claude_dir.exists() {
         return Err("No .claude directory found".to_string());

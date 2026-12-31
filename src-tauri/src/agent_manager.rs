@@ -1,4 +1,4 @@
-use crate::project_manager as projects;
+use agentflow_core::{files, projects, text};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,7 +49,7 @@ fn extract_description(content: &str) -> String {
 
     // Truncate to ~120 chars
     if description.len() > 120 {
-        let truncated = crate::text::head(&description, 120);
+        let truncated = text::head(&description, 120);
         // Try to break at a word boundary
         if let Some(pos) = truncated.rfind(' ') {
             return format!("{}...", &truncated[..pos]);
@@ -131,7 +131,7 @@ pub fn read_agent(path: String) -> Result<AgentContent, String> {
 #[tauri::command]
 pub fn write_agent(path: String, content: String) -> Result<(), String> {
     projects::check_file(Path::new(&path), "agents", ".md")?;
-    crate::files::write_atomic(Path::new(&path), &content).map_err(|e| format!("Failed to write agent: {}", e))
+    files::write_atomic(Path::new(&path), &content).map_err(|e| format!("Failed to write agent: {}", e))
 }
 
 #[tauri::command]
@@ -169,7 +169,22 @@ pub fn create_agent(project_path: String, name: String, content: String) -> Resu
         return Err(format!("Agent '{}' already exists", safe_name));
     }
 
-    crate::files::write_atomic(&file_path, &content).map_err(|e| format!("Failed to create agent file: {}", e))?;
+    files::write_atomic(&file_path, &content).map_err(|e| format!("Failed to create agent file: {}", e))?;
 
     Ok(file_path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn agents_with_accented_descriptions_are_listed() {
+        let dir = std::env::temp_dir().join(format!("agentflow-agents-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".claude/agents")).unwrap();
+        std::fs::write(dir.join(".claude/agents/x.md"), format!("a{}", "é".repeat(100))).unwrap();
+        let path = dir.to_string_lossy().to_string();
+        agentflow_core::projects::open(&dir, &path).unwrap();
+        let listed = std::panic::catch_unwind(|| super::list_agents(path));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(listed.expect("BUG M3: listing agents panicked").unwrap().len(), 1);
+    }
 }

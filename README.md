@@ -107,7 +107,7 @@ npx tsc --noEmit                      # frontend types
 npm test                              # frontend tests
 npm run test:keychain                 # secrets, in a temporary keychain (Linux)
 npm run bench:canvas                  # canvas speed at 50 to 500 nodes (needs Chromium)
-cd src-tauri && cargo clippy && cargo test
+cd src-tauri && cargo clippy --workspace && cargo test --workspace
 ```
 
 Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expected = "BUG …")]` (Rust). They pass while the bug exists; fixing it means removing the mark.

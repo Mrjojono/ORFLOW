@@ -52,15 +52,15 @@ jobs:
 
       - name: Cargo check
         working-directory: src-tauri
-        run: cargo check
+        run: cargo check --workspace
 
       - name: Cargo clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Cargo test
         working-directory: src-tauri
-        run: cargo test
+        run: cargo test --workspace
 
       # Secrets must really be kept: tried against a temporary system keychain.
       - name: Keychain test
