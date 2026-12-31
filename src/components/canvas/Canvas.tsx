@@ -29,7 +29,10 @@ import NodePalette from "./NodePalette";
 import { computeLayoutAsync } from "../../lib/autoLayoutAsync";
 import { getCachedLayout, saveCachedLayout, updateCachedNodePosition } from "../../lib/layoutCache";
 import type { FlowNodeData } from "./nodes/BaseNode";
-import type { NodeType, PipelineNode } from "../../types/pipeline";
+import { type NodeType, type PipelineNode } from "../../types/pipeline";
+import { Maximize2, Minimize2, Workflow } from "lucide-react";
+import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 import { formatDuration } from "../../lib/format";
 import { useEffect, useRef } from "react";
 
@@ -40,22 +43,6 @@ const nodeTypes: NodeTypes = {
 const edgeTypes: EdgeTypes = {
   conditional: ConditionalEdge,
 };
-
-const MINIMAP_NODE_COLORS: Record<string, string> = {
-  "ai-task": "#8b5cf6",
-  "shell": "#10b981",
-  "git": "#f97316",
-  "parallel": "#3b82f6",
-  "loop": "#ec4899",
-  "approval-gate": "#f59e0b",
-  "sub-pipeline": "#06b6d4",
-  "comment": "#a1a1aa",
-};
-
-function minimapNodeColor(node: Node): string {
-  const nd = node.data as unknown as FlowNodeData;
-  return MINIMAP_NODE_COLORS[nd?.nodeType] ?? "#71717a";
-}
 
 /** Build a map of child node ID → parent node info for loop/parallel groups */
 function buildChildParentMap(
@@ -75,12 +62,6 @@ function buildChildParentMap(
   }
   return map;
 }
-
-/** Color for synthetic edges by parent node type */
-const SYNTH_EDGE_COLORS: Partial<Record<NodeType, string>> = {
-  loop: "#ec4899",     // pink
-  parallel: "#3b82f6", // blue
-};
 
 /** Build sets of node IDs that have incoming/outgoing connections (edges + implicit children) */
 function buildConnectionSets(
@@ -322,11 +303,6 @@ function pipelineEdgesToFlow(
   const routeOffsets = computeRouteOffsets(edges, nodeMap, nodeRects, nodeIds, graphMidY ?? 0);
 
   const flowEdges: Edge[] = edges.map((e) => {
-    const strokeColor = e.condition === "success"
-      ? "#22c55e"
-      : e.condition === "failure"
-        ? "#ef4444"
-        : "#a1a1aa";
     return {
       id: e.id,
       source: e.from,
@@ -339,7 +315,6 @@ function pipelineEdgesToFlow(
         graphMidY,
         routeOffset: routeOffsets.get(e.id) ?? 0,
       },
-      style: { stroke: strokeColor, strokeWidth: 2 },
     };
   });
 
@@ -348,7 +323,6 @@ function pipelineEdgesToFlow(
   if (nodes) {
     for (const node of nodes) {
       if ((node.type === "loop" || node.type === "parallel") && node.children?.length) {
-        const color = SYNTH_EDGE_COLORS[node.type] ?? "#71717a";
         const label = node.type === "loop" ? "each item \u21BB" : "branch \u2225";
         const parentPos = nodeMap.get(node.id);
         for (const cid of node.children) {
@@ -364,13 +338,7 @@ function pipelineEdgesToFlow(
             type: "conditional",
             deletable: false,
             selectable: false,
-            data: { synthetic: true, synthLabel: label, synthColor: color, directPath: childIsLeft || false },
-            style: {
-              stroke: color,
-              strokeWidth: 1.5,
-              strokeDasharray: "6,4",
-              opacity: 0.7,
-            },
+            data: { synthetic: true, synthLabel: label, directPath: childIsLeft || false },
           });
         }
       }
@@ -688,7 +656,6 @@ export default function Canvas() {
       setEdges((eds) => addEdge({
         ...params,
         type: "conditional",
-        style: { stroke: "#a1a1aa", strokeWidth: 2 },
       }, eds));
       if (params.source && params.target) {
         addPipelineEdge(params.source, params.target);
@@ -822,39 +789,32 @@ export default function Canvas() {
           minZoom={0.25}
           maxZoom={2.5}
           proOptions={{ hideAttribution: true }}
-          className="bg-zinc-950"
         >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#3f3f46" />
-          <Controls
-            className="!bg-zinc-800 !border-zinc-600/50 !rounded-lg !shadow-lg [&>button]:!bg-zinc-800 [&>button]:!border-zinc-600/50 [&>button]:!text-zinc-300 [&>button:hover]:!bg-zinc-700"
-            position="bottom-left"
-          />
+          <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
+          <Controls position="bottom-left" />
         </ReactFlow>
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="text-center">
-            <svg className="mx-auto mb-3 h-12 w-12 text-zinc-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />
-            </svg>
+          <div className="flex flex-col items-center text-center">
+            <div className="mb-3 flex size-10 items-center justify-center rounded-lg border border-border bg-surface">
+              <Workflow className="size-5 text-subtle" strokeWidth={1.5} />
+            </div>
             {pipelineCount === 0 ? (
               <>
-                <p className="text-sm text-zinc-500">No pipelines yet</p>
-                <p className="mt-1 text-xs text-zinc-600">Get started by creating your first pipeline</p>
-                <ul className="mt-3 text-xs text-zinc-600 text-left inline-block">
-                  <li className="mb-1">- Drag nodes from the palette to build workflows</li>
-                  <li className="mb-1">- Connect nodes to define execution order</li>
-                  <li className="mb-1">- Run pipelines to automate tasks with AI</li>
+                <p className="text-sm font-medium text-foreground">No pipelines yet</p>
+                <p className="mt-1 text-xs text-subtle">Get started by creating your first pipeline</p>
+                <ul className="mt-4 flex list-disc flex-col gap-1 pl-4 text-left text-xs text-subtle">
+                  <li>Drag nodes from the palette to build workflows</li>
+                  <li>Connect nodes to define execution order</li>
+                  <li>Run pipelines to automate tasks with AI</li>
                 </ul>
-                <button
-                  onClick={handleCreateSample}
-                  className="pointer-events-auto mt-4 rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500"
-                >
+                <Button variant="primary" onClick={handleCreateSample} className="pointer-events-auto mt-5">
                   Create Sample Pipeline
-                </button>
+                </Button>
               </>
             ) : (
               <>
-                <p className="text-sm text-zinc-600">Select a pipeline or create a new one</p>
-                <p className="mt-1 text-xs text-zinc-700">Use the pipeline selector in the top bar</p>
+                <p className="text-sm font-medium text-secondary">Select a pipeline or create a new one</p>
+                <p className="mt-1 text-xs text-subtle">Use the pipeline selector in the top bar</p>
               </>
             )}
           </div>
@@ -895,44 +855,18 @@ export default function Canvas() {
         zoomOnDoubleClick={false}
         deleteKeyCode={["Backspace", "Delete"]}
         proOptions={{ hideAttribution: true }}
-        className="bg-zinc-950"
         defaultEdgeOptions={{
-          animated: true,
-          style: { stroke: "#a1a1aa", strokeWidth: 2 },
           type: "conditional",
         }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#3f3f46" />
-        <Controls
-          className="!bg-zinc-800 !border-zinc-600/50 !rounded-lg !shadow-lg [&>button]:!bg-zinc-800 [&>button]:!border-zinc-600/50 [&>button]:!text-zinc-300 [&>button:hover]:!bg-zinc-700"
-          position="bottom-right"
-        >
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
+        <Controls position="bottom-right">
           <ControlButton onClick={toggleCompactCanvas} title={compactCanvas ? "Expand nodes" : "Compact nodes"}>
-            {compactCanvas ? (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
-                <polyline points="15 3 21 3 21 9" />
-                <polyline points="9 21 3 21 3 15" />
-                <line x1="21" y1="3" x2="14" y2="10" />
-                <line x1="3" y1="21" x2="10" y2="14" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
-                <polyline points="4 14 10 14 10 20" />
-                <polyline points="20 10 14 10 14 4" />
-                <line x1="14" y1="10" x2="21" y2="3" />
-                <line x1="3" y1="21" x2="10" y2="14" />
-              </svg>
-            )}
+            {compactCanvas ? <Maximize2 /> : <Minimize2 />}
           </ControlButton>
         </Controls>
         <MiniMap
-          nodeColor={minimapNodeColor}
-          maskColor="rgba(0,0,0,0.7)"
-          className={`!rounded-lg !shadow-lg transition-opacity duration-300 hover:!opacity-95 ${
-            minimapOverlap
-              ? "!bg-zinc-900/40 !border-zinc-700/20 !opacity-25"
-              : "!bg-zinc-900/80 !border-zinc-700/50 !opacity-90"
-          }`}
+          className={cn("transition-opacity duration-300 hover:!opacity-100", minimapOverlap && "!opacity-25")}
           position="top-right"
           pannable
           zoomable

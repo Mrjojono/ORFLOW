@@ -3,6 +3,11 @@ import { renderMarkdown } from "../../lib/markdown";
 import { useAgentStore } from "../../stores/agentStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useUIStore } from "../../stores/uiStore";
+import { Bot, ChevronLeft, Circle, Eye } from "lucide-react";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { ConfirmDelete } from "../ui/confirm-delete";
+import { EmptyState, SheetFooter } from "../ui/sheet";
 
 export default memo(function AgentEditor() {
   const selectedAgent = useAgentStore((s) => s.selectedAgent);
@@ -26,9 +31,7 @@ export default memo(function AgentEditor() {
 
   if (!selectedAgent) {
     return (
-      <div className="flex h-full items-center justify-center p-4 text-sm text-zinc-500">
-        Select an agent from the library to edit
-      </div>
+      <EmptyState icon={<Bot />} title="Select an agent from the library to edit" />
     );
   }
 
@@ -50,117 +53,59 @@ export default memo(function AgentEditor() {
   return (
     <div className="flex h-full flex-col">
       {/* Toolbar */}
-      <div className="flex items-center justify-between border-b border-zinc-700 px-4 py-2">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => openPanel("library")}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-            title="Back to library"
-          >
-            <svg
-              className="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M15.75 19.5L8.25 12l7.5-7.5"
-              />
-            </svg>
-          </button>
-          <span className="text-sm font-medium text-zinc-200">
-            {selectedAgent.name}
-          </span>
-          {dirty && (
-            <span className="rounded bg-amber-900/50 px-1.5 py-0.5 text-xs text-amber-400">
-              unsaved
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => setShowPreview(!showPreview)}
-            className={`rounded px-2 py-1 text-xs ${
-              showPreview
-                ? "bg-zinc-700 text-zinc-200"
-                : "text-zinc-400 hover:bg-zinc-800"
-            }`}
-          >
-            Preview
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={!dirty || saving}
-            className="rounded bg-violet-600 px-3 py-1 text-xs text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {saving ? "Saving..." : "Save"}
-          </button>
-        </div>
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-border-subtle py-2 pr-3 pl-2">
+        <Button variant="ghost" size="icon-sm" onClick={() => openPanel("library")} title="Back to library">
+          <ChevronLeft />
+        </Button>
+        <span className="min-w-0 truncate text-sm font-medium text-foreground">{selectedAgent.name}</span>
+        {dirty && <Badge><Circle className="size-1.5 fill-warning text-warning" />unsaved</Badge>}
+        <Button variant="ghost" size="sm" aria-pressed={showPreview} onClick={() => setShowPreview(!showPreview)} className="ml-auto">
+          <Eye />
+          Preview
+        </Button>
       </div>
 
-      {/* Editor area */}
-      <div className="flex flex-1 overflow-hidden">
-        <div className={`flex-1 ${showPreview ? "w-1/2" : "w-full"}`}>
-          <textarea
-            value={content}
-            onChange={(e) => {
-              setContent(e.target.value);
-              setDirty(true);
-            }}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === "s") {
-                e.preventDefault();
-                if (dirty) handleSave();
-              }
-            }}
-            className="h-full w-full resize-none bg-zinc-950 p-4 font-mono text-sm text-zinc-300 placeholder-zinc-600 focus:outline-none"
-            placeholder="Write your agent instructions in Markdown..."
-            spellCheck={false}
+      {/* Text, and what it looks like below */}
+      <textarea
+        aria-label="Agent instructions"
+        value={content}
+        onChange={(e) => {
+          setContent(e.target.value);
+          setDirty(true);
+        }}
+        onKeyDown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+            e.preventDefault();
+            if (dirty) handleSave();
+          }
+        }}
+        className="min-h-0 w-full flex-1 resize-none bg-background p-4 font-mono text-xs leading-relaxed text-secondary focus-visible:-outline-offset-2"
+        placeholder="Write your agent instructions in Markdown..."
+        spellCheck={false}
+      />
+      {showPreview && (
+        <div className="min-h-0 flex-1 overflow-y-auto border-t border-border p-4">
+          <div
+            className="prose markdown-preview text-sm break-words"
+            dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
           />
         </div>
+      )}
 
-        {showPreview && (
-          <div className="w-1/2 overflow-y-auto border-l border-zinc-700 p-4">
-            <div
-              className="prose prose-invert prose-sm max-w-none"
-              dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
-            />
-          </div>
+      <SheetFooter>
+        <ConfirmDelete
+          label="Delete agent"
+          question={`Delete ${selectedAgent.name}?`}
+          asking={confirmDelete}
+          onAsk={setConfirmDelete}
+          onConfirm={handleDelete}
+        />
+        {!confirmDelete && (
+          <Button variant="primary" onClick={handleSave} disabled={!dirty || saving}>
+            {saving ? "Saving..." : "Save"}
+          </Button>
         )}
-      </div>
-
-      {/* Delete */}
-      <div className="border-t border-zinc-700 px-4 py-3">
-        {confirmDelete ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-red-400">
-              Delete {selectedAgent.name}?
-            </span>
-            <button
-              onClick={handleDelete}
-              className="rounded bg-red-600 px-2 py-1 text-xs text-white hover:bg-red-500"
-            >
-              Confirm
-            </button>
-            <button
-              onClick={() => setConfirmDelete(false)}
-              className="rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800"
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <button
-            onClick={() => setConfirmDelete(true)}
-            className="text-xs text-zinc-500 hover:text-red-400"
-          >
-            Delete agent
-          </button>
-        )}
-      </div>
+      </SheetFooter>
     </div>
   );
 });

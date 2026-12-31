@@ -1,6 +1,11 @@
 import { useState, useEffect } from "react";
 import type { PipelineVariables, Pipeline } from "../../types/pipeline";
 import { estimateRun, type RunEstimate } from "../../lib/tauri";
+import { Play } from "lucide-react";
+import { Button } from "../ui/button";
+import { Dialog, DialogBody, DialogFooter } from "../ui/dialog";
+import { Field } from "../ui/field";
+import { Input } from "../ui/input";
 
 function formatCost(cost: number): string {
   if (cost === 0) return "$0.00";
@@ -126,180 +131,97 @@ export default function InputPrompt({
     return "Run";
   })();
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-      <div className="w-full max-w-md rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-        <div className="border-b border-zinc-700 px-6 py-4">
-          <h2 className="text-lg font-semibold text-zinc-200">
-            Run Pipeline
-          </h2>
-          <p className="mt-1 text-xs text-zinc-500">
-            {rootInputKeys.length > 0 || varKeys.length > 0
-              ? "Provide inputs and variables before starting."
-              : "Ready to run this pipeline."}
-          </p>
-        </div>
+  const hasFields = rootInputKeys.length > 0 || varKeys.length > 0;
+  const field = (key: string, placeholder: string, autoFocus = false) => (
+    <Field key={key} label={<span className="font-mono">{key}</span>}>
+      {(id) => (
+        <Input
+          id={id}
+          value={values[key] || ""}
+          onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))}
+          placeholder={placeholder}
+          autoFocus={autoFocus}
+        />
+      )}
+    </Field>
+  );
 
-        <form onSubmit={handleSubmit}>
-          {(rootInputKeys.length > 0 || varKeys.length > 0) && (
-            <div className="max-h-64 overflow-y-auto px-6 py-4">
-              <div className="flex flex-col gap-3">
-                {/* Pipeline inputs (root node entry-point data) */}
-                {rootInputKeys.length > 0 && (
-                  <>
-                    <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                      Pipeline Inputs
-                    </div>
-                    {rootInputKeys.map((key) => (
-                      <div key={key}>
-                        <label className="mb-1 block text-xs font-medium text-violet-400">
-                          {key}
-                        </label>
-                        <input
-                          type="text"
-                          value={values[key] || ""}
-                          onChange={(e) =>
-                            setValues((v) => ({ ...v, [key]: e.target.value }))
-                          }
-                          placeholder={`Enter ${key}...`}
-                          className="w-full rounded border border-violet-500/30 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-                          autoFocus={rootInputKeys.indexOf(key) === 0}
-                        />
-                      </div>
-                    ))}
-                  </>
-                )}
-                {/* Pipeline variables (global substitutions) */}
-                {varKeys.length > 0 && (
-                  <>
-                    {rootInputKeys.length > 0 && (
-                      <div className="mt-2 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                        Variables
-                      </div>
-                    )}
-                    {varKeys.map((key) => (
-                      <div key={key}>
-                        <label className="mb-1 block text-xs font-medium text-zinc-400">
-                          {key}
-                        </label>
-                        <input
-                          type="text"
-                          value={values[key] || ""}
-                          onChange={(e) =>
-                            setValues((v) => ({ ...v, [key]: e.target.value }))
-                          }
-                          placeholder={variables[key] || `Enter ${key}...`}
-                          className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-                        />
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-            </div>
+  const counts = [
+    aiCount > 0 && `${aiCount} AI node${aiCount !== 1 ? "s" : ""}`,
+    shellCount > 0 && `${shellCount} shell node${shellCount !== 1 ? "s" : ""}`,
+    subPipelineCount > 0 && `${subPipelineCount} sub-pipeline${subPipelineCount !== 1 ? "s" : ""}`,
+    otherCount > 0 && `${otherCount} other`,
+  ].filter(Boolean);
+
+  return (
+    <Dialog
+      open
+      onClose={onCancel}
+      closeOnOutsideClick={false}
+      icon={<Play />}
+      title="Run Pipeline"
+      description={hasFields ? "Provide inputs and variables before starting." : "Ready to run this pipeline."}
+      className="max-w-md"
+    >
+      <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
+        <DialogBody className="flex flex-col gap-5">
+          {/* Pipeline inputs (root node entry-point data) */}
+          {rootInputKeys.length > 0 && (
+            <section className="flex flex-col gap-3">
+              <h3 className="text-xs font-semibold text-foreground">Pipeline Inputs</h3>
+              {rootInputKeys.map((key, i) => field(key, `Enter ${key}...`, i === 0))}
+            </section>
+          )}
+          {/* Pipeline variables (global substitutions) */}
+          {varKeys.length > 0 && (
+            <section className="flex flex-col gap-3">
+              {rootInputKeys.length > 0 && <h3 className="text-xs font-semibold text-foreground">Variables</h3>}
+              {varKeys.map((key) => field(key, variables[key] || `Enter ${key}...`))}
+            </section>
           )}
 
           {/* Cost Estimate Section */}
           {pipeline && (
-            <div className="mx-6 mb-4 rounded-lg border border-zinc-700/50 bg-zinc-800/50 px-4 py-3">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500 mb-2">
-                Cost Estimate
-              </div>
+            <section className="rounded-lg border border-border bg-elevated px-4 py-3 text-xs text-subtle">
+              <h3 className="font-medium text-muted">Cost Estimate</h3>
               {costLoading ? (
-                <div className="text-xs text-zinc-500">Calculating...</div>
+                <p className="mt-1">Calculating...</p>
               ) : aiCount === 0 && subPipelineCount === 0 ? (
-                <div className="text-xs text-green-400">
-                  No AI nodes — this run is free
-                </div>
+                <p className="mt-1 text-sm text-foreground">No AI nodes — this run is free</p>
               ) : (
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs text-zinc-300 flex-wrap">
-                    {aiCount > 0 && (
-                      <span>
-                        {aiCount} AI node{aiCount !== 1 ? "s" : ""}
-                      </span>
-                    )}
-                    {shellCount > 0 && (
-                      <>
-                        {aiCount > 0 && <span className="text-zinc-600">·</span>}
-                        <span>
-                          {shellCount} shell node{shellCount !== 1 ? "s" : ""}
-                        </span>
-                      </>
-                    )}
-                    {subPipelineCount > 0 && (
-                      <>
-                        {(aiCount > 0 || shellCount > 0) && <span className="text-zinc-600">·</span>}
-                        <span className="text-cyan-400">
-                          {subPipelineCount} sub-pipeline{subPipelineCount !== 1 ? "s" : ""}
-                        </span>
-                      </>
-                    )}
-                    {otherCount > 0 && (
-                      <>
-                        <span className="text-zinc-600">·</span>
-                        <span>
-                          {otherCount} other
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  {requiredTools.length > 0 && (
-                    <div className="text-[10px] text-amber-400/80 mt-1">
-                      Requires MCP: {requiredTools.join(", ")}
-                    </div>
-                  )}
-                  {subPipelineCount > 0 && (
-                    <div className="text-[10px] text-cyan-400/70 mt-1">
-                      Sub-pipelines may contain additional AI nodes not reflected in the estimate
-                    </div>
-                  )}
+                <div className="mt-1 flex flex-col gap-1">
                   {hasEstimate && estimatedLow !== null && estimatedHigh !== null ? (
                     <>
-                      <div className="text-sm font-medium text-violet-400">
+                      <p className="text-sm font-semibold text-foreground tabular-nums">
                         Estimated: {formatCost(estimatedLow)} – {formatCost(estimatedHigh)}
-                      </div>
-                      <div className="text-[10px] text-zinc-500">
+                      </p>
+                      <p>
                         Based on avg {formatCost(avgAiCost!)}/AI node
                         {subPipelineCount > 0 ? " (top-level only)" : ""}
-                      </div>
+                      </p>
                     </>
                   ) : aiCount === 0 && subPipelineCount > 0 ? (
-                    <div className="text-xs text-zinc-500">
-                      Cost depends on sub-pipeline contents
-                    </div>
+                    <p className="text-sm text-foreground">Cost depends on sub-pipeline contents</p>
                   ) : (
-                    <div className="text-xs text-zinc-500">
-                      No estimate yet — first AI run
-                    </div>
+                    <p className="text-sm text-foreground">No estimate yet — first AI run</p>
                   )}
+                  <p>{counts.join(" · ")}</p>
+                  {subPipelineCount > 0 && <p>Sub-pipelines may contain additional AI nodes not reflected in the estimate</p>}
+                  {requiredTools.length > 0 && <p>Requires MCP: {requiredTools.join(", ")}</p>}
                   {estimate?.max_cost_usd != null && (
-                    <div className="text-xs text-amber-400 mt-1">
-                      Budget cap: {formatCost(estimate.max_cost_usd)}
-                    </div>
+                    <p className="text-muted">Budget cap: {formatCost(estimate.max_cost_usd)}</p>
                   )}
                 </div>
               )}
-            </div>
+            </section>
           )}
+        </DialogBody>
 
-          <div className="flex items-center justify-end gap-2 border-t border-zinc-700 px-6 py-4">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="rounded px-4 py-2 text-sm text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="rounded bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-500"
-            >
-              {runButtonLabel}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
+          <Button type="submit" variant="primary">{runButtonLabel}</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
   );
 }

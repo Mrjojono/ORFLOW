@@ -1,79 +1,305 @@
 @import "tailwindcss";
 
-@theme {
-  --color-zinc-850: #1e1e22;
-}
+/*
+ * Design tokens. The dark values come from docs/design/palette-n8n.md.
+ *
+ * Rules: greys do the work, one flat accent for the main action, no gradient, no glow.
+ * State colours are for small signs only (dot, icon, short text), never for a large area.
+ */
 
 /* ── Dark theme (default) ── */
 :root {
-  --bg-primary: #09090b;
-  --bg-secondary: #18181b;
-  --bg-tertiary: #27272a;
-  --bg-elevated: #1e1e22;
-  --text-primary: #e4e4e7;
-  --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
-  --border: #3f3f46;
-  --border-subtle: #27272a;
-  --scrollbar-thumb: #52525b;
-  --scrollbar-hover: #71717a;
   color-scheme: dark;
+
+  /* Surfaces, from the back to the front */
+  --background: #171717; /* canvas, logs */
+  --surface: #262626; /* bars, side panel, windows */
+  --elevated: #2b2b2b; /* nodes, menus, cards */
+  --field: #1c1c1c; /* inputs: a little lower than the panel */
+  --hover: #323232;
+  --active: #444444;
+  --overlay: rgb(0 0 0 / 0.6);
+  --shadow-color: rgb(0 0 0 / 0.35);
+
+  /* Lines, always 1px */
+  --border-subtle: rgb(255 255 255 / 0.08); /* between the rows of a list */
+  --border: rgb(255 255 255 / 0.15);
+  --border-strong: rgb(255 255 255 / 0.3); /* hovered control */
+
+  /* Text: every level but "disabled" is above 4.5:1 on every surface */
+  --foreground: #ffffff;
+  --secondary: #e5e5e5;
+  --muted: #bbbbbb;
+  --subtle: #a3a3a3;
+  --disabled: #737373;
+
+  /* Accent: n8n's orange #ff6900, darkened until white text is readable on it (4.8:1) */
+  --primary: #c24e00;
+  --primary-hover: #a84300;
+  --primary-foreground: #ffffff;
+  --ring: #d4651f;
+
+  /* States */
+  --success: #7dab8a;
+  --danger: #df7f77;
+  --danger-solid: #99382f;
+  --danger-solid-hover: #822e26;
+  --warning: #cba45a;
+  --info: #8aabc8;
+
+  /* Step types: only on their icon */
+  --node-ai: #d89b76;
+  --node-shell: #c4c4c4;
+  --node-git: #cf8b80;
+  --node-parallel: #8fa9c2;
+  --node-loop: #82abad;
+  --node-approval: #c9ab6a;
+  --node-sub: #a3adb8;
+  --node-comment: #a3a3a3;
+
+  /* Canvas */
+  --edge: #8a8a8a;
+  --edge-failure: #b0635c;
+  --grid: #444444;
 }
 
-/* ── Light theme — Catppuccin Latte ── */
+/* ── Light theme: same rules, same accent ── */
 [data-theme="light"] {
-  /* Base / Mantle / Crust */
-  --bg-primary: #eff1f5;
-  --bg-secondary: #e6e9ef;
-  --bg-tertiary: #dce0e8;
-  --bg-elevated: #ffffff;
-  /* Text / Subtext */
-  --text-primary: #4c4f69;
-  --text-secondary: #6c6f85;
-  --text-muted: #8c8fa1;
-  /* Surface / Overlay */
-  --border: #bcc0cc;
-  --border-subtle: #ccd0da;
-  --scrollbar-thumb: #9ca0b0;
-  --scrollbar-hover: #7c7f93;
   color-scheme: light;
+
+  --background: #f2f2f2;
+  --surface: #fafafa;
+  --elevated: #ffffff;
+  --field: #ffffff;
+  --hover: #ececec;
+  --active: #dcdcdc;
+  --overlay: rgb(0 0 0 / 0.4);
+  --shadow-color: rgb(0 0 0 / 0.12);
+
+  --border-subtle: rgb(0 0 0 / 0.08);
+  --border: rgb(0 0 0 / 0.16);
+  --border-strong: rgb(0 0 0 / 0.36);
+
+  --foreground: #171717;
+  --secondary: #323232;
+  --muted: #4d4d4d;
+  --subtle: #5c5c5c;
+  --disabled: #949494;
+
+  --primary: #b84a00;
+  --primary-hover: #9c3f00;
+  --ring: #b84a00;
+
+  --success: #2f6b45;
+  --danger: #a8322c;
+  --danger-solid: #a8322c;
+  --danger-solid-hover: #8c2923;
+  --warning: #7a560d;
+  --info: #2f5f8a;
+
+  --node-ai: #a2552a;
+  --node-shell: #525252;
+  --node-git: #9c4a3e;
+  --node-parallel: #3f6489;
+  --node-loop: #2f6a6d;
+  --node-approval: #7a5c14;
+  --node-sub: #55626f;
+  --node-comment: #666666;
+
+  --edge: #858585;
+  --edge-failure: #b0453d;
+  --grid: #cccccc;
 }
 
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  background-color: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
+@theme {
+  /* Tailwind's own colours are removed: a colour that is not a token does not exist. */
+  --color-*: initial;
+
+  /* One radius scale: tags, controls, containers */
+  --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  --text-2xs: 11px;
+  --text-2xs--line-height: 1.45;
+  --text-xs: 12px;
+  --text-xs--line-height: 1.5;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.5;
+
+  --animate-enter: enter 120ms ease-out;
+  --animate-fade: fade 120ms ease-out;
 }
 
-/* ── Scrollbar styling ── */
+@theme inline {
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-field: var(--field);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-overlay: var(--overlay);
+
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+
+  --color-foreground: var(--foreground);
+  --color-secondary: var(--secondary);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-disabled: var(--disabled);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-danger-solid: var(--danger-solid);
+  --color-danger-solid-hover: var(--danger-solid-hover);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+
+  /* Only for what floats above the page */
+  --shadow-*: initial;
+  --shadow-float: 0 6px 20px var(--shadow-color);
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--background);
+    color: var(--secondary);
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+      "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 13px;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+
+  ::placeholder {
+    color: var(--subtle);
+    opacity: 1;
+  }
+
+  ::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  /* The arrows are ours: see NumberInput */
+  input[type="number"] {
+    appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ── Scrollbars ── */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
-
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);
-  border-radius: 3px;
+  background: var(--active);
+  border: 2px solid transparent;
+  border-radius: 4px;
+  background-clip: padding-box;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-hover);
+  background-color: var(--disabled);
 }
 
-/* ── React Flow overrides ── */
+/* ── React Flow ── */
+.react-flow {
+  --xy-background-color: var(--background);
+  --xy-background-pattern-color: var(--grid);
+
+  --xy-controls-button-background-color: var(--elevated);
+  --xy-controls-button-background-color-hover: var(--hover);
+  --xy-controls-button-color: var(--muted);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: none;
+
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-node-background-color: var(--edge);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--background) 70%, transparent);
+  --xy-connectionline-stroke: var(--ring);
+}
+
 .react-flow__panel {
-  margin: 8px !important;
+  margin: 12px !important;
+}
+
+.react-flow__controls {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.react-flow__controls-button svg {
+  max-width: 13px;
+  max-height: 13px;
+}
+.react-flow__controls-button svg.lucide {
+  fill: none;
+}
+
+.react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
 }
 
 .react-flow__edge path {
@@ -81,93 +307,61 @@ body,
 }
 
 /* ── Node connection handles ── */
-
-/* Base handle sizing + transition (overrides React Flow defaults) */
 .af-handle.react-flow__handle {
-  width: 12px !important;
-  height: 12px !important;
-  border-width: 2px !important;
-  border-style: solid !important;
-  transition: opacity 150ms, border-color 150ms, background-color 150ms !important;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--edge);
+  background-color: var(--active);
+  transition: opacity 150ms, border-color 150ms, background-color 150ms;
 }
 
-/* Connected handles — always fully visible */
-.af-handle-connected.react-flow__handle {
-  opacity: 1 !important;
-  border-color: #71717a !important;
-  background-color: #3f3f46 !important;
-}
-
-.af-handle-connected.react-flow__handle:hover {
-  border-color: #a1a1aa !important;
-  background-color: #52525b !important;
-}
-
-/* Unconnected handles — subtle by default */
-.af-handle-subtle.react-flow__handle {
-  opacity: 0.25 !important;
-  border-color: rgba(82, 82, 91, 0.4) !important;
-  background-color: rgba(63, 63, 70, 0.3) !important;
-}
-
-/* Node hover — unconnected handles become more visible */
-.group:hover > .af-handle-subtle.react-flow__handle {
-  opacity: 0.5 !important;
-  border-color: rgba(113, 113, 122, 0.6) !important;
-  background-color: rgba(63, 63, 70, 0.5) !important;
-}
-
-/* Handle hover — full visibility */
+.af-handle-connected.react-flow__handle:hover,
 .af-handle-subtle.react-flow__handle:hover {
-  opacity: 1 !important;
-  border-color: #a1a1aa !important;
-  background-color: #52525b !important;
+  opacity: 1;
+  border-color: var(--ring);
+  background-color: var(--ring);
 }
 
-/* Group child input handle — shows the synthetic edge anchor, non-interactive */
-.af-handle-child.react-flow__handle {
-  opacity: 0.5 !important;
-  border-color: rgba(236, 72, 153, 0.5) !important;   /* pink for loop parent */
-  background-color: rgba(236, 72, 153, 0.15) !important;
-  cursor: default !important;
+/* Unconnected handles: quiet until the node is hovered */
+.af-handle-subtle.react-flow__handle {
+  opacity: 0.35;
 }
+.group:hover > .af-handle-subtle.react-flow__handle {
+  opacity: 0.8;
+}
+
+/* Child of a loop or parallel group: shows where the group is attached, cannot be used */
+.af-handle-child.react-flow__handle,
 .af-handle-child-parallel.react-flow__handle {
-  opacity: 0.5 !important;
-  border-color: rgba(59, 130, 246, 0.5) !important;    /* blue for parallel parent */
-  background-color: rgba(59, 130, 246, 0.15) !important;
-  cursor: default !important;
+  opacity: 0.6;
+  border-style: dashed;
+  background-color: var(--background);
+  cursor: default;
 }
 
-/* Dragging a connection — show all handles except child handles (not valid targets) */
+/* Dragging a connection: show where it can go */
 .connecting-mode .af-handle.react-flow__handle:not(.af-handle-child):not(.af-handle-child-parallel) {
-  opacity: 1 !important;
-  border-color: #71717a !important;
-  background-color: #3f3f46 !important;
+  opacity: 1;
 }
-
-.connecting-mode .af-handle.react-flow__handle:not(.af-handle-child):not(.af-handle-child-parallel):hover {
-  border-color: #a1a1aa !important;
-  background-color: #52525b !important;
-}
-
-/* Child handles stay dim during connection drag — they aren't valid targets */
 .connecting-mode .af-handle-child.react-flow__handle,
 .connecting-mode .af-handle-child-parallel.react-flow__handle {
-  opacity: 0.2 !important;
+  opacity: 0.2;
 }
 
-/* ── Running node glow ── */
-@keyframes running-glow {
-  0%, 100% { box-shadow: 0 0 8px 2px rgba(96, 165, 250, 0.3); }
-  50% { box-shadow: 0 0 16px 4px rgba(96, 165, 250, 0.5); }
-}
-.node-running-glow {
-  animation: running-glow 2s ease-in-out infinite;
+/* Hidden handles for synthetic edge routing — invisible but functional as anchors */
+.af-handle-hidden.react-flow__handle {
+  width: 0;
+  height: 0;
+  min-width: 0;
+  min-height: 0;
+  opacity: 0;
+  border: none;
+  pointer-events: none;
 }
 
-/* ── Animated edges ── */
-.react-flow__edge.animated path {
-  stroke-dasharray: 5 5;
+/* ── Links to a running step ── */
+.react-flow__edge-path.af-flowing {
+  stroke-dasharray: 5 5 !important;
   animation: edge-dash 0.5s linear infinite;
 }
 
@@ -176,19 +370,6 @@ body,
     stroke-dashoffset: -10;
   }
 }
-
-/* Hidden handles for synthetic edge routing — invisible but functional as anchors */
-.af-handle-hidden.react-flow__handle {
-  width: 0 !important;
-  height: 0 !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  opacity: 0 !important;
-  border: none !important;
-  pointer-events: none !important;
-}
-
-/* ── Node cursor ── */
 
 /* ── Hover focus: dim non-connected nodes/edges ── */
 .react-flow__node,
@@ -227,244 +408,10 @@ body,
   transition: opacity 0.35s ease-in-out;
 }
 
-/* ═══════════════════════════════════════════════
-   Light theme (Catppuccin Latte) — Tailwind overrides
-   ═══════════════════════════════════════════════ */
-
-/* ── Form controls ── */
-[data-theme="light"] input,
-[data-theme="light"] textarea,
-[data-theme="light"] select {
-  background-color: var(--bg-elevated) !important;
-  border-color: var(--border) !important;
-  color: var(--text-primary) !important;
-}
-
-[data-theme="light"] input::placeholder,
-[data-theme="light"] textarea::placeholder {
-  color: var(--text-muted) !important;
-}
-
-[data-theme="light"] input:focus,
-[data-theme="light"] textarea:focus,
-[data-theme="light"] select:focus {
-  border-color: #8839ef !important; /* Catppuccin Mauve */
-}
-
-[data-theme="light"] option {
-  background-color: var(--bg-elevated);
-  color: var(--text-primary);
-}
-
-/* ── Labels ── */
-[data-theme="light"] label {
-  color: var(--text-secondary) !important;
-}
-
-/* ── Panels & backgrounds ── */
-[data-theme="light"] .bg-zinc-800,
-[data-theme="light"] .bg-zinc-850 {
-  background-color: var(--bg-elevated) !important;
-}
-
-[data-theme="light"] .bg-zinc-900 {
-  background-color: var(--bg-secondary) !important;
-}
-
-[data-theme="light"] .bg-zinc-950 {
-  background-color: var(--bg-primary) !important;
-}
-
-[data-theme="light"] .bg-zinc-800\/50 {
-  background-color: color-mix(in srgb, var(--bg-elevated) 50%, transparent) !important;
-}
-
-[data-theme="light"] .bg-zinc-800\/80 {
-  background-color: color-mix(in srgb, var(--bg-elevated) 80%, transparent) !important;
-}
-
-[data-theme="light"] .bg-zinc-700 {
-  background-color: var(--border) !important;
-}
-
-/* ── Borders ── */
-[data-theme="light"] .border-zinc-700,
-[data-theme="light"] .border-zinc-600,
-[data-theme="light"] .border-zinc-600\/50 {
-  border-color: var(--border) !important;
-}
-
-[data-theme="light"] .border-zinc-700\/50 {
-  border-color: var(--border-subtle) !important;
-}
-
-/* ── Text colors ── */
-[data-theme="light"] .text-zinc-100 {
-  color: var(--text-primary) !important;
-}
-
-[data-theme="light"] .text-zinc-200,
-[data-theme="light"] .text-zinc-300 {
-  color: var(--text-primary) !important;
-}
-
-[data-theme="light"] .text-zinc-400 {
-  color: var(--text-secondary) !important;
-}
-
-[data-theme="light"] .text-zinc-500 {
-  color: var(--text-muted) !important;
-}
-
-[data-theme="light"] .text-zinc-600 {
-  color: #9ca0b0 !important; /* Overlay 0 */
-}
-
-/* ── Placeholder colors ── */
-[data-theme="light"] .placeholder-zinc-500::placeholder,
-[data-theme="light"] .placeholder-zinc-600::placeholder {
-  color: var(--text-muted) !important;
-}
-
-/* ── Hover states ── */
-[data-theme="light"] .hover\:bg-zinc-700:hover,
-[data-theme="light"] .hover\:bg-zinc-800:hover {
-  background-color: var(--bg-tertiary) !important;
-}
-
-[data-theme="light"] .hover\:text-zinc-200:hover,
-[data-theme="light"] .hover\:text-zinc-300:hover {
-  color: var(--text-primary) !important;
-}
-
-/* ── Accent buttons — Catppuccin Mauve ── */
-[data-theme="light"] .bg-violet-600 {
-  background-color: #8839ef !important;
-}
-
-[data-theme="light"] .hover\:bg-violet-500:hover {
-  background-color: #7629df !important;
-}
-
-/* ═══════════════════════════════════════
-   Canvas nodes — Catppuccin accent colors
-   ═══════════════════════════════════════ */
-
-/* Node backgrounds: use Catppuccin colors at higher opacity for visibility on Latte base */
-[data-theme="light"] .react-flow__node .bg-violet-500\/15  { background-color: rgb(136 57 239 / 0.14) !important; }  /* Mauve */
-[data-theme="light"] .react-flow__node .bg-emerald-500\/15 { background-color: rgb(64 160 43 / 0.14) !important; }   /* Green */
-[data-theme="light"] .react-flow__node .bg-orange-500\/15  { background-color: rgb(254 100 11 / 0.14) !important; }   /* Peach */
-[data-theme="light"] .react-flow__node .bg-blue-500\/15    { background-color: rgb(30 102 245 / 0.14) !important; }   /* Blue */
-[data-theme="light"] .react-flow__node .bg-amber-500\/15   { background-color: rgb(223 142 29 / 0.14) !important; }   /* Yellow */
-[data-theme="light"] .react-flow__node .bg-cyan-500\/15    { background-color: rgb(23 146 153 / 0.14) !important; }   /* Teal */
-[data-theme="light"] .react-flow__node .bg-yellow-500\/10  { background-color: rgb(223 142 29 / 0.12) !important; }   /* Yellow */
-
-/* Node border accents — use Catppuccin colors */
-[data-theme="light"] .react-flow__node .border-violet-400\/60  { border-color: rgb(136 57 239 / 0.45) !important; }
-[data-theme="light"] .react-flow__node .border-emerald-400\/60 { border-color: rgb(64 160 43 / 0.45) !important; }
-[data-theme="light"] .react-flow__node .border-orange-400\/60  { border-color: rgb(254 100 11 / 0.45) !important; }
-[data-theme="light"] .react-flow__node .border-blue-400\/60    { border-color: rgb(30 102 245 / 0.45) !important; }
-[data-theme="light"] .react-flow__node .border-amber-400\/60   { border-color: rgb(223 142 29 / 0.45) !important; }
-[data-theme="light"] .react-flow__node .border-cyan-400\/60    { border-color: rgb(23 146 153 / 0.45) !important; }
-[data-theme="light"] .react-flow__node .border-yellow-400\/40  { border-color: rgb(223 142 29 / 0.35) !important; }
-
-/* Node icon text — Catppuccin accent colors */
-[data-theme="light"] .react-flow__node .text-violet-400  { color: #8839ef !important; }  /* Mauve */
-[data-theme="light"] .react-flow__node .text-emerald-400 { color: #40a02b !important; }  /* Green */
-[data-theme="light"] .react-flow__node .text-orange-400  { color: #fe640b !important; }  /* Peach */
-[data-theme="light"] .react-flow__node .text-blue-400    { color: #1e66f5 !important; }  /* Blue */
-[data-theme="light"] .react-flow__node .text-amber-400   { color: #df8e1d !important; }  /* Yellow */
-[data-theme="light"] .react-flow__node .text-cyan-400    { color: #179299 !important; }  /* Teal */
-[data-theme="light"] .react-flow__node .text-yellow-400  { color: #df8e1d !important; }  /* Yellow */
-
-/* Node status text */
-[data-theme="light"] .react-flow__node .text-violet-300 { color: #8839ef !important; }
-[data-theme="light"] .react-flow__node .text-cyan-300   { color: #179299 !important; }
-[data-theme="light"] .react-flow__node .text-green-400  { color: #40a02b !important; }
-[data-theme="light"] .react-flow__node .text-red-400    { color: #d20f39 !important; }
-[data-theme="light"] .react-flow__node .text-blue-400   { color: #1e66f5 !important; }
-
-/* Node inner borders */
-[data-theme="light"] .react-flow__node .border-zinc-600\/30 {
-  border-color: var(--border-subtle) !important;
-}
-
-/* Node selection ring */
-[data-theme="light"] .react-flow__node .ring-violet-400\/70 {
-  --tw-ring-color: rgb(136 57 239 / 0.5) !important;
-}
-
-/* Node connection handles — Surface 1 with Overlay border */
-[data-theme="light"] .af-handle-connected.react-flow__handle,
-[data-theme="light"] .connecting-mode .af-handle.react-flow__handle {
-  background-color: #bcc0cc !important;
-  border-color: #7c7f93 !important;
-}
-
-[data-theme="light"] .af-handle-connected.react-flow__handle:hover,
-[data-theme="light"] .connecting-mode .af-handle.react-flow__handle:hover {
-  background-color: #acb0be !important;
-  border-color: #6c6f85 !important;
-}
-
-/* ── Node Palette (bottom-left) ── */
-[data-theme="light"] .bg-zinc-900\/95 {
-  background-color: color-mix(in srgb, var(--bg-elevated) 95%, transparent) !important;
-  box-shadow: 0 4px 12px rgb(76 79 105 / 0.10) !important;
-}
-
-/* Palette icon colors — Catppuccin accents */
-[data-theme="light"] .text-violet-400  { color: #8839ef !important; }
-[data-theme="light"] .text-emerald-400 { color: #40a02b !important; }
-[data-theme="light"] .text-orange-400  { color: #fe640b !important; }
-[data-theme="light"] .text-blue-400    { color: #1e66f5 !important; }
-[data-theme="light"] .text-amber-400   { color: #df8e1d !important; }
-[data-theme="light"] .text-cyan-400    { color: #179299 !important; }
-[data-theme="light"] .text-yellow-400  { color: #df8e1d !important; }
-
-/* ── React Flow controls ── */
-[data-theme="light"] .react-flow__controls button {
-  background-color: var(--bg-elevated) !important;
-  border-color: var(--border) !important;
-  color: var(--text-secondary) !important;
-}
-
-[data-theme="light"] .react-flow__controls button:hover {
-  background-color: var(--bg-tertiary) !important;
-}
-
-[data-theme="light"] .react-flow__minimap {
-  background-color: var(--bg-secondary) !important;
-}
-
-[data-theme="light"] .react-flow {
-  background-color: var(--bg-primary) !important;
-}
-
-/* React Flow dots — darken for Latte base */
-[data-theme="light"] .react-flow__background pattern circle {
-  fill: #acb0be !important;
-}
-
-/* Edge labels */
-[data-theme="light"] .bg-zinc-700 .text-zinc-400,
-[data-theme="light"] .bg-zinc-800\/80 .text-zinc-500 {
-  color: var(--text-secondary) !important;
-}
-
-/* Status badges in panels */
-[data-theme="light"] .text-green-400  { color: #40a02b !important; }
-[data-theme="light"] .text-red-400    { color: #d20f39 !important; }
-[data-theme="light"] .text-violet-400 { color: #8839ef !important; }
-
-/* Colored bg badges */
-[data-theme="light"] .bg-green-500\/20  { background-color: rgb(64 160 43 / 0.15) !important; }
-[data-theme="light"] .bg-red-500\/20    { background-color: rgb(210 15 57 / 0.15) !important; }
-[data-theme="light"] .bg-violet-500\/20 { background-color: rgb(136 57 239 / 0.15) !important; }
-
 /* ── Markdown preview ── */
 .markdown-preview {
   line-height: 1.6;
+  color: var(--secondary);
 }
 .markdown-preview h1,
 .markdown-preview h2,
@@ -472,7 +419,7 @@ body,
 .markdown-preview h4 {
   font-weight: 600;
   margin: 0.75em 0 0.25em;
-  color: var(--text-primary);
+  color: var(--foreground);
 }
 .markdown-preview h1 { font-size: 1.25em; }
 .markdown-preview h2 { font-size: 1.1em; }
@@ -485,19 +432,21 @@ body,
   padding-left: 1.5em;
   margin: 0.4em 0;
 }
+.markdown-preview ul { list-style: disc; }
+.markdown-preview ol { list-style: decimal; }
 .markdown-preview li {
   margin: 0.15em 0;
 }
 .markdown-preview code {
-  background: var(--bg-tertiary);
+  background: var(--hover);
   padding: 0.15em 0.35em;
-  border-radius: 3px;
-  font-size: 0.85em;
+  border-radius: 4px;
+  font-size: 0.9em;
 }
 .markdown-preview pre {
-  background: var(--bg-secondary);
+  background: var(--background);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 0.6em 0.8em;
   overflow-x: auto;
   margin: 0.5em 0;
@@ -505,27 +454,24 @@ body,
 .markdown-preview pre code {
   background: none;
   padding: 0;
-  font-size: 0.85em;
 }
 .markdown-preview .code-preview {
   white-space: pre-wrap;
   word-break: break-word;
 }
 .markdown-preview blockquote {
-  border-left: 3px solid var(--border);
+  border-left: 2px solid var(--border-strong);
   padding-left: 0.75em;
-  color: var(--text-secondary);
+  color: var(--muted);
   margin: 0.5em 0;
 }
 .markdown-preview a {
-  color: #8839ef; /* Mauve in both themes looks good */
+  color: var(--foreground);
   text-decoration: underline;
-}
-[data-theme="light"] .markdown-preview a {
-  color: #1e66f5; /* Catppuccin Blue for links in light mode */
+  text-underline-offset: 2px;
 }
 .markdown-preview strong {
-  color: var(--text-primary);
+  color: var(--foreground);
 }
 .markdown-preview hr {
   border-color: var(--border);

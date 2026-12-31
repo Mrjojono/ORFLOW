@@ -5,6 +5,14 @@ import { useProjectStore } from "../../stores/projectStore";
 import { listSecrets, setSecret, deleteSecret } from "../../lib/tauri";
 import { addToast } from "../../lib/errorReporter";
 import type { PipelineVariables } from "../../types/pipeline";
+import { KeyRound, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { MODEL_OPTIONS } from "../../data/models";
+import { Button } from "../ui/button";
+import { CheckField } from "../ui/checkbox";
+import { Field } from "../ui/field";
+import { Input, NumberInput, Textarea } from "../ui/input";
+import { Select } from "../ui/select";
+import { EmptyState, SheetBody, SheetFooter, SheetSection } from "../ui/sheet";
 
 export default memo(function PipelineSettings() {
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
@@ -89,9 +97,7 @@ export default memo(function PipelineSettings() {
 
   if (!currentPipeline) {
     return (
-      <div className="flex h-full items-center justify-center p-4 text-sm text-zinc-500">
-        Open a pipeline to configure it
-      </div>
+      <EmptyState icon={<SlidersHorizontal />} title="Open a pipeline to configure it" />
     );
   }
 
@@ -124,232 +130,168 @@ export default memo(function PipelineSettings() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-col gap-4 overflow-y-auto p-4">
-        {/* Pipeline name */}
-        <div>
-          <label htmlFor="pipeline-name" className="mb-1 block text-xs font-medium text-zinc-400">
-            Name
-          </label>
-          <input
-            id="pipeline-name"
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-          />
-        </div>
-
-        {/* Description */}
-        <div>
-          <label className="mb-1 block text-xs font-medium text-zinc-400">
-            Description
-          </label>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={3}
-            className="w-full resize-none rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-            placeholder="Describe what this pipeline does..."
-          />
-        </div>
-
-        {/* Default Model */}
-        <div>
-          <label className="mb-1 block text-xs font-medium text-zinc-400">
-            Default Model
-          </label>
-          <select
-            value={defaultModel}
-            onChange={(e) => setDefaultModel(e.target.value)}
-            className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-          >
-            <option value="">(none)</option>
-            <option value="claude-sonnet-4-6">Sonnet 4.6</option>
-            <option value="claude-opus-4-6">Opus 4.6</option>
-            <option value="claude-haiku-4-5-20251001">Haiku 4.5</option>
-          </select>
-          <p className="mt-1 text-[10px] text-zinc-600">
-            Applied to all AI nodes unless overridden per-node.
-          </p>
-        </div>
-
-        {/* Max Cost Budget */}
-        <div>
-          <label className="mb-1 block text-xs font-medium text-zinc-400">
-            Max Cost Budget (USD)
-          </label>
-          <input
-            type="number"
-            min={0}
-            step={0.01}
-            value={maxCostUsd}
-            onChange={(e) => setMaxCostUsd(e.target.value)}
-            placeholder="No limit"
-            className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-          />
-          <p className="mt-1 text-[10px] text-zinc-600">
-            Pipeline stops if total cost exceeds this limit. Leave empty for no limit.
-          </p>
-        </div>
-
-        {/* Shared conversation */}
-        <div>
-          <label className="flex items-center gap-2 text-xs font-medium text-zinc-400">
-            <input
-              type="checkbox"
-              checked={sharedSession}
-              onChange={(e) => setSharedSession(e.target.checked)}
-              className="accent-violet-500"
-            />
-            Share the Claude conversation
-          </label>
-          <p className="mt-1 text-[10px] text-zinc-600">
-            Each AI step continues the conversation of the AI step before it, if both use the same agent.
-            Otherwise it starts fresh and only receives the previous results.
-          </p>
-        </div>
-
-        {/* Variables */}
-        <div>
-          <label className="mb-2 block text-xs font-medium text-zinc-400">
-            Variables
-          </label>
-          <p className="mb-2 text-[10px] text-zinc-600">
-            Use {"${var_name}"} or {"$var_name"} in node instructions to
-            reference variables.
-          </p>
-
-          <div className="flex flex-col gap-2">
-            {variables.map(([key, value], i) => (
-              <div key={i} className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={key}
-                  onChange={(e) =>
-                    handleUpdateVariable(i, "key", e.target.value)
-                  }
-                  className="w-28 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 font-mono text-xs text-zinc-200 focus:border-violet-500 focus:outline-none"
-                  placeholder="key"
-                />
-                <input
-                  type="text"
-                  value={value}
-                  onChange={(e) =>
-                    handleUpdateVariable(i, "value", e.target.value)
-                  }
-                  className="flex-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-200 focus:border-violet-500 focus:outline-none"
-                  placeholder="default value"
-                />
-                <button
-                  onClick={() => handleRemoveVariable(i)}
-                  className="rounded px-1.5 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-red-400"
-                >
-                  x
-                </button>
-              </div>
-            ))}
-
-            {/* Add new variable */}
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newKey}
-                onChange={(e) => setNewKey(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddVariable();
-                }}
-                className="w-28 rounded border border-zinc-600 bg-zinc-850 px-2 py-1 font-mono text-xs text-zinc-300 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-                placeholder="new key"
+      <SheetBody>
+        <SheetSection>
+          <Field id="pipeline-name" label="Name">
+            {(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}
+          </Field>
+          <Field label="Description">
+            {(id) => (
+              <Textarea
+                id={id}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={3}
+                placeholder="Describe what this pipeline does..."
               />
-              <input
-                type="text"
-                value={newValue}
-                onChange={(e) => setNewValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddVariable();
-                }}
-                className="flex-1 rounded border border-zinc-600 bg-zinc-850 px-2 py-1 text-xs text-zinc-300 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
+            )}
+          </Field>
+        </SheetSection>
+
+        <SheetSection title="Claude">
+          <Field label="Default Model" hint="Applied to all AI nodes unless overridden per-node.">
+            {(id) => (
+              <Select id={id} value={defaultModel} onValueChange={setDefaultModel} options={[{ value: "", label: "(none)" }, ...MODEL_OPTIONS]} />
+            )}
+          </Field>
+          <Field label="Max Cost Budget (USD)" hint="Pipeline stops if total cost exceeds this limit. Leave empty for no limit.">
+            {(id) => (
+              <NumberInput id={id} min={0} step={0.01} value={maxCostUsd} onChange={(e) => setMaxCostUsd(e.target.value)} placeholder="No limit" />
+            )}
+          </Field>
+          <CheckField
+            label="Share the Claude conversation"
+            hint="Each AI step continues the conversation of the AI step before it, if both use the same agent. Otherwise it starts fresh and only receives the previous results."
+            checked={sharedSession}
+            onCheckedChange={setSharedSession}
+          />
+        </SheetSection>
+
+        <SheetSection
+          title="Variables"
+          description={<>Use {"${var_name}"} or {"$var_name"} in node instructions to reference variables.</>}
+          className="gap-2"
+        >
+          {variables.map(([key, value], i) => (
+            <div key={i} className="flex gap-2">
+              <Input
+                aria-label="Variable name"
+                value={key}
+                onChange={(e) => handleUpdateVariable(i, "key", e.target.value)}
+                className="w-32 shrink-0 font-mono text-xs"
+                placeholder="key"
+              />
+              <Input
+                aria-label={`Value of ${key}`}
+                value={value}
+                onChange={(e) => handleUpdateVariable(i, "value", e.target.value)}
+                className="text-xs"
                 placeholder="default value"
               />
-              <button
-                onClick={handleAddVariable}
-                className="rounded bg-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-600"
-              >
-                +
-              </button>
+              <Button variant="ghost" size="icon" onClick={() => handleRemoveVariable(i)} aria-label={`Remove the variable ${key}`} className="hover:enabled:text-danger">
+                <Trash2 className="!size-3.5" />
+              </Button>
             </div>
+          ))}
+
+          {/* Add new variable */}
+          <div className="flex gap-2">
+            <Input
+              aria-label="New variable name"
+              value={newKey}
+              onChange={(e) => setNewKey(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleAddVariable();
+              }}
+              className="w-32 shrink-0 font-mono text-xs"
+              placeholder="new key"
+            />
+            <Input
+              aria-label="New variable value"
+              value={newValue}
+              onChange={(e) => setNewValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleAddVariable();
+              }}
+              className="text-xs"
+              placeholder="default value"
+            />
+            <Button size="icon" onClick={handleAddVariable} title="Add">
+              <Plus />
+            </Button>
           </div>
-        </div>
+        </SheetSection>
 
-        {/* Apply */}
-        <button
-          onClick={flushDraft}
-          className="rounded bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500"
-        >
-          Apply Changes
-        </button>
-
-        {/* Secrets */}
         {currentProject && (
-          <div>
-            <label className="mb-2 block text-xs font-medium text-zinc-400">
-              Secrets
-            </label>
-            <p className="mb-2 text-[10px] text-zinc-600">
-              Kept in the keychain of your system, never in the project. Write {"$secret.KEY_NAME"} in a step: the value
-              is given to its command only, and hidden in the logs.
-            </p>
+          <SheetSection
+            title="Secrets"
+            description={
+              <>
+                Kept in the keychain of your system, never in the project. Write {"$secret.KEY_NAME"} in a step: the value
+                is given to its command only, and hidden in the logs.
+              </>
+            }
+            className="gap-2"
+          >
+            {secrets.length > 0 && (
+              <ul className="divide-y divide-border-subtle rounded-md border border-border bg-field">
+                {secrets.map((key) => (
+                  <li key={key} className="flex items-center gap-2 py-0.5 pr-0.5 pl-2.5">
+                    <KeyRound className="size-3.5 shrink-0 text-subtle" />
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{key}</span>
+                    <span className="text-xs text-subtle">saved</span>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Delete the secret ${key}`}
+                      onClick={() => changeSecrets(() => deleteSecret(currentProject.path, key))}
+                      className="hover:enabled:text-danger"
+                    >
+                      <Trash2 className="!size-3.5" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-            <div className="flex flex-col gap-2">
-              {secrets.map((key) => (
-                <div key={key} className="flex items-center gap-1.5">
-                  <span className="w-28 truncate font-mono text-xs text-zinc-200">
-                    {key}
-                  </span>
-                  <span className="flex-1 text-xs text-zinc-500">saved</span>
-                  <button
-                    aria-label={`Delete the secret ${key}`}
-                    onClick={() => changeSecrets(() => deleteSecret(currentProject.path, key))}
-                    className="rounded px-1 text-xs text-zinc-500 hover:text-red-400"
-                  >
-                    x
-                  </button>
-                </div>
-              ))}
-
-              {/* Add new secret */}
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={newSecretKey}
-                  onChange={(e) => setNewSecretKey(e.target.value)}
-                  placeholder="SECRET_KEY"
-                  className="w-28 rounded border border-zinc-600 bg-zinc-850 px-2 py-1 font-mono text-xs text-zinc-300 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-                />
-                <input
-                  type="password"
-                  value={newSecretValue}
-                  onChange={(e) => setNewSecretValue(e.target.value)}
-                  placeholder="secret value"
-                  className="flex-1 rounded border border-zinc-600 bg-zinc-850 px-2 py-1 text-xs text-zinc-300 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-                />
-                <button
-                  onClick={async () => {
-                    const key = newSecretKey.trim();
-                    if (!key || !newSecretValue) return;
-                    if (!(await changeSecrets(() => setSecret(currentProject.path, key, newSecretValue)))) return;
-                    setNewSecretKey("");
-                    setNewSecretValue("");
-                  }}
-                  className="rounded bg-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-600"
-                >
-                  +
-                </button>
-              </div>
+            {/* Add new secret */}
+            <div className="flex gap-2">
+              <Input
+                aria-label="New secret name"
+                value={newSecretKey}
+                onChange={(e) => setNewSecretKey(e.target.value)}
+                placeholder="SECRET_KEY"
+                className="w-32 shrink-0 font-mono text-xs"
+              />
+              <Input
+                aria-label="New secret value"
+                type="password"
+                value={newSecretValue}
+                onChange={(e) => setNewSecretValue(e.target.value)}
+                placeholder="secret value"
+                className="text-xs"
+              />
+              <Button
+                size="icon"
+                title="Add"
+                onClick={async () => {
+                  const key = newSecretKey.trim();
+                  if (!key || !newSecretValue) return;
+                  if (!(await changeSecrets(() => setSecret(currentProject.path, key, newSecretValue)))) return;
+                  setNewSecretKey("");
+                  setNewSecretValue("");
+                }}
+              >
+                <Plus />
+              </Button>
             </div>
-          </div>
+          </SheetSection>
         )}
-      </div>
+      </SheetBody>
+
+      <SheetFooter className="justify-end">
+        <Button variant="primary" onClick={flushDraft}>Apply Changes</Button>
+      </SheetFooter>
     </div>
   );
 });

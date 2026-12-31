@@ -3,6 +3,7 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   getBezierPath,
+  useStore,
   type EdgeProps,
 } from "@xyflow/react";
 import { useSettingsStore } from "../../../stores/settingsStore";
@@ -18,7 +19,6 @@ export interface ConditionalEdgeData {
   condition?: string;
   synthetic?: boolean;
   synthLabel?: string;
-  synthColor?: string;
   graphMidY?: number;
   nodeRects?: NodeRect[];
   /**
@@ -109,6 +109,7 @@ function ConditionalEdge({
   sourceY,
   targetX,
   targetY,
+  target,
   sourcePosition,
   targetPosition,
   data,
@@ -120,6 +121,9 @@ function ConditionalEdge({
   const isDimmed = edgeData?.dimmed === true;
   const routeOffset = edgeData?.routeOffset ?? 0;
   const isSimple = useSettingsStore.getState().local.mode === "simple";
+
+  // Only the links to a running step move: an endless animation on every link keeps the window repainting
+  const flowing = useStore((s) => s.nodeLookup.get(target)?.data.runStatus === "Running");
 
   // Fully hide synthetic edges when dimmed (hover-focus on a different node).
   // CSS alone can't reach the SVG marker <defs>, so we bail out here.
@@ -152,16 +156,18 @@ function ConditionalEdge({
     });
   }
 
-  let strokeColor = isSynthetic
-    ? (edgeData?.synthColor ?? "#ec4899")
-    : "#a1a1aa"; // zinc-400 — brighter for dark canvas visibility
-  if (!isSynthetic) {
-    if (condition === "success") strokeColor = "#22c55e";
-    if (condition === "failure") strokeColor = "#ef4444";
-  }
-
-  const arrowColor = selected ? "#a78bfa" : strokeColor;
+  // Only a failure has its own colour: a link is a line, not a signal
+  const strokeColor = condition === "failure" && !isSynthetic ? "var(--edge-failure)" : "var(--edge)";
+  const arrowColor = selected ? "var(--ring)" : strokeColor;
   const markerId = `af-arrow-${id}`;
+
+  const label = isSynthetic && edgeData?.synthLabel
+    ? edgeData.synthLabel
+    : !condition
+      ? isSimple ? "Then" : "then →"
+      : !isSimple
+        ? condition
+        : { success: "If successful", failure: "If failed", always: "Always" }[condition] ?? condition;
 
   return (
     <>
@@ -177,8 +183,7 @@ function ConditionalEdge({
           refY="0"
         >
           <polyline
-            stroke={arrowColor}
-            fill={arrowColor}
+            style={{ stroke: arrowColor, fill: arrowColor }}
             strokeLinecap="round"
             strokeLinejoin="round"
             strokeWidth="1"
@@ -189,12 +194,12 @@ function ConditionalEdge({
       <BaseEdge
         id={id}
         path={edgePath}
+        className={flowing ? "af-flowing" : undefined}
         markerEnd={`url(#${markerId})`}
         style={{
           stroke: arrowColor,
-          strokeWidth: selected ? 2.5 : isSynthetic ? 1.5 : 2,
+          strokeWidth: isSynthetic ? 1 : 1.5,
           strokeDasharray: isSynthetic ? "6,4" : undefined,
-          opacity: isSynthetic ? 0.7 : 1,
         }}
       />
       <EdgeLabelRenderer>
@@ -206,32 +211,12 @@ function ConditionalEdge({
             transition: "opacity 0.35s ease-in-out",
           }}
         >
-          {isSynthetic && edgeData?.synthLabel ? (
-            <span
-              className="rounded px-1.5 py-0.5 text-[10px] font-medium"
-              style={{ backgroundColor: `${strokeColor}20`, color: strokeColor }}
-            >
-              {edgeData.synthLabel}
-            </span>
-          ) : condition ? (
-            <span
-              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                condition === "success"
-                  ? "bg-green-500/20 text-green-400"
-                  : condition === "failure"
-                    ? "bg-red-500/20 text-red-400"
-                    : "bg-zinc-700 text-zinc-400"
-              }`}
-            >
-              {isSimple
-                ? condition === "success" ? "If successful" : condition === "failure" ? "If failed" : condition === "always" ? "Always" : condition
-                : condition}
-            </span>
-          ) : (
-            <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[10px] text-zinc-400">
-              {isSimple ? "Then" : "then →"}
-            </span>
-          )}
+          <span className="flex items-center gap-1 rounded-sm border border-border bg-surface px-1.5 text-2xs text-muted">
+            {(condition === "success" || condition === "failure") && !isSynthetic && (
+              <span className={`size-1.5 rounded-full ${condition === "success" ? "bg-success" : "bg-danger"}`} />
+            )}
+            {label}
+          </span>
         </div>
       </EdgeLabelRenderer>
     </>
@@ -252,7 +237,6 @@ export default memo(ConditionalEdge, (prev, next) => {
     pd?.condition === nd?.condition &&
     pd?.synthetic === nd?.synthetic &&
     pd?.synthLabel === nd?.synthLabel &&
-    pd?.synthColor === nd?.synthColor &&
     pd?.routeOffset === nd?.routeOffset &&
     pd?.directPath === nd?.directPath &&
     pd?.dimmed === nd?.dimmed &&

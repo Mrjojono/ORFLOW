@@ -45,3 +45,19 @@ L'accent rose est la version actuelle de n8n. Les anciennes versions utilisaient
 | Information | `#1c398e` | `#193cb8` | `#51a2ff` |
 | En cours | — | `#ffffff` | `#f4d8ae` |
 | En attente | — | `#8e51ff` | `#c4b4ff` |
+
+## Application (sprint 4)
+
+Les valeurs utilisées sont dans `src/styles/globals.css`. Les surfaces et les textes viennent des tableaux ci-dessus, la bordure est le blanc à 15 %. L'accent rose et l'état « en attente » violet sont écartés : pas de violet, pas de couleur principale claire, que des aplats.
+
+| Rôle | Sombre | Clair |
+|---|---|---|
+| Bouton principal | `#c24e00` | `#b84a00` |
+| Survol | `#a84300` | `#9c3f00` |
+| Focus et sélection | `#d4651f` | `#b84a00` |
+| Succès | `#7dab8a` | `#2f6b45` |
+| Échec | `#df7f77` | `#a8322c` |
+| Attention | `#cba45a` | `#7a560d` |
+| En cours | `#8aabc8` | `#2f5f8a` |
+
+L'orange principal est `#ff6900` assombri : le blanc n'y atteint que 2,9:1, contre 4,8:1 sur `#c24e00`. Les couleurs d'état ne servent que sur une icône, un point, un texte court ou le contour fin d'une étape, jamais en fond.
