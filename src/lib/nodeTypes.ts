@@ -34,6 +34,9 @@ export interface NodeType {
   commands: boolean;
   retries: boolean;
   asks: boolean;
+  /** Links can arrive at it, and start from it. */
+  entry: boolean;
+  exit: boolean;
   fields: NodeField[];
 }
 
@@ -57,7 +60,7 @@ export function nodeType(type: string): NodeType {
   return types.get(type) ?? {
     type, label: type, description: "", friendly_label: type, friendly_description: "", icon: "unknown",
     advanced: true, role: "step", has_children: false, repeats: false, ai: false, commands: false,
-    retries: false, asks: false, fields: [],
+    retries: false, asks: false, entry: true, exit: true, fields: [],
   };
 }
 

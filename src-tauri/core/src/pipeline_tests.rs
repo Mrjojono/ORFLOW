@@ -200,5 +200,28 @@ fn atomic_writes_leave_no_trace_and_respect_links() {
 fn saving_marks_the_file_as_following_the_current_rules() {
     let project = Project::new();
     assert_eq!(pipeline("old", "").format, 0);
-    assert_eq!(read_pipeline(project.create("new").path).unwrap().format, FORMAT);
+    assert_eq!(read_pipeline(project.create("new").path).unwrap().format, formats::LATEST);
+}
+
+#[test]
+fn saving_does_not_answer_for_the_user() {
+    let project = Project::new();
+    let path = project.create("old").path;
+    let mut old = read_pipeline(path.clone()).unwrap();
+    old.format = 0;
+    old.edges.push(PipelineEdge { id: "e".into(), from: "n1".into(), to: "n1".into(), condition: None });
+    let saved = project.save(&old, &path).unwrap().pipeline;
+    assert_eq!((saved.format, read_pipeline(path).unwrap().format), (0, 0));
+}
+
+#[test]
+fn a_file_from_a_newer_version_is_never_overwritten() {
+    let project = Project::new();
+    let path = project.create("future").path;
+    let text = fs::read_to_string(&path).unwrap().replacen(&format!("\"format\": {}", formats::LATEST), "\"format\": 99,\n  \"new_thing\": true", 1);
+    fs::write(&path, &text).unwrap();
+    let opened = read_pipeline(path.clone()).unwrap();
+    assert!(project.save(&opened, &path).unwrap_err().contains("newer version"));
+    assert!(write_outside(&project.0.join("copy.json"), &opened).unwrap_err().contains("newer version"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
 }

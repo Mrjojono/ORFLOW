@@ -39,7 +39,8 @@ agent-flow/
 │   │   ├── policy.rs       # Allowed, to confirm, blocked
 │   │   ├── secrets.rs      # System keychain, hiding values
 │   │   ├── projects.rs     # Open projects, trust, limits on paths
-│   │   ├── pipelines.rs    # Pipeline files, conversion of older ones, agent markdown
+│   │   ├── pipelines.rs    # Pipeline files, agent markdown
+│   │   ├── formats.rs      # Numbered changes of the file format, questions for older files
 │   │   ├── files.rs        # Atomic writes and backups
 │   │   ├── text.rs         # UTF-8-safe cuts: never slice a string by bytes
 │   │   └── db.rs           # SQLite persistence (runs, costs, usage stats)
@@ -66,7 +67,8 @@ agent-flow/
 - **Saving**: every pipeline write goes through `save_pipeline` (Rust), other files through `files::write_atomic`. Side panels declare unapplied edits with `useDraft`.
 - **Engine**: no Tauri in `core`, and no name of a step type outside `core/src/nodes/`: ask the manifest (`role`, `ai`, `commands`...).
 - **Scheduling**: a step starts as soon as everything it needs is over, including the results it mentions. It only sees results of steps that lead to it.
-- **Links**: no condition means `success`; `failure` and `always` are explicit. A step waits for all its entries. Children of loop/parallel only run through their group.
+- **File format**: changing what a file means or can hold = a new `Change` at the end of `CHANGES` in `formats.rs`. A question without an answer keeps the old number; a newer file is never saved or run.
+- **Links**: no condition means `success`; `failure` and `always` are explicit. A step waits for all its entries. Children of loop/parallel only run through their group. What can be linked is decided in `src/lib/links.ts`, from `entry` and `exit` of each type.
 - **Data in scripts**: never paste a value into a command. `shell::prepare` turns `{output.x}` into an environment variable; anything new a script can refer to goes through `step::references`.
 - **Secrets**: `secrets.rs` only. Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
 - **Projects**: a command that takes a path starts with `projects::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.

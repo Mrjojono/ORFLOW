@@ -33,7 +33,7 @@ pub fn run() {
             pipeline_engine::save_pipeline,
             pipeline_engine::delete_pipeline,
             pipeline_engine::generate_pipeline,
-            pipeline_engine::modernize_pipeline,
+            pipeline_engine::upgrade_pipeline,
             pipeline_engine::import_pipeline_file,
             pipeline_engine::export_pipeline_file,
             // Executor

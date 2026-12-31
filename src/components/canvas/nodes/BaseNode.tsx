@@ -65,7 +65,7 @@ const BaseNode = memo(function BaseNode({ data, selected }: NodeProps) {
       )}
     >
       {/* Input handle — non-interactive for group children (connected implicitly via parent) */}
-      {!isComment && (
+      {kind.entry && (
         <>
           <Handle
             type="target"
@@ -162,7 +162,7 @@ const BaseNode = memo(function BaseNode({ data, selected }: NodeProps) {
       )}
 
       {/* Output handle */}
-      {!isComment && (
+      {kind.exit && (
         <>
           <Handle
             type="source"

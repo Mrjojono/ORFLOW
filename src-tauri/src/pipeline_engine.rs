@@ -1,7 +1,8 @@
 //! Commands of the interface about pipelines. See `agentflow_core::pipelines`.
 
 use agentflow_core::nodes::{self, Manifest};
-use agentflow_core::pipelines::{self, Modernized, Pipeline, PipelineInfo, SavedPipeline};
+use agentflow_core::formats::{self, Upgrade};
+use agentflow_core::pipelines::{self, Pipeline, PipelineInfo, SavedPipeline};
 use tauri_plugin_dialog::DialogExt;
 
 /// Everything the interface needs to show the kinds of steps, and to let the user set them up.
@@ -36,8 +37,8 @@ pub async fn generate_pipeline(prompt: String, cli_path: String, project_path: S
 }
 
 #[tauri::command]
-pub fn modernize_pipeline(pipeline: Pipeline) -> Modernized {
-    pipelines::modernize_pipeline(pipeline)
+pub fn upgrade_pipeline(pipeline: Pipeline, answer: Option<String>) -> Upgrade {
+    formats::upgrade(pipeline, answer.as_deref())
 }
 
 /// Files outside the projects are only reached through a window of the system: the

@@ -9,6 +9,7 @@ import type {
 import * as api from "../lib/tauri";
 import { getCachedLayout, moveCachedLayout, saveCachedLayout } from "../lib/layoutCache";
 import { computePipelineDiff, samePipeline } from "../lib/pipelineDiff";
+import { logError } from "../lib/errorReporter";
 import { useUIStore } from "./uiStore";
 
 let nodeIdCounter = 0;
@@ -85,66 +86,29 @@ function withoutMissingChildren(p: Pipeline): Pipeline {
 }
 
 /**
- * Older files: a link without a condition also ran after a failure. It now needs a
- * success, so let the user decide what those links should do. Dismissing changes nothing.
+ * Bring the open document up to date with what files mean today, once it is on screen.
+ * The user answers what only they can decide. Dismissing a question keeps it for later.
  */
-async function settleOldLinks<T extends Partial<Pipeline>>(p: T): Promise<T> {
-  const count = p.format ? 0 : (p.edges ?? []).filter((e) => !e.condition).length;
-  if (count === 0) return p;
-  const answer = await useUIStore.getState().ask({
-    title: "Links without a condition",
-    message:
-      `"${p.name}" was made with an older version. ${count === 1 ? "One link has" : `${count} links have`} no condition: ` +
-      "the next step used to run even after a failure. It now runs only after a success.",
-    buttons: [
-      { value: "success", label: "Only after a success", style: "primary" },
-      { value: "always", label: "Run even after a failure" },
-    ],
-  });
-  if (!answer) return p;
-  const edges = p.edges?.map((e) => (e.condition || answer === "success" ? e : { ...e, condition: "always" }));
-  return { ...p, format: 1, edges };
-}
-
-/**
- * Older files: variables and results were pasted in the text of commands. They are now
- * given separately, so a variable that holds a command needs `eval` to run.
- */
-async function settleOldScripts<T extends Partial<Pipeline>>(p: T): Promise<T> {
-  if ((p.format ?? 0) >= 2 || !p.nodes?.length) return p;
-  // Links first: while that question is open, the file is still an old one.
-  if (!p.format && p.edges?.some((e) => !e.condition)) return p;
-  const old = { description: "", version: "1.0.0", variables: {}, edges: [], ...p } as unknown as Pipeline;
-  const done = await api.modernizePipeline(old).catch(() => null);
-  if (!done || (!done.converted.length && !done.to_check.length)) return p;
-  const list = (names: string[]) => names.map((n) => `"${n}"`).join(", ");
-  const parts = [
-    `"${p.name}" was made with an older version, which pasted variables and results into the text of commands. ` +
-      "They are now given separately, so that their content cannot run by accident.",
-  ];
-  if (done.converted.length) parts.push(`These steps run one as a command, and need "eval" to keep doing it: ${list(done.converted)}.`);
-  if (done.to_check.length) parts.push(`Check these steps yourself, their variables hold quotes or symbols: ${list(done.to_check)}.`);
-  const answer = await useUIStore.getState().ask({
-    title: "Commands made from variables",
-    message: parts.join(" "),
-    buttons: done.converted.length
-      ? [{ value: "later", label: "Not now" }, { value: "convert", label: "Update these steps", style: "primary" }]
-      : [{ value: "convert", label: "I will check them", style: "primary" }],
-  });
-  return answer === "convert" ? { ...p, format: 2, nodes: done.pipeline.nodes } : p;
-}
-
-const settleOldFormat = async <T extends Partial<Pipeline>>(p: T) => settleOldScripts(await settleOldLinks(p));
-
-/** Ask about the open document, once it is on screen. */
-async function settleOpenDocument() {
+async function settleOldFormat() {
   const { currentPipeline: opened, currentPipelinePath: path } = usePipelineStore.getState();
   if (!opened) return;
-  const { format, edges, nodes } = await settleOldFormat(opened);
-  if (format === opened.format) return;
+  let answered = false;
+  let { pipeline, question, problem } = await api.upgradePipeline(opened);
+  while (question) {
+    const answer = await useUIStore.getState().ask(question);
+    if (!answer) break;
+    const before = pipeline.format;
+    ({ pipeline, question, problem } = await api.upgradePipeline(pipeline, answer));
+    answered ||= pipeline.format !== before;
+  }
+  if (problem) useUIStore.getState().addToast(problem, "warning");
+  if (!answered) return;
   usePipelineStore.setState((s) => {
     if (s.currentPipelinePath !== path || !s.currentPipeline) return {};
-    return { currentPipeline: { ...s.currentPipeline, format, edges, nodes }, dirty: true };
+    // The automatic layout may have moved the steps while the question was open
+    const positions = new Map(s.currentPipeline.nodes.map((n) => [n.id, n.position]));
+    const nodes = pipeline.nodes.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position }));
+    return { currentPipeline: { ...pipeline, nodes }, dirty: true };
   });
 }
 
@@ -316,7 +280,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       if (cleaned !== pipeline) {
         useUIStore.getState().addToast("References to deleted steps were removed from this pipeline.", "warning");
       }
-      void settleOpenDocument();
+      settleOldFormat().catch((e) => logError(`The format of this pipeline could not be checked: ${e}`, "Pipelines"));
       return true;
     } finally {
       if (request === latestOpen) set({ loading: false });
@@ -347,7 +311,6 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
     }),
 
   createPipeline: async (projectPath, pipeline) => {
-    pipeline = await settleOldFormat(pipeline);
     // Saved before leaving the current one: whatever the user answers, nothing is lost.
     const saved = await api.savePipeline(
       projectPath,

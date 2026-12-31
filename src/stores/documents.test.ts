@@ -27,10 +27,26 @@ vi.mock("../lib/tauri", () => ({
   deletePipeline: async (_project: string, path: string) => { delete disk[path]; },
   openProject: async (path: string) => ({ path, name: path, has_claude_dir: true, agent_count: 0, trusted: trust[path] ?? null }),
   trustProject: async (path: string, trusted: boolean) => { trust[path] = trusted; },
-  modernizePipeline: async (pipeline: Pipeline) => {
-    const converted = pipeline.nodes.filter((n) => n.instructions === "$cmd").map((n) => n.name);
-    const nodes = pipeline.nodes.map((n) => (n.instructions === "$cmd" ? { ...n, instructions: 'eval "$cmd"' } : n));
-    return { pipeline: { ...pipeline, nodes }, converted, to_check: [] };
+  // The real questions are tested in formats.rs. One for each old format here.
+  upgradePipeline: async (pipeline: Pipeline, answer: string | null = null) => {
+    let format = pipeline.format ?? 0;
+    let { nodes } = pipeline;
+    const question = (title: string) => ({ pipeline: { ...pipeline, format, nodes }, question: { title, message: "", buttons: [] }, problem: null });
+    if (format === 0) {
+      if (nodes[0]?.instructions !== "$cmd") return { pipeline: { ...pipeline, format: 2 }, question: null, problem: null };
+      if (!answer) return question("first");
+      if (answer === "later") return { pipeline, question: null, problem: null };
+      nodes = nodes.map((n) => ({ ...n, instructions: `${n.instructions} ${answer}` }));
+      answer = null;
+      format = 1;
+    }
+    if (format === 1) {
+      if (!answer) return question("second");
+      if (answer === "later") return { pipeline, question: null, problem: null };
+      nodes = nodes.map((n) => ({ ...n, instructions: `${n.instructions} ${answer}` }));
+      format = 2;
+    }
+    return { pipeline: { ...pipeline, format, nodes }, question: null, problem: format > 2 ? "made with a newer version" : null };
   },
   addRecentProject: async () => {},
   getRecentProjects: async () => ({ projects: [] }),
@@ -312,81 +328,58 @@ describe("groups", () => {
   });
 });
 
-describe("links without a condition in older files", () => {
-  function oldFile(format?: number): string {
+describe("files from another version", () => {
+  const withFormat = (format?: number, text = "$cmd") => {
     const path = onDisk("/A", "old");
-    disk[path] = {
-      ...disk[path], format,
-      edges: [{ id: "e1", from: "n1", to: "n1" }, { id: "e2", from: "n1", to: "n1", condition: "failure" }],
-    };
+    disk[path] = { ...disk[path], format, nodes: [{ ...disk[path].nodes[0], instructions: text }] };
     return path;
-  }
-  const conditions = () => store().currentPipeline?.edges.map((e) => e.condition);
+  };
   const open = async (path: string) => {
     await store().openPipeline(path);
-    await vi.waitFor(() => expect(answers).toEqual([]));
     await new Promise((r) => setTimeout(r));
   };
+  const shown = () => [store().currentPipeline?.nodes[0].instructions, store().currentPipeline?.format, store().dirty];
 
-  it("keeps the old behaviour if the user wants it", async () => {
-    answers = ["always"];
-    const path = oldFile();
+  it("are updated with each answer, and saved when the user decides", async () => {
+    answers = ["one", "two"];
+    const path = withFormat();
     await open(path);
-    expect(conditions()).toEqual(["always", "failure"]);
-    expect(store().dirty).toBe(true);
-    await store().savePipeline();
-    expect(disk[path].edges[0].condition).toBe("always");
-  });
-
-  it("asks once: the answer is kept in the file", async () => {
-    answers = ["success"];
-    const path = oldFile();
-    await open(path);
-    expect(conditions()).toEqual([undefined, "failure"]);
+    expect(shown()).toEqual(["$cmd one two", 2, true]);
+    expect(step(path)).toBe("$cmd");
     await store().savePipeline();
     store().closePipeline();
-    await store().openPipeline(path); // would throw on an unexpected question
-    expect(questions).toHaveLength(1);
+    await open(path); // would throw on an unexpected question
+    expect(questions).toHaveLength(2);
   });
 
-  it("does not ask about recent files", async () => {
-    await store().openPipeline(oldFile(1));
-    expect(questions).toEqual([]);
-  });
-});
-
-describe("commands made from variables in older files", () => {
-  const oldScript = (format?: number) => {
-    const path = onDisk("/A", "old");
-    disk[path] = { ...disk[path], format, nodes: [{ ...disk[path].nodes[0], instructions: "$cmd" }] };
-    return path;
-  };
-  const open = async (path: string) => {
-    await store().openPipeline(path);
-    await new Promise((r) => setTimeout(r));
-  };
-  const shown = () => store().currentPipeline?.nodes[0].instructions;
-
-  it.each([undefined, 1])("are updated if the user agrees (format %s)", async (format) => {
-    answers = ["convert"];
-    const path = oldScript(format);
-    await open(path);
-    expect([shown(), store().dirty, step(path)]).toEqual(['eval "$cmd"', true, "$cmd"]);
+  it("keep the first answer if the second is for later", async () => {
+    answers = ["one", "later"];
+    await open(withFormat());
+    expect(shown()).toEqual(["$cmd one", 1, true]);
   });
 
-  it("stay as they are otherwise, and the question comes back", async () => {
+  it("stay as they are otherwise, and the question comes back even after a save", async () => {
     answers = ["later", "later"];
-    const path = oldScript(1);
+    const path = withFormat(1);
     await open(path);
-    expect([shown(), store().dirty]).toEqual(["$cmd", false]);
+    expect(shown()).toEqual(["$cmd", 1, false]);
+    store().updateNode("n1", { name: "renamed" });
+    await store().savePipeline();
     store().closePipeline();
     await open(path);
     expect(questions).toHaveLength(2);
   });
 
-  it("are left alone in recent files", async () => {
-    await open(oldScript(2));
+  it("are not shown as modified when there was nothing to decide", async () => {
+    await open(withFormat(0, "ls"));
+    expect(store().dirty).toBe(false);
     expect(questions).toEqual([]);
+  });
+
+  it("are announced when they are too recent", async () => {
+    await open(withFormat(3));
+    expect(shown()).toEqual(["$cmd", 3, false]);
+    expect(useUIStore.getState().toasts.map((t) => t.message)).toEqual(["made with a newer version"]);
   });
 });
 

@@ -356,3 +356,132 @@ pub async fn run(
         is_final: false,
     }
 }
+
+/// The same on every system: the commands are this very program, started again with a part to play.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    const PART: &str = "AGENTFLOW_TEST_PART";
+    const FILE: &str = "AGENTFLOW_TEST_FILE";
+
+    fn actor(part: &str, file: &Path) -> std::process::Command {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "process::tests::actor_of_the_other_tests", "--nocapture"]).env(PART, part).env(FILE, file);
+        command
+    }
+
+    /// Does nothing in a normal run of the tests.
+    #[test]
+    fn actor_of_the_other_tests() {
+        let Ok(part) = std::env::var(PART) else { return };
+        let file = PathBuf::from(std::env::var(FILE).unwrap());
+        match part.as_str() {
+            // Shows that it is alive. Ends by itself if a test fails to stop it.
+            "ticker" => {
+                for tick in 0..300 {
+                    std::fs::write(&file, tick.to_string()).unwrap();
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            "parent" => drop(actor("ticker", &file).status()),
+            "grandparent" => drop(actor("parent", &file).status()),
+            "talker" => {
+                println!("said: {}", std::io::read_to_string(std::io::stdin()).unwrap());
+                eprintln!("a warning");
+                std::process::exit(3);
+            }
+            // The app: it quits while a command is running.
+            "app" => runtime().block_on(async {
+                let (_cancel, cancelled) = watch::channel(false);
+                let started = file.clone();
+                tokio::spawn(async move { run(actor("grandparent", &file).into(), None, false, None, &cancelled, |_| {}).await });
+                ticks(&started).await;
+                stop_all();
+                std::process::exit(0);
+            }),
+            other => panic!("unknown part {}", other),
+        }
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+    }
+
+    struct TempFile(PathBuf);
+    impl TempFile {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(format!("agentflow-process-{}", uuid::Uuid::new_v4())))
+        }
+    }
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// Wait for the first sign of life.
+    async fn ticks(file: &Path) {
+        for _ in 0..600 {
+            if file.exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the command never started");
+    }
+
+    async fn is_ticking(file: &Path) -> bool {
+        let before = std::fs::read(file).unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        std::fs::read(file).unwrap() != before
+    }
+
+    #[tokio::test]
+    async fn cancelling_stops_the_children_of_the_children() {
+        let file = TempFile::new();
+        let (cancel, cancelled) = watch::channel(false);
+        let command = actor("grandparent", &file.0).into();
+        let running = tokio::spawn(async move { run(command, None, false, None, &cancelled, |_| {}).await });
+        ticks(&file.0).await;
+        assert!(is_ticking(&file.0).await);
+        cancel.send(true).unwrap();
+        assert_eq!(running.await.unwrap().status, NodeStatus::Cancelled);
+        assert!(!is_ticking(&file.0).await);
+    }
+
+    #[tokio::test]
+    async fn a_time_limit_stops_the_children_too() {
+        let file = TempFile::new();
+        let (_cancel, cancelled) = watch::channel(false);
+        let limit = Some(Duration::from_secs(3));
+        let outcome = run(actor("grandparent", &file.0).into(), None, false, limit, &cancelled, |_| {}).await;
+        assert_eq!((outcome.status, outcome.exit_code), (NodeStatus::Failed, None));
+        assert!(file.0.exists(), "the command had no time to start");
+        assert!(!is_ticking(&file.0).await);
+    }
+
+    #[tokio::test]
+    async fn quitting_stops_everything() {
+        let file = TempFile::new();
+        let mut app = Command::from(actor("app", &file.0));
+        assert!(app.stdout(Stdio::null()).status().await.unwrap().success());
+        assert!(!is_ticking(&file.0).await);
+    }
+
+    #[tokio::test]
+    async fn a_command_reads_its_input_and_gives_its_result() {
+        let file = TempFile::new();
+        let (_cancel, cancelled) = watch::channel(false);
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let log = shown.clone();
+        let outcome = run(actor("talker", &file.0).into(), Some("été 🚀".into()), false, None, &cancelled, move |lines| {
+            log.lock().unwrap().extend(lines);
+        });
+        let outcome = outcome.await;
+        assert_eq!((outcome.status, outcome.exit_code), (NodeStatus::Failed, Some(3)));
+        assert!(outcome.output.contains("said: été 🚀"), "{}", outcome.output);
+        assert!(shown.lock().unwrap().iter().any(|l| l == "[stderr] a warning"));
+    }
+}

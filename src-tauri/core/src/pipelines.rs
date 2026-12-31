@@ -1,6 +1,5 @@
 use crate::engine::NodeStatus;
-use crate::shell::{self, Place, Reference};
-use crate::{files, nodes, process, projects, text};
+use crate::{files, formats, nodes, process, projects, text};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -85,7 +84,7 @@ pub struct Pipeline {
     /// Stable identity: survives renames. Older files get one on their next save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Rules the file was written with, see `FORMAT`. Absent from older files.
+    /// Rules the file was written with, see `formats`. Absent from older files.
     #[serde(default)]
     pub format: u32,
     pub name: String,
@@ -129,9 +128,6 @@ pub struct SavedPipeline {
     pub pipeline: Pipeline,
 }
 
-/// 1: a link without a condition means "on success". It used to mean "always".
-/// 2: scripts read their data from the environment. It used to be pasted in their text.
-const FORMAT: u32 = 2;
 const FILE_SUFFIX: &str = ".pipeline.json";
 /// File systems stop at 255 bytes; leave room for prefixes and suffixes.
 const MAX_STEM_BYTES: usize = 120;
@@ -218,17 +214,19 @@ pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String>
     Ok(pipelines)
 }
 
+/// Older files are brought up to date, except for what the user must decide.
 pub fn read_pipeline(path: String) -> Result<Pipeline, String> {
     projects::check_file(Path::new(&path), "pipelines", FILE_SUFFIX)?;
     let content =
         fs::read_to_string(&path).map_err(|e| format!("Failed to read pipeline: {}", e))?;
-    serde_json::from_str(&content).map_err(|e| {
+    let pipeline = serde_json::from_str(&content).map_err(|e| {
         let hint = files::backup_path(Path::new(&path))
             .filter(|b| b.exists())
             .map(|b| format!(". The previous version is in {}", b.display()))
             .unwrap_or_default();
         format!("Failed to parse pipeline: {}{}", e, hint)
-    })
+    })?;
+    Ok(formats::upgrade(pipeline, None).pipeline)
 }
 
 /// Save a pipeline and return it as written, with the file it now lives in.
@@ -243,6 +241,7 @@ pub fn save_pipeline(
     if pipeline.name.trim().is_empty() {
         return Err("The pipeline needs a name".to_string());
     }
+    formats::check(&pipeline)?;
     let dir = pipelines_dir(&project_path);
     projects::inside(&project_path, &dir)?;
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create pipelines dir: {}", e))?;
@@ -288,7 +287,8 @@ pub fn save_pipeline(
     for written in [Some(&target), Some(&md_path), files::backup_path(&target).as_ref()].into_iter().flatten() {
         projects::inside(&project_path, written)?;
     }
-    pipeline.format = FORMAT;
+    // As long as a question about an older file has no answer, it must be asked again.
+    let mut pipeline = formats::upgrade(pipeline, None).pipeline;
     pipeline.id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
 
     let json = serde_json::to_string_pretty(&pipeline)
@@ -521,7 +521,7 @@ pub async fn generate_pipeline(
 
     // If name is empty, generate from prompt
     let mut pipeline = pipeline;
-    pipeline.format = FORMAT;
+    pipeline.format = formats::LATEST;
     if pipeline.name.is_empty() {
         let name: String = prompt
             .chars()
@@ -539,54 +539,6 @@ pub async fn generate_pipeline(
     Ok(pipeline)
 }
 
-#[derive(Debug, Serialize)]
-pub struct Modernized {
-    pipeline: Pipeline,
-    /// Steps that were rewritten.
-    converted: Vec<String>,
-    /// Steps whose meaning may have changed, without a sure way to rewrite them.
-    to_check: Vec<String>,
-}
-
-/// Names between `start` and `}`: every `x` of `{output.x}`.
-fn names_after<'a>(text: &'a str, start: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-    text.match_indices(start).filter_map(move |(i, _)| text[i + start.len()..].split_once('}').map(|(name, _)| name))
-}
-
-/// Scripts of format 1 had their data pasted in their text. Propose what keeps their meaning.
-pub fn modernize_pipeline(mut pipeline: Pipeline) -> Modernized {
-    let (mut converted, mut to_check) = (Vec::new(), Vec::new());
-    let mut variables: Vec<Reference> = Vec::new();
-    for (key, value) in &pipeline.variables {
-        for text in [format!("${}", key), format!("${{{}}}", key)] {
-            variables.push(Reference { text, var: key.clone(), value: value.clone(), is_data: false });
-        }
-    }
-    for node in pipeline.nodes.iter_mut().filter(|n| nodes::find(&n.node_type).is_some_and(|k| k.manifest().commands)) {
-        let mut references = variables.clone();
-        for start in ["{output.", "{input."] {
-            references.extend(names_after(&node.instructions, start).map(|name| Reference {
-                text: format!("{}{}}}", start, name),
-                var: "data".into(),
-                value: String::new(),
-                is_data: true,
-            }));
-        }
-        if let Some(script) = shell::convert(&node.instructions, &references) {
-            converted.push(node.name.clone());
-            node.instructions = script;
-        }
-        let doubtful = match shell::prepare(&node.instructions, &references) {
-            Ok((_, used)) => used.iter().any(|f| f.place != Place::Quoted && shell::has_syntax(&f.reference.value)),
-            Err(_) => true,
-        };
-        if doubtful {
-            to_check.push(node.name.clone());
-        }
-    }
-    Modernized { pipeline, converted, to_check }
-}
-
 /// Check that a file chosen by the user looks like a pipeline.
 pub fn read_outside(path: &Path) -> Result<serde_json::Value, String> {
     let content = fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {}", path.display(), e))?;
@@ -599,6 +551,7 @@ pub fn read_outside(path: &Path) -> Result<serde_json::Value, String> {
 }
 
 pub fn write_outside(path: &Path, pipeline: &Pipeline) -> Result<(), String> {
+    formats::check(pipeline)?;
     let json = serde_json::to_string_pretty(pipeline).map_err(|e| e.to_string())?;
     files::write_atomic(path, json).map_err(|e| format!("Cannot write {}: {}", path.display(), e))
 }

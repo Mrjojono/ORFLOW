@@ -804,19 +804,14 @@ async fn nothing_runs_in_a_project_that_is_not_trusted() {
     assert!(!e.dir.join("made").exists());
 }
 
-#[test]
-fn older_scripts_are_modernized() {
-    let mut p = pipe(
-        vec![node("build", "shell", "$cmd"), node("say", "git", "git commit -m \"$cmd\""), node("opts", "shell", "npm test $cmd"),
-             node("run", "shell", "{output.build}"), node("ai", "ai-task", "$cmd")],
-        vec![],
-    );
-    p.variables.insert("cmd".into(), "a && b".into());
-    let done = serde_json::to_value(crate::pipelines::modernize_pipeline(p)).unwrap();
-    assert_eq!(done["converted"], serde_json::json!(["build", "run"]));
-    assert_eq!(done["to_check"], serde_json::json!(["opts"]));
-    let texts: Vec<_> = done["pipeline"]["nodes"].as_array().unwrap().iter().map(|n| n["instructions"].as_str().unwrap()).collect();
-    assert_eq!(texts, ["eval \"$cmd\"", "git commit -m \"$cmd\"", "npm test $cmd", "eval \"{output.build}\"", "$cmd"]);
+#[tokio::test]
+async fn a_pipeline_from_a_newer_version_is_not_run() {
+    let e = env("newer").await;
+    let mut p = pipe(vec![node("a", "shell", "echo a >> out")], vec![]);
+    p.format = 99;
+    let started = e.engine().start(Request { pipeline: p, inputs: HashMap::new(), cli_path: "no-cli".into(), project_path: e.dir.to_string_lossy().into() }).await;
+    assert!(started.unwrap_err().contains("newer version"));
+    assert!(!e.dir.join("out").exists());
 }
 
 // --- Steps start as soon as what they need is ready ---

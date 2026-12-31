@@ -14,6 +14,8 @@
     "commands": false,
     "retries": true,
     "asks": false,
+    "entry": true,
+    "exit": true,
     "fields": [
       {
         "key": "instructions",
@@ -87,6 +89,8 @@
     "commands": true,
     "retries": true,
     "asks": false,
+    "entry": true,
+    "exit": true,
     "fields": [
       {
         "key": "instructions",
@@ -116,6 +120,8 @@
     "commands": true,
     "retries": true,
     "asks": false,
+    "entry": true,
+    "exit": true,
     "fields": [
       {
         "key": "instructions",
@@ -145,6 +151,8 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "entry": true,
+    "exit": true,
     "fields": [
       {
         "key": "children",
@@ -174,6 +182,8 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "entry": true,
+    "exit": true,
     "fields": [
       {
         "key": "instructions",
@@ -262,6 +272,8 @@
     "commands": false,
     "retries": false,
     "asks": true,
+    "entry": true,
+    "exit": true,
     "fields": [
       {
         "key": "instructions",
@@ -291,6 +303,8 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "entry": true,
+    "exit": true,
     "fields": [
       {
         "key": "pipeline_ref",
@@ -320,6 +334,8 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "entry": true,
+    "exit": true,
     "fields": [
       {
         "key": "config.seconds",
@@ -351,6 +367,8 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "entry": false,
+    "exit": false,
     "fields": [
       {
         "key": "instructions",
