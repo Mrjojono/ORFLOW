@@ -128,7 +128,7 @@ describe("Memory bounds", () => {
       expect(usePipelineStore.getState().redoStack.length).toBe(0);
     });
 
-    it("pushUndoSnapshot does not exceed cap", () => {
+    it("moving steps does not exceed cap", () => {
       const pipeline = makePipeline(10);
       usePipelineStore.setState({
         currentPipeline: pipeline,
@@ -136,8 +136,9 @@ describe("Memory bounds", () => {
       });
 
       for (let i = 0; i < 50; i++) {
-        usePipelineStore.getState().pushUndoSnapshot();
+        usePipelineStore.getState().moveNodes({ [pipeline.nodes[i % 10].id]: { x: i + 1000, y: i } });
       }
+      expect(usePipelineStore.getState().undoStack.length).toBeGreaterThan(1);
 
       expect(usePipelineStore.getState().undoStack.length).toBeLessThanOrEqual(30);
     });
@@ -331,7 +332,7 @@ describe("Memory bounds", () => {
 
         // Push undo snapshots
         for (let drag = 0; drag < 5; drag++) {
-          usePipelineStore.getState().pushUndoSnapshot();
+          usePipelineStore.getState().moveNodes({ [pipeline.nodes[drag % 2].id]: { x: drag + 1000, y: drag } });
         }
 
         // Simulate run completing with loop child results per iteration
@@ -414,8 +415,6 @@ describe("Memory bounds", () => {
         currentPipelinePath: "/test/loop-fields",
       });
 
-      // Push undo snapshot, then modify
-      usePipelineStore.getState().pushUndoSnapshot();
       usePipelineStore.getState().updateNode(loopNode.id, {
         max_iterations: 500,
         loop_timeout: 300,
@@ -489,11 +488,7 @@ describe("Memory bounds", () => {
 
         // Drag some nodes (push undo snapshots)
         for (let drag = 0; drag < 5; drag++) {
-          usePipelineStore.getState().pushUndoSnapshot();
-          usePipelineStore.getState().updateNodePosition(
-            pipeline.nodes[0].id,
-            { x: drag * 50, y: drag * 50 },
-          );
+          usePipelineStore.getState().moveNodes({ [pipeline.nodes[drag].id]: { x: drag * 50 + 7, y: drag * 50 } });
         }
 
         // Simulate a run completing

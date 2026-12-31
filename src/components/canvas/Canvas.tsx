@@ -1,21 +1,20 @@
-import { useCallback, useMemo, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import {
   ReactFlow,
   Background,
   Controls,
-  ControlButton,
   MiniMap,
   BackgroundVariant,
-  useNodesState,
-  useEdgesState,
-  addEdge,
-  type OnConnectEnd,
   type Connection,
-  type Node,
   type Edge,
-  type NodeTypes,
+  type EdgeChange,
   type EdgeTypes,
+  type Node,
+  type NodeChange,
+  type NodeTypes,
+  type OnConnectEnd,
   type ReactFlowInstance,
+  type Viewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { usePipelineStore } from "../../stores/pipelineStore";
@@ -23,792 +22,320 @@ import { useProjectStore } from "../../stores/projectStore";
 import { useRunStore } from "../../stores/runStore";
 import { useUIStore } from "../../stores/uiStore";
 import { logError, addToast } from "../../lib/errorReporter";
-import type { Viewport } from "@xyflow/react";
-import BaseNode from "./nodes/BaseNode";
-import ConditionalEdge from "./edges/ConditionalEdge";
-import NodePalette from "./NodePalette";
+import { NODE_H, NODE_W } from "../../lib/autoLayout";
 import { computeLayoutAsync } from "../../lib/autoLayoutAsync";
-import { getCachedLayout, saveCachedLayout, updateCachedNodePosition } from "../../lib/layoutCache";
-import type { FlowNodeData } from "./nodes/BaseNode";
-import type { PipelineNode } from "../../types/pipeline";
-import { isKnownType, nodeType, summary } from "../../lib/nodeTypes";
-import { Maximize2, Minimize2, Workflow } from "lucide-react";
-import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
-import { shiftIntoView } from "../../lib/view";
+import { buildEdges, buildNodes, makeDecorator, neighbours, type LinkData, type Links, type StepData } from "../../lib/canvasGraph";
+import { getCachedLayout, type PositionMap } from "../../lib/layoutCache";
 import { goesBack, linkProblem } from "../../lib/links";
-import { formatDuration } from "../../lib/format";
-import { useEffect, useRef } from "react";
+import { isKnownType } from "../../lib/nodeTypes";
+import { shiftIntoView } from "../../lib/view";
+import { cn } from "../../lib/utils";
+import { Workflow } from "lucide-react";
+import { Button } from "../ui/button";
+import BaseNode from "./nodes/BaseNode";
+import ConditionalEdge, { LinkArrows } from "./edges/ConditionalEdge";
+import NodePalette from "./NodePalette";
 
-const nodeTypes: NodeTypes = {
-  pipelineNode: BaseNode,
-};
+type StepNode = Node<StepData>;
+type LinkEdge = Edge<LinkData>;
 
-const edgeTypes: EdgeTypes = {
-  conditional: ConditionalEdge,
-};
-
-/** Build a map of child node ID → parent node info for loop/parallel groups */
-function buildChildParentMap(
-  nodes: PipelineNode[],
-  cachedPositions?: Record<string, { x: number; y: number }> | null,
-): Map<string, { name: string; repeats: boolean; side: "left" | "right" }> {
-  const map = new Map<string, { name: string; repeats: boolean; side: "left" | "right" }>();
-  for (const node of nodes) {
-    if (nodeType(node.type).has_children && node.children?.length) {
-      const parentPos = cachedPositions?.[node.id] ?? node.position;
-      for (const cid of node.children) {
-        const childPos = cachedPositions?.[cid] ?? nodes.find((n) => n.id === cid)?.position;
-        const childIsLeft = childPos != null && childPos.x + 200 < parentPos.x + 100;
-        map.set(cid, { name: node.name, repeats: nodeType(node.type).repeats, side: childIsLeft ? "right" : "left" });
-      }
-    }
-  }
-  return map;
-}
-
-/** Build sets of node IDs that have incoming/outgoing connections (edges + implicit children) */
-function buildConnectionSets(
-  nodes: PipelineNode[],
-  edges: { from: string; to: string }[],
-): { incoming: Set<string>; outgoing: Set<string> } {
-  const incoming = new Set<string>();
-  const outgoing = new Set<string>();
-  for (const e of edges) {
-    outgoing.add(e.from);
-    incoming.add(e.to);
-  }
-  // Implicit connections: loop/parallel parent → children
-  for (const node of nodes) {
-    if (nodeType(node.type).has_children && node.children?.length) {
-      outgoing.add(node.id);
-      for (const cid of node.children) incoming.add(cid);
-    }
-  }
-  return { incoming, outgoing };
-}
-
-function pipelineNodesToFlow(
-  nodes: PipelineNode[],
-  nodeStatuses?: Record<string, string>,
-  nodeCosts?: Record<string, number | null>,
-  cachedPositions?: Record<string, { x: number; y: number }> | null,
-  nodeDurations?: Record<string, string | undefined>,
-  childParentMap?: Map<string, { name: string; repeats: boolean; side: "left" | "right" }>,
-  connectionSets?: { incoming: Set<string>; outgoing: Set<string> },
-  compact?: boolean,
-): Node[] {
-  return nodes.map((n) => {
-    const parent = childParentMap?.get(n.id);
-    return {
-      id: n.id,
-      type: "pipelineNode",
-      position: cachedPositions?.[n.id] ?? n.position,
-      style: { cursor: "pointer" },
-      data: {
-        label: n.name,
-        nodeType: n.type,
-        summary: summary(n),
-        inputs: n.inputs,
-        outputs: n.outputs,
-        agent: n.agent,
-        pipelineRef: n.pipeline_ref,
-        runStatus: nodeStatuses?.[n.id],
-        costUsd: nodeCosts?.[n.id] ?? undefined,
-        durationStr: nodeDurations?.[n.id],
-        groupParentName: parent?.name,
-        groupRepeats: parent?.repeats,
-        groupParentSide: parent?.side,
-        hasIncoming: connectionSets?.incoming.has(n.id),
-        hasOutgoing: connectionSets?.outgoing.has(n.id),
-        compact: compact || false,
-      } satisfies FlowNodeData,
-    };
-  });
-}
-
-/** Compute Y midpoint of all nodes for backward edge routing decisions */
-function computeGraphMidY(
-  nodes: PipelineNode[],
-  cachedPositions?: Record<string, { x: number; y: number }> | null,
-): number {
-  if (nodes.length === 0) return 0;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const n of nodes) {
-    const y = cachedPositions?.[n.id]?.y ?? n.position.y;
-    if (y < minY) minY = y;
-    if (y + 80 > maxY) maxY = y + 80;
-  }
-  return (minY + maxY) / 2;
-}
-
-const NODE_W = 200;
-const NODE_H = 80;
-
-/** Estimate the handle position for a node */
-function handlePos(
-  nodeId: string,
-  side: "source" | "target",
-  nodeMap: Map<string, { x: number; y: number }>,
-): { x: number; y: number } | null {
-  const pos = nodeMap.get(nodeId);
-  if (!pos) return null;
-  return side === "source"
-    ? { x: pos.x + NODE_W, y: pos.y + NODE_H / 2 }
-    : { x: pos.x, y: pos.y + NODE_H / 2 };
-}
-
-/** Check if a straight line between two points crosses any node bounding boxes */
-function hasNodeObstacle(
-  sx: number, sy: number, tx: number, ty: number,
-  nodeRects: { x: number; y: number; w: number; h: number }[],
-  excludeNodes: Set<string>,
-  nodeIds: string[],
-): boolean {
-  const pad = 15;
-  const minX = Math.min(sx, tx) + pad;
-  const maxX = Math.max(sx, tx) - pad;
-  if (maxX <= minX) return false;
-
-  const edgeMinY = Math.min(sy, ty) - 15;
-  const edgeMaxY = Math.max(sy, ty) + 15;
-
-  for (let i = 0; i < nodeRects.length; i++) {
-    if (excludeNodes.has(nodeIds[i])) continue;
-    const r = nodeRects[i];
-    if (r.x + r.w < minX || r.x > maxX) continue;
-    if (r.y + r.h < edgeMinY || r.y > edgeMaxY) continue;
-    return true;
-  }
-  return false;
-}
-
-/**
- * Compute route offsets for edges that need rerouting (backward or obstacle).
- * Assigns different lanes to avoid edge-to-edge crossings where possible.
- *
- * Returns a Map of edgeId → routeOffset.
- */
-function computeRouteOffsets(
-  edges: { id: string; from: string; to: string; condition?: string }[],
-  nodeMap: Map<string, { x: number; y: number }>,
-  nodeRects: { x: number; y: number; w: number; h: number }[],
-  nodeIds: string[],
-  graphMidY: number,
-): Map<string, number> {
-  const offsets = new Map<string, number>();
-
-  // Classify edges that need rerouting
-  type RerouteInfo = { id: string; sx: number; sy: number; tx: number; ty: number; kind: "backward" | "obstacle" };
-  const toReroute: RerouteInfo[] = [];
-
-  for (const e of edges) {
-    const src = handlePos(e.from, "source", nodeMap);
-    const tgt = handlePos(e.to, "target", nodeMap);
-    if (!src || !tgt) continue;
-
-    const isBackward = src.x > tgt.x - 20;
-    if (isBackward) {
-      toReroute.push({ id: e.id, sx: src.x, sy: src.y, tx: tgt.x, ty: tgt.y, kind: "backward" });
-      continue;
-    }
-
-    const exclude = new Set([e.from, e.to]);
-    if (hasNodeObstacle(src.x, src.y, tgt.x, tgt.y, nodeRects, exclude, nodeIds)) {
-      toReroute.push({ id: e.id, sx: src.x, sy: src.y, tx: tgt.x, ty: tgt.y, kind: "obstacle" });
-    }
-  }
-
-  if (toReroute.length === 0) return offsets;
-
-  // Candidate lanes: alternating above/below with increasing distance
-  // [-60, +60, -120, +120, -180, +180, ...]
-  const MAX_LANES = 8;
-  const LANE_STEP = 60;
-  const lanes: number[] = [];
-  for (let i = 1; i <= MAX_LANES; i++) {
-    lanes.push(-i * LANE_STEP);
-    lanes.push(i * LANE_STEP);
-  }
-
-  // Track which lanes are already used (by approximate Y region)
-  // Key: a bucket representing the horizontal span, Value: set of used lane offsets
-  const usedLanes = new Map<string, Set<number>>();
-
-  function spanKey(sx: number, tx: number): string {
-    // Bucket by 200px horizontal chunks to detect overlapping edges
-    const lo = Math.floor(Math.min(sx, tx) / 200);
-    const hi = Math.floor(Math.max(sx, tx) / 200);
-    return `${lo}-${hi}`;
-  }
-
-  // Sort: backward edges first, then by horizontal span (wider first)
-  // so wider spans get first pick of lanes
-  toReroute.sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === "backward" ? -1 : 1;
-    return Math.abs(b.sx - b.tx) - Math.abs(a.sx - a.tx);
-  });
-
-  for (const info of toReroute) {
-    const key = spanKey(info.sx, info.tx);
-    const used = usedLanes.get(key) ?? new Set();
-
-    // For backward edges, prefer routing to the side with more space
-    const edgeMidY = (info.sy + info.ty) / 2;
-    const preferBelow = edgeMidY < graphMidY;
-
-    // Try lanes in preference order
-    let bestLane = preferBelow ? LANE_STEP : -LANE_STEP;
-    const sortedLanes = [...lanes].sort((a, b) => {
-      // Prefer the direction with more space
-      const aPreferred = preferBelow ? (a > 0 ? 0 : 1) : (a < 0 ? 0 : 1);
-      const bPreferred = preferBelow ? (b > 0 ? 0 : 1) : (b < 0 ? 0 : 1);
-      if (aPreferred !== bPreferred) return aPreferred - bPreferred;
-      // Then prefer smaller magnitude (closer to nodes)
-      return Math.abs(a) - Math.abs(b);
-    });
-
-    for (const lane of sortedLanes) {
-      if (!used.has(lane)) {
-        bestLane = lane;
-        break;
-      }
-    }
-
-    used.add(bestLane);
-    usedLanes.set(key, used);
-    offsets.set(info.id, bestLane);
-  }
-
-  return offsets;
-}
-
-function pipelineEdgesToFlow(
-  edges: { id: string; from: string; to: string; condition?: string }[],
-  nodes?: PipelineNode[],
-  graphMidY?: number,
-  cachedPositions?: Record<string, { x: number; y: number }> | null,
-): Edge[] {
-  // Build node position map and bounding boxes
-  const nodeMap = new Map<string, { x: number; y: number }>();
-  const nodeRects: { x: number; y: number; w: number; h: number }[] = [];
-  const nodeIds: string[] = [];
-  if (nodes) {
-    for (const n of nodes) {
-      const pos = cachedPositions?.[n.id] ?? n.position;
-      nodeMap.set(n.id, pos);
-      nodeRects.push({ x: pos.x, y: pos.y, w: NODE_W, h: NODE_H });
-      nodeIds.push(n.id);
-    }
-  }
-
-  // Compute centralized route offsets for edges that need rerouting
-  const routeOffsets = computeRouteOffsets(edges, nodeMap, nodeRects, nodeIds, graphMidY ?? 0);
-
-  const flowEdges: Edge[] = edges.map((e) => {
-    return {
-      id: e.id,
-      source: e.from,
-      sourceHandle: "right",
-      target: e.to,
-      targetHandle: "left",
-      type: "conditional",
-      data: {
-        condition: e.condition,
-        graphMidY,
-        routeOffset: routeOffsets.get(e.id) ?? 0,
-      },
-    };
-  });
-
-  // Generate synthetic dashed edges for loop/parallel children
-  // Uses the closest pair of handles based on relative node positions
-  if (nodes) {
-    for (const node of nodes) {
-      if (nodeType(node.type).has_children && node.children?.length) {
-        const label = nodeType(node.type).repeats ? "each item \u21BB" : "branch \u2225";
-        const parentPos = nodeMap.get(node.id);
-        for (const cid of node.children) {
-          const childPos = nodeMap.get(cid);
-          // If child is to the left of parent, connect parent's left → child's right
-          const childIsLeft = parentPos && childPos && childPos.x + NODE_W < parentPos.x + NODE_W / 2;
-          flowEdges.push({
-            id: `_synth_${node.id}_${cid}`,
-            source: node.id,
-            sourceHandle: childIsLeft ? "left-out" : "right",
-            target: cid,
-            targetHandle: childIsLeft ? "right-in" : "left",
-            type: "conditional",
-            deletable: false,
-            selectable: false,
-            data: { synthetic: true, synthLabel: label, directPath: childIsLeft || false },
-          });
-        }
-      }
-    }
-  }
-
-  return flowEdges;
-}
+const nodeTypes: NodeTypes = { step: BaseNode };
+const edgeTypes: EdgeTypes = { link: ConditionalEdge };
 
 /** Room taken on each side of the canvas by the palette and the zoom buttons. */
 const TOOLS = 40;
 const DELETE_KEYS = ["Backspace", "Delete"];
+const PRO = { hideAttribution: true };
+/** A small pipeline keeps its real size instead of filling the window. */
+const FIT = { padding: 0.2, maxZoom: 1 };
+/** Over this number of steps, only those in view are drawn. */
+const MANY = 60;
+
+const problemOf = (from?: string | null, to?: string | null) => {
+  const pipeline = usePipelineStore.getState().currentPipeline;
+  return pipeline && from && to ? linkProblem(pipeline, from, to) : null;
+};
+const isValidConnection = (link: Connection | Edge) => !problemOf(link.source, link.target);
+
+/** Ids still selected once these changes are made. */
+function selectedAfter(changes: (NodeChange<StepNode> | EdgeChange<LinkEdge>)[], before: string[]): string[] | null {
+  const ids = new Set(before);
+  let changed = false;
+  for (const c of changes) {
+    if (c.type !== "select" || c.selected === ids.has(c.id)) continue;
+    changed = true;
+    if (c.selected) ids.add(c.id);
+    else ids.delete(c.id);
+  }
+  return changed ? [...ids] : null;
+}
 
 export default function Canvas() {
-  const currentPipeline = usePipelineStore((s) => s.currentPipeline);
-  const currentPipelinePath = usePipelineStore((s) => s.currentPipelinePath);
+  const pipelineNodes = usePipelineStore((s) => s.currentPipeline?.nodes);
+  const pipelineEdges = usePipelineStore((s) => s.currentPipeline?.edges);
+  const opened = usePipelineStore((s) => s.opened);
   const pipelineCount = usePipelineStore((s) => s.pipelines.length);
   const createPipeline = usePipelineStore((s) => s.createPipeline);
-  const addNode = usePipelineStore((s) => s.addNode);
+  const selectedNodeIds = usePipelineStore((s) => s.selectedNodeIds);
+  const selectedNodeId = usePipelineStore((s) => s.selectedNodeId);
+  const selectedEdgeId = usePipelineStore((s) => s.selectedEdgeId);
   const currentProject = useProjectStore((s) => s.currentProject);
-  const addPipelineEdge = usePipelineStore((s) => s.addEdge);
-  const updateNodePosition = usePipelineStore((s) => s.updateNodePosition);
-  const removeNode = usePipelineStore((s) => s.removeNode);
-  const removeEdge = usePipelineStore((s) => s.removeEdge);
-  const selectNode = usePipelineStore((s) => s.selectNode);
-  const selectEdge = usePipelineStore((s) => s.selectEdge);
-  const pushUndoSnapshot = usePipelineStore((s) => s.pushUndoSnapshot);
-  const updateAllNodePositions = usePipelineStore((s) => s.updateAllNodePositions);
-  const runState = useRunStore((s) => s.runState);
   const running = useRunStore((s) => s.running);
-  const openPanel = useUIStore((s) => s.openPanel);
   const inStudio = useUIStore((s) => s.page === "studio");
   const panelOpen = useUIStore((s) => s.panelOpen);
   const dockOpen = useUIStore((s) => s.dockOpen);
-  const selectedNodeId = usePipelineStore((s) => s.selectedNodeId);
-  const setZoomLevel = useUIStore((s) => s.setZoomLevel);
   const fitViewTrigger = useUIStore((s) => s.fitViewTrigger);
   const focusNodeId = useUIStore((s) => s.focusNodeId);
-  const clearFocusNode = useUIStore((s) => s.clearFocusNode);
-  const compactCanvas = useUIStore((s) => s.compactCanvas);
-  const toggleCompactCanvas = useUIStore((s) => s.toggleCompactCanvas);
 
-  const reactFlowWrapper = useRef<HTMLDivElement>(null);
-  const reactFlowInstance = useRef<ReactFlowInstance | null>(null);
+  const wrapper = useRef<HTMLDivElement>(null);
+  const flow = useRef<ReactFlowInstance<StepNode, LinkEdge> | null>(null);
+  const isPanning = useRef(false);
   const [minimapOverlap, setMinimapOverlap] = useState(false);
-  const hoveredNodeIdRef = useRef<string | null>(null);
-  const [hoveredNodeId, _setHoveredNodeId] = useState<string | null>(null);
-  const isPanningRef = useRef(false);
-  /** Track whether dim/highlight classes are currently applied to avoid no-op setNodes/setEdges */
-  const highlightAppliedRef = useRef(false);
+  const [connecting, setConnecting] = useState(false);
+  const [hovered, setHovered] = useState<string | null>(null);
+  /** Where the steps being dragged are. The pipeline only changes once they are dropped. */
+  const [dragged, setDragged] = useState<PositionMap | null>(null);
 
-  // Guarded setter: skip if value unchanged or panning
-  const setHoveredNodeId = useCallback((id: string | null) => {
-    if (id === hoveredNodeIdRef.current) return;
-    hoveredNodeIdRef.current = id;
-    _setHoveredNodeId(id);
+  // ── What is drawn ──
+  const lastNodes = useRef<StepNode[]>([]);
+  const lastLinks = useRef<Links>(undefined);
+  const baseNodes = useMemo(
+    () => (lastNodes.current = pipelineNodes && pipelineEdges ? buildNodes(pipelineNodes, pipelineEdges, lastNodes.current) : []),
+    [pipelineNodes, pipelineEdges],
+  );
+  const baseEdges = useMemo(
+    () => (lastLinks.current = pipelineNodes && pipelineEdges ? buildEdges(pipelineNodes, pipelineEdges, lastLinks.current) : undefined)?.drawn ?? [],
+    [pipelineNodes, pipelineEdges],
+  );
+  const lit = useMemo(
+    () => (hovered && pipelineNodes && pipelineEdges ? neighbours(pipelineNodes, pipelineEdges, hovered) : null),
+    [hovered, pipelineNodes, pipelineEdges],
+  );
+  const [decorateNodes] = useState(() => makeDecorator<StepNode>());
+  const [decorateEdges] = useState(() => makeDecorator<LinkEdge>());
+  const nodes = useMemo(() => {
+    const selected = new Set(selectedNodeIds);
+    return decorateNodes(baseNodes, ({ id }) => ({
+      ...(selected.has(id) && { selected: true }),
+      ...(lit?.nodes.has(id) && { className: "af-lit" }),
+      ...(dragged?.[id] && { position: dragged[id] }),
+    }));
+  }, [baseNodes, selectedNodeIds, lit, dragged, decorateNodes]);
+  const litLinks = useRef(new Map<LinkData, LinkData>());
+  const edges = useMemo(() => {
+    const data = new Map<LinkData, LinkData>();
+    const result = decorateEdges(baseEdges, (e) => {
+      if (!lit?.links.has(e.id)) return e.id === selectedEdgeId ? { selected: true } : {};
+      const bright = litLinks.current.get(e.data!) ?? { ...e.data!, lit: true };
+      data.set(e.data!, bright);
+      return { ...(e.id === selectedEdgeId && { selected: true }), className: cn(e.className, "af-lit"), data: bright };
+    });
+    litLinks.current = data;
+    return result;
+  }, [baseEdges, selectedEdgeId, lit, decorateEdges]);
+
+  // ── What the user does ──
+  const onNodesChange = useCallback((changes: NodeChange<StepNode>[]) => {
+    const store = usePipelineStore.getState();
+    const selected = selectedAfter(changes, store.selectedNodeIds);
+    if (selected) store.select(selected, selected.length ? null : store.selectedEdgeId);
+    const moves = changes.filter((c) => c.type === "position");
+    if (!moves.length) return;
+    const positions = Object.fromEntries(moves.flatMap((c) => (c.position ? [[c.id, c.position]] : [])));
+    if (moves.some((c) => c.dragging)) return setDragged((before) => ({ ...before, ...positions }));
+    // Dropped, or moved with the arrows
+    setDragged(null);
+    store.moveNodes(positions);
   }, []);
 
-  // Check overlap only when movement stops — CSS transition handles the visual smoothing
-  const checkMinimapOverlap = useCallback(() => {
-    const instance = reactFlowInstance.current;
-    const wrapper = reactFlowWrapper.current;
-    if (!instance || !wrapper || !currentPipeline) return;
+  const onEdgesChange = useCallback((changes: EdgeChange<LinkEdge>[]) => {
+    const store = usePipelineStore.getState();
+    const selected = selectedAfter(changes, store.selectedEdgeId ? [store.selectedEdgeId] : []);
+    if (selected) store.select(store.selectedNodeIds, selected.length === 1 ? selected[0] : null);
+  }, []);
 
-    const minimapEl = wrapper.querySelector(".react-flow__minimap");
-    if (!minimapEl) return;
+  const onDelete = useCallback(({ nodes, edges }: { nodes: Node[]; edges: Edge[] }) => {
+    usePipelineStore.getState().removeItems(nodes.map((n) => n.id), edges.map((e) => e.id));
+  }, []);
 
-    const mmRect = minimapEl.getBoundingClientRect();
+  const onConnect = useCallback(({ source, target }: Connection) => {
+    const { currentPipeline, addEdge } = usePipelineStore.getState();
+    if (!currentPipeline) return;
+    // A link that goes back only makes sense to try again: a cycle without a condition cannot run
+    const back = goesBack(currentPipeline, source, target);
+    addEdge(source, target, back ? "failure" : undefined);
+    if (back) useUIStore.getState().addToast("This link goes back: it will try again from there after a failure.", "info");
+  }, []);
 
-    const overlaps = currentPipeline.nodes.some((node) => {
-      const screenPos = instance.flowToScreenPosition(node.position);
-      return (
-        screenPos.x + NODE_W > mmRect.left &&
-        screenPos.x < mmRect.right &&
-        screenPos.y + NODE_H > mmRect.top &&
-        screenPos.y < mmRect.bottom
-      );
-    });
-
-    // Only update state when value actually changes to avoid unnecessary re-renders
-    setMinimapOverlap((prev) => prev === overlaps ? prev : overlaps);
-  }, [currentPipeline]);
-
-  // Track which pipeline path we've already auto-laid out
-  const autoLaidOutRef = useRef<string | null>(null);
-
-  // Load cached layout for this pipeline (user-local positions override JSON defaults)
-  const cachedPositions = useMemo(
-    () => currentPipelinePath ? getCachedLayout(currentPipelinePath) : null,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentPipelinePath],
-  );
-
-  const childParentMap = useMemo(
-    () => (currentPipeline ? buildChildParentMap(currentPipeline.nodes, cachedPositions) : new Map()),
-    [currentPipeline?.nodes, cachedPositions],
-  );
-
-  const connectionSets = useMemo(
-    () => (currentPipeline ? buildConnectionSets(currentPipeline.nodes, currentPipeline.edges) : { incoming: new Set<string>(), outgoing: new Set<string>() }),
-    [currentPipeline?.nodes, currentPipeline?.edges],
-  );
-
-  // Cached parent↔child maps for hover highlight (only depends on pipeline nodes, not hoveredNodeId)
-  const { hoverParentToChildren, hoverChildToParent } = useMemo(() => {
-    if (!currentPipeline) return { hoverParentToChildren: new Map<string, string[]>(), hoverChildToParent: new Map<string, string>() };
-    const hoverParentToChildren = new Map<string, string[]>();
-    const hoverChildToParent = new Map<string, string>();
-    for (const node of currentPipeline.nodes) {
-      if (nodeType(node.type).has_children && node.children?.length) {
-        hoverParentToChildren.set(node.id, node.children);
-        for (const cid of node.children) {
-          hoverChildToParent.set(cid, node.id);
-        }
-      }
-    }
-    return { hoverParentToChildren, hoverChildToParent };
-  }, [currentPipeline?.nodes]);
-
-  const initialNodes = useMemo(
-    () => (currentPipeline ? pipelineNodesToFlow(currentPipeline.nodes, undefined, undefined, cachedPositions, undefined, childParentMap, connectionSets, compactCanvas) : []),
-    [currentPipeline?.nodes, cachedPositions, childParentMap, connectionSets, compactCanvas],
-  );
-
-  const graphMidY = useMemo(
-    () => (currentPipeline ? computeGraphMidY(currentPipeline.nodes, cachedPositions) : 0),
-    [currentPipeline?.nodes, cachedPositions],
-  );
-
-  const initialEdges = useMemo(
-    () => (currentPipeline ? pipelineEdgesToFlow(currentPipeline.edges, currentPipeline.nodes, graphMidY, cachedPositions) : []),
-    [currentPipeline?.edges, currentPipeline?.nodes, graphMidY, cachedPositions],
-  );
-
-  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
-
-  // Sync pipeline structure to local state (only when nodes change, NOT on run status).
-  // Use positions from pipeline nodes directly (correct after undo/redo),
-  // falling back to cached positions only on initial pipeline load.
-  useEffect(() => {
-    const cached = currentPipelinePath ? getCachedLayout(currentPipelinePath) : null;
-    setNodes(currentPipeline ? pipelineNodesToFlow(currentPipeline.nodes, undefined, undefined, cached, undefined, childParentMap, connectionSets, compactCanvas) : []);
-  }, [currentPipeline?.nodes, currentPipelinePath, setNodes, childParentMap, connectionSets, compactCanvas]);
-
-  // Update run status/cost/duration in-place (avoids full node rebuild on every run-update)
-  // Only apply results when the run belongs to the currently open pipeline
-  const runBelongsToPipeline =
-    runState != null &&
-    currentPipeline != null &&
-    runState.pipeline_name === currentPipeline.name;
-  useEffect(() => {
-    setNodes((prev) =>
-      prev.map((node) => {
-        const d = node.data as unknown as FlowNodeData;
-        const result = runBelongsToPipeline ? runState?.node_results[node.id] : undefined;
-        const newStatus = result?.status;
-        const newCost = result?.cost_usd ?? undefined;
-        const newDur = result?.started_at && result?.finished_at
-          ? (formatDuration(result.started_at, result.finished_at) || undefined)
-          : undefined;
-        if (d.runStatus === newStatus && d.costUsd === newCost && d.durationStr === newDur) {
-          return node; // no change — keep same reference
-        }
-        return {
-          ...node,
-          data: { ...d, runStatus: newStatus, costUsd: newCost, durationStr: newDur },
-        };
-      }),
-    );
-  }, [runState, runBelongsToPipeline, setNodes]);
-
-  useEffect(() => {
-    setEdges(currentPipeline ? pipelineEdgesToFlow(currentPipeline.edges, currentPipeline.nodes, graphMidY, cachedPositions) : []);
-  }, [currentPipeline?.edges, currentPipeline?.nodes, graphMidY, cachedPositions, setEdges]);
-
-  // Hover highlight: compute which nodes and edges should stay bright
-  const highlightSets = useMemo(() => {
-    if (!hoveredNodeId || !currentPipeline) return null;
-
-    const highlightedNodes = new Set<string>();
-    const highlightedEdges = new Set<string>();
-
-    highlightedNodes.add(hoveredNodeId);
-
-    // If hovered node is a parent → highlight all its children
-    const children = hoverParentToChildren.get(hoveredNodeId);
-    if (children) {
-      for (const cid of children) highlightedNodes.add(cid);
-    }
-
-    // If hovered node is a child → highlight its parent and all siblings
-    const parentId = hoverChildToParent.get(hoveredNodeId);
-    if (parentId) {
-      highlightedNodes.add(parentId);
-      const siblings = hoverParentToChildren.get(parentId);
-      if (siblings) {
-        for (const sib of siblings) highlightedNodes.add(sib);
-      }
-    }
-
-    // Also highlight directly connected nodes via explicit edges
-    for (const e of currentPipeline.edges) {
-      if (highlightedNodes.has(e.from) && highlightedNodes.has(e.to)) {
-        highlightedEdges.add(e.id);
-      } else if (e.from === hoveredNodeId || e.to === hoveredNodeId) {
-        highlightedNodes.add(e.from);
-        highlightedNodes.add(e.to);
-        highlightedEdges.add(e.id);
-      }
-    }
-
-    // Highlight synthetic edges between highlighted nodes
-    for (const [parentId, childIds] of hoverParentToChildren) {
-      if (highlightedNodes.has(parentId)) {
-        for (const cid of childIds) {
-          if (highlightedNodes.has(cid)) {
-            highlightedEdges.add(`_synth_${parentId}_${cid}`);
-          }
-        }
-      }
-    }
-
-    return { nodes: highlightedNodes, edges: highlightedEdges };
-  }, [hoveredNodeId, currentPipeline, hoverParentToChildren, hoverChildToParent]);
-
-  // Apply dim/highlight classes to React Flow nodes and edges
-  useEffect(() => {
-    if (!highlightSets) {
-      // No hover — only clean up if we previously applied highlights
-      if (!highlightAppliedRef.current) return;
-      highlightAppliedRef.current = false;
-
-      setNodes((nds) => nds.map((n) => {
-        if (!n.className) return n;
-        return { ...n, className: undefined };
-      }));
-      setEdges((eds) => eds.map((e) => {
-        const d = e.data as Record<string, unknown> | undefined;
-        if (!e.className && !d?.dimmed) return e;
-        return { ...e, className: undefined, data: { ...d, dimmed: false } };
-      }));
-      return;
-    }
-
-    highlightAppliedRef.current = true;
-    setNodes((nds) => nds.map((n) => {
-      const cls = highlightSets.nodes.has(n.id) ? "af-highlighted" : "af-dimmed";
-      if (n.className === cls) return n;
-      return { ...n, className: cls };
-    }));
-    setEdges((eds) => eds.map((e) => {
-      const isHighlighted = highlightSets.edges.has(e.id);
-      const isSynth = e.id.startsWith("_synth_");
-      const cls = isHighlighted ? "af-highlighted" : isSynth ? "af-dimmed-hidden" : "af-dimmed";
-      if (e.className === cls) return e;
-      return {
-        ...e,
-        className: cls,
-        data: { ...(e.data as Record<string, unknown>), dimmed: !isHighlighted },
-      };
-    }));
-  }, [highlightSets, setNodes, setEdges]);
-
-  // Respond to fitView triggers (e.g., Space key)
-  useEffect(() => {
-    if (fitViewTrigger > 0) {
-      reactFlowInstance.current?.fitView({ padding: 0.2, duration: 300 });
-    }
-  }, [fitViewTrigger]);
-
-  // Focus on a specific node when requested (e.g., from validation toast click)
-  useEffect(() => {
-    if (!focusNodeId || !currentPipeline) return;
-    const instance = reactFlowInstance.current;
-    if (!instance) return;
-
-    // Select the node and open its config
-    selectNode(focusNodeId);
-    openPanel("nodeConfig");
-
-    // Zoom to the node
-    const node = currentPipeline.nodes.find((n) => n.id === focusNodeId);
-    if (node) {
-      const cachedPos = currentPipelinePath ? getCachedLayout(currentPipelinePath)?.[focusNodeId] : null;
-      const pos = cachedPos ?? node.position;
-      instance.setCenter(pos.x + 100, pos.y + 40, { zoom: 1.2, duration: 400 });
-    }
-
-    clearFocusNode();
-  }, [focusNodeId, currentPipeline, currentPipelinePath, selectNode, openPanel, clearFocusNode]);
-
-  // Auto-layout when a pipeline is first opened (no cached layout)
-  useEffect(() => {
-    if (
-      !currentPipeline ||
-      !currentPipelinePath ||
-      currentPipeline.nodes.length === 0 ||
-      autoLaidOutRef.current === currentPipelinePath
-    ) return;
-
-    autoLaidOutRef.current = currentPipelinePath;
-
-    const cached = getCachedLayout(currentPipelinePath);
-    if (cached) return; // user already has a saved layout
-
-    let cancelled = false;
-    computeLayoutAsync(currentPipeline.nodes, currentPipeline.edges)
-      .then((positions) => {
-        if (cancelled) return;
-        updateAllNodePositions(positions, false);
-        saveCachedLayout(currentPipelinePath, positions);
-        setTimeout(() => reactFlowInstance.current?.fitView({ padding: 0.2, duration: 300 }), 50);
-      })
-      .catch((e) => {
-        if (!cancelled) console.warn("[AutoLayout] Failed to compute layout:", e);
-      });
-    return () => { cancelled = true; };
-  }, [currentPipeline, currentPipelinePath, updateAllNodePositions]);
-
-  const onConnect = useCallback(
-    (params: Connection) => {
-      const pipeline = usePipelineStore.getState().currentPipeline;
-      if (!pipeline) return;
-      // A link that goes back only makes sense to try again: a cycle without a condition cannot run
-      const condition = goesBack(pipeline, params.source, params.target) ? "failure" : undefined;
-      setEdges((eds) => addEdge({ ...params, type: "conditional", data: { condition } }, eds));
-      addPipelineEdge(params.source, params.target, condition);
-      if (condition) {
-        useUIStore.getState().addToast("This link goes back: it will try again from there after a failure.", "info");
-      }
-    },
-    [setEdges, addPipelineEdge],
-  );
-
-  const problemOf = (from?: string | null, to?: string | null) => {
-    const pipeline = usePipelineStore.getState().currentPipeline;
-    return pipeline && from && to ? linkProblem(pipeline, from, to) : null;
-  };
-  const isValidConnection = useCallback((link: Connection | Edge) => !problemOf(link.source, link.target), []);
   const onConnectEnd: OnConnectEnd = useCallback((_event, { isValid, fromHandle, toNode }) => {
+    setConnecting(false);
     if (isValid !== false || !fromHandle || !toNode) return;
     const [from, to] = fromHandle.type === "source" ? [fromHandle.nodeId, toNode.id] : [toNode.id, fromHandle.nodeId];
     const problem = problemOf(from, to);
     if (problem) useUIStore.getState().addToast(problem, "warning");
   }, []);
 
+  const onConnectStart = useCallback(() => setConnecting(true), []);
+
+  const openNode = useCallback((id: string) => {
+    usePipelineStore.getState().selectNode(id);
+    useUIStore.getState().openPanel("nodeConfig");
+  }, []);
+  const openEdge = useCallback((id: string) => {
+    usePipelineStore.getState().selectEdge(id);
+    useUIStore.getState().openPanel("edgeConfig");
+  }, []);
+  const onNodeClick = useCallback(
+    // With a key held, the click adds to the selection or removes from it
+    (e: MouseEvent, node: Node) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey) openNode(node.id); },
+    [openNode],
+  );
+  const onEdgeClick = useCallback((_e: MouseEvent, edge: Edge) => { if (!edge.id.startsWith("_synth_")) openEdge(edge.id); }, [openEdge]);
+  const onPaneClick = useCallback(() => usePipelineStore.getState().select([]), []);
+
+  // Enter opens what has the focus
+  const onKeyDown = (e: KeyboardEvent) => {
+    const id = e.target instanceof Element && e.target.getAttribute("data-id");
+    if (e.key !== "Enter" || !id) return;
+    if (pipelineNodes?.some((n) => n.id === id)) openNode(id);
+    else if (pipelineEdges?.some((edge) => edge.id === id)) openEdge(id);
+  };
+
+  const onNodeMouseEnter = useCallback((_e: MouseEvent, node: Node) => { if (!isPanning.current) setHovered(node.id); }, []);
+  const onNodeMouseLeave = useCallback(() => setHovered(null), []);
+
+  const onDragOver = useCallback((e: DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+  }, []);
+  const onDrop = useCallback((e: DragEvent) => {
+    e.preventDefault();
+    const type = e.dataTransfer.getData("application/agentflow-node");
+    if (!isKnownType(type) || !flow.current) return;
+    usePipelineStore.getState().addNode(type, flow.current.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+  }, []);
+
+  /** In the middle of what is shown, or under the steps that are already there. */
+  const addInView = useCallback((type: string) => {
+    const area = wrapper.current?.getBoundingClientRect();
+    if (!flow.current || !area) return;
+    const { x, y } = flow.current.screenToFlowPosition({ x: area.x + area.width / 2, y: area.y + area.height / 2 });
+    const at = { x: Math.round(x - NODE_W / 2), y: Math.round(y - NODE_H / 2) };
+    const { currentPipeline, addNode } = usePipelineStore.getState();
+    while (currentPipeline?.nodes.some((n) => Math.abs(n.position.x - at.x) < NODE_W && Math.abs(n.position.y - at.y) < NODE_H)) {
+      at.y += NODE_H + 24;
+    }
+    addNode(type, at);
+  }, []);
+
+  // ── What is shown ──
+  const fit = useCallback((duration = 300) => void flow.current?.fitView({ ...FIT, duration }), []);
+
+  // Checked only when a movement ends
+  const checkMinimapOverlap = useCallback(() => {
+    const map = wrapper.current?.querySelector(".react-flow__minimap")?.getBoundingClientRect();
+    if (!flow.current || !map) return;
+    const [a, b] = [flow.current.screenToFlowPosition({ x: map.left, y: map.top }), flow.current.screenToFlowPosition({ x: map.right, y: map.bottom })];
+    setMinimapOverlap(
+      !!usePipelineStore.getState().currentPipeline?.nodes.some(
+        ({ position: { x, y } }) => x + NODE_W > a.x && x < b.x && y + NODE_H > a.y && y < b.y,
+      ),
+    );
+  }, []);
+
+  const onInit = useCallback((instance: ReactFlowInstance<StepNode, LinkEdge>) => {
+    flow.current = instance;
+    checkMinimapOverlap();
+  }, [checkMinimapOverlap]);
+  const onMoveStart = useCallback(() => {
+    isPanning.current = true;
+    setHovered(null);
+  }, []);
+  const onMoveEnd = useCallback((_e: unknown, { zoom }: Viewport) => {
+    isPanning.current = false;
+    checkMinimapOverlap();
+    const { zoomLevel, setZoomLevel } = useUIStore.getState();
+    if (Math.abs(zoom - zoomLevel) > 0.01) setZoomLevel(zoom);
+  }, [checkMinimapOverlap]);
+
+  useEffect(() => {
+    if (fitViewTrigger > 0) fit();
+  }, [fitViewTrigger, fit]);
+
+  // A pipeline has just been opened: arrange it if the user never did, then show it whole
+  useEffect(() => {
+    const { currentPipeline, currentPipelinePath, moveNodes } = usePipelineStore.getState();
+    if (!currentPipeline || !currentPipelinePath) return;
+    if (!currentPipeline.nodes.length || getCachedLayout(currentPipelinePath)) return fit(0);
+    let cancelled = false;
+    let frame = 0;
+    computeLayoutAsync(currentPipeline.nodes, currentPipeline.edges)
+      .then((positions) => {
+        if (cancelled) return;
+        moveNodes(positions, true);
+        frame = requestAnimationFrame(() => fit());
+      })
+      .catch((e) => { if (!cancelled) logError(`The steps could not be arranged: ${e}`, "Canvas"); });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [opened, fit]);
+
+  const arrange = useCallback(async () => {
+    const { currentPipeline, moveNodes } = usePipelineStore.getState();
+    if (!currentPipeline?.nodes.length) return;
+    try {
+      moveNodes(await computeLayoutAsync(currentPipeline.nodes, currentPipeline.edges));
+      requestAnimationFrame(() => fit());
+    } catch (e) {
+      logError(`The steps could not be arranged: ${e}`, "Canvas");
+      addToast("The steps could not be arranged");
+    }
+  }, [fit]);
+
+  // Go to a step when asked, for instance from a message
+  useEffect(() => {
+    const node = focusNodeId && usePipelineStore.getState().currentPipeline?.nodes.find((n) => n.id === focusNodeId);
+    if (!node || !flow.current) return;
+    openNode(node.id);
+    void flow.current.setCenter(node.position.x + NODE_W / 2, node.position.y + NODE_H / 2, { zoom: 1.2, duration: 400 });
+    useUIStore.getState().clearFocusNode();
+  }, [focusNodeId, openNode]);
+
   // A panel that opens takes room from the canvas: keep the selected step in view
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const [flow, area] = [reactFlowInstance.current, reactFlowWrapper.current?.getBoundingClientRect()];
-      const step = selectedNodeId && reactFlowWrapper.current?.querySelector(`[data-id="${CSS.escape(selectedNodeId)}"]`)?.getBoundingClientRect();
-      if (!flow || !area || !step) return;
-      const dx = shiftIntoView(step.left, step.right, area.left + TOOLS, area.right - TOOLS);
-      const dy = shiftIntoView(step.top, step.bottom, area.top, area.bottom);
-      if (!dx && !dy) return;
-      const view = flow.getViewport();
-      void flow.setViewport({ ...view, x: view.x + dx, y: view.y + dy }, { duration: 200 });
+      const area = wrapper.current?.getBoundingClientRect();
+      const step = selectedNodeId && usePipelineStore.getState().currentPipeline?.nodes.find((n) => n.id === selectedNodeId);
+      if (!flow.current || !area || !step) return;
+      const view = flow.current.getViewport();
+      const { x, y } = flow.current.flowToScreenPosition(step.position);
+      const dx = shiftIntoView(x, x + NODE_W * view.zoom, area.left + TOOLS, area.right - TOOLS);
+      const dy = shiftIntoView(y, y + NODE_H * view.zoom, area.top, area.bottom);
+      if (dx || dy) void flow.current.setViewport({ ...view, x: view.x + dx, y: view.y + dy }, { duration: 200 });
     });
     return () => cancelAnimationFrame(frame);
   }, [selectedNodeId, panelOpen, dockOpen]);
 
-  const onNodeDragStart = useCallback(() => {
-    pushUndoSnapshot();
-  }, [pushUndoSnapshot]);
-
-  const onNodeDragStop = useCallback(
-    (_event: React.MouseEvent, node: Node) => {
-      const pos = {
-        x: Math.round(node.position.x),
-        y: Math.round(node.position.y),
-      };
-      updateNodePosition(node.id, pos);
-      if (currentPipelinePath) {
-        updateCachedNodePosition(currentPipelinePath, node.id, pos);
-      }
-    },
-    [updateNodePosition, currentPipelinePath],
+  // The same elements each time: they have nothing to do when a step moves
+  const tools = useMemo(
+    () => (
+      <>
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
+        <Controls position="bottom-right" fitViewOptions={FIT} />
+        <MiniMap
+          className={cn("transition-opacity duration-150 hover:!opacity-100", minimapOverlap && "!opacity-25")}
+          position="top-right"
+          pannable
+          zoomable
+        />
+      </>
+    ),
+    [minimapOverlap],
   );
 
-  const onNodeClick = useCallback(
-    (_event: React.MouseEvent, node: Node) => {
-      selectNode(node.id);
-      openPanel("nodeConfig");
-    },
-    [selectNode, openPanel],
-  );
-
-  const onEdgeClick = useCallback(
-    (_event: React.MouseEvent, edge: Edge) => {
-      selectEdge(edge.id);
-      openPanel("edgeConfig");
-    },
-    [selectEdge, openPanel],
-  );
-
-  const onPaneClick = useCallback(() => {
-    selectNode(null);
-    selectEdge(null);
-  }, [selectNode, selectEdge]);
-
-  const onNodesDelete = useCallback(
-    (deleted: Node[]) => {
-      deleted.forEach((n) => removeNode(n.id));
-    },
-    [removeNode],
-  );
-
-  const onEdgesDelete = useCallback(
-    (deleted: Edge[]) => {
-      deleted
-        .filter((e) => !e.id.startsWith("_synth_")) // synthetic edges are not deletable
-        .forEach((e) => removeEdge(e.id));
-    },
-    [removeEdge],
-  );
-
-  const onNodeMouseEnter = useCallback((_event: React.MouseEvent, node: Node) => {
-    if (!isPanningRef.current) setHoveredNodeId(node.id);
-  }, [setHoveredNodeId]);
-
-  const onNodeMouseLeave = useCallback(() => {
-    if (!isPanningRef.current) setHoveredNodeId(null);
-  }, [setHoveredNodeId]);
-
-  // Drop handler for node palette
-  const onDragOver = useCallback((event: DragEvent) => {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-  }, []);
-
-  const onDrop = useCallback(
-    (event: DragEvent) => {
-      event.preventDefault();
-      const type = event.dataTransfer.getData("application/agentflow-node");
-      if (!isKnownType(type) || !currentPipeline) return;
-
-      // Convert screen coordinates to flow coordinates (accounts for zoom/pan)
-      const position = reactFlowInstance.current
-        ? reactFlowInstance.current.screenToFlowPosition({
-            x: event.clientX,
-            y: event.clientY,
-          })
-        : { x: event.clientX, y: event.clientY };
-
-      addNode(type, position);
-    },
-    [addNode, currentPipeline],
-  );
-
-  const handleAutoLayout = useCallback(async () => {
-    if (!currentPipeline || currentPipeline.nodes.length === 0) return;
-    pushUndoSnapshot();
-    try {
-      const positions = await computeLayoutAsync(currentPipeline.nodes, currentPipeline.edges);
-      updateAllNodePositions(positions);
-      if (currentPipelinePath) {
-        saveCachedLayout(currentPipelinePath, positions);
-      }
-      setTimeout(() => reactFlowInstance.current?.fitView({ padding: 0.2, duration: 300 }), 50);
-    } catch (e) {
-      console.warn("[AutoLayout] Failed:", e);
-    }
-  }, [currentPipeline, currentPipelinePath, updateAllNodePositions, pushUndoSnapshot]);
-
-  if (!currentPipeline) {
+  if (!pipelineNodes) {
     const handleCreateSample = () => {
       if (!currentProject) return;
       import("../../data/templates").then(({ TEMPLATES }) => {
@@ -827,12 +354,9 @@ export default function Canvas() {
           nodes={[]}
           edges={[]}
           fitView
-          minZoom={0.25}
-          maxZoom={2.5}
           proOptions={{ hideAttribution: true }}
         >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
-          <Controls position="bottom-left" />
+          <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
         </ReactFlow>
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="flex flex-col items-center text-center">
@@ -865,57 +389,45 @@ export default function Canvas() {
   }
 
   return (
-    <div className="af-canvas relative h-full w-full" ref={reactFlowWrapper}>
+    <div className="af-canvas relative h-full w-full" ref={wrapper} onKeyDown={onKeyDown}>
+      <LinkArrows />
       <ReactFlow
+        className={cn(lit && !connecting && "af-focus", connecting && "connecting-mode")}
         nodes={nodes}
         edges={edges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        onlyRenderVisibleElements={nodes.length > MANY}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
+        onDelete={onDelete}
         onConnect={onConnect}
+        onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}
         isValidConnection={isValidConnection}
-        onNodeDragStart={onNodeDragStart}
-        onNodeDragStop={onNodeDragStop}
         onNodeClick={onNodeClick}
-        onPaneClick={onPaneClick}
         onEdgeClick={onEdgeClick}
-        onNodesDelete={onNodesDelete}
-        onEdgesDelete={onEdgesDelete}
+        onPaneClick={onPaneClick}
         onNodeMouseEnter={onNodeMouseEnter}
         onNodeMouseLeave={onNodeMouseLeave}
         onDragOver={onDragOver}
         onDrop={onDrop}
-        onInit={(instance) => { reactFlowInstance.current = instance; checkMinimapOverlap(); }}
-        onMoveStart={() => { isPanningRef.current = true; setHoveredNodeId(null); }}
-        onMoveEnd={(_event: unknown, viewport: Viewport) => { isPanningRef.current = false; checkMinimapOverlap(); if (Math.abs(viewport.zoom - useUIStore.getState().zoomLevel) > 0.01) setZoomLevel(viewport.zoom); }}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
+        onInit={onInit}
+        onMoveStart={onMoveStart}
+        onMoveEnd={onMoveEnd}
         nodesDraggable={!running}
         nodesConnectable={!running}
         fitView
-        minZoom={0.25}
+        fitViewOptions={FIT}
+        minZoom={0.1}
         maxZoom={2.5}
         zoomOnDoubleClick={false}
         deleteKeyCode={inStudio ? DELETE_KEYS : null}
-        proOptions={{ hideAttribution: true }}
-        defaultEdgeOptions={{
-          type: "conditional",
-        }}
+        proOptions={PRO}
       >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
-        <Controls position="bottom-right">
-          <ControlButton onClick={toggleCompactCanvas} title={compactCanvas ? "Expand nodes" : "Compact nodes"}>
-            {compactCanvas ? <Maximize2 /> : <Minimize2 />}
-          </ControlButton>
-        </Controls>
-        <MiniMap
-          className={cn("transition-opacity duration-300 hover:!opacity-100", minimapOverlap && "!opacity-25")}
-          position="top-right"
-          pannable
-          zoomable
-        />
+        {tools}
       </ReactFlow>
-      <NodePalette onAutoLayout={handleAutoLayout} />
+      <NodePalette onAdd={addInView} onAutoLayout={arrange} />
     </div>
   );
 }

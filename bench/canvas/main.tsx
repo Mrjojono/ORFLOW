@@ -5,6 +5,7 @@ import Canvas from "../../src/components/canvas/Canvas";
 import { computeLayout } from "../../src/lib/autoLayout";
 import { usePipelineStore } from "../../src/stores/pipelineStore";
 import { useRunStore } from "../../src/stores/runStore";
+import { useUIStore } from "../../src/stores/uiStore";
 import type { Pipeline } from "../../src/types/pipeline";
 import "../../src/styles/globals.css";
 
@@ -71,7 +72,13 @@ async function run(n: number) {
   while (document.querySelectorAll(".react-flow__node").length === 0) await frame();
   await frames(2);
   const open = Math.round(performance.now() - start);
-  await frames(30);
+  // Only steps in view are drawn: measure with the whole pipeline on screen, the worst case
+  useUIStore.getState().triggerFitView();
+  await frames(40);
+  const shown = document.querySelectorAll(".react-flow__node").length;
+  const links = document.querySelectorAll(".react-flow__edge").length;
+  if (shown < n * 0.9 || links < pipeline.edges.length * 0.9) throw new Error(`only ${shown} steps and ${links} links are drawn`);
+  const dom = document.querySelectorAll("*").length;
 
   useRunStore.setState({
     running: true,
@@ -103,7 +110,7 @@ async function run(n: number) {
   mouse(window, "mouseup", x + 200, y + 200);
   if (node.style.transform === before) throw new Error("the node did not move, drag timing is meaningless");
 
-  return { nodes: n, open, status, drag, pan, dom: document.querySelectorAll("*").length };
+  return { nodes: n, shown, open, status, drag, pan, dom };
 }
 
 run(Number(new URLSearchParams(location.search).get("n")))

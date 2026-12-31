@@ -42,7 +42,7 @@ export function computeLayoutAsync(
 
     w.addEventListener("message", handler);
     w.postMessage({
-      nodes: nodes.map((n) => ({ id: n.id })),
+      nodes: nodes.map((n) => ({ id: n.id, children: n.children })),
       edges: edges.map((e) => ({ from: e.from, to: e.to })),
     });
   });

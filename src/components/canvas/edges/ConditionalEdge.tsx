@@ -1,245 +1,101 @@
 import { memo } from "react";
-import {
-  BaseEdge,
-  EdgeLabelRenderer,
-  getBezierPath,
-  useStore,
-  type EdgeProps,
-} from "@xyflow/react";
+import { BaseEdge, EdgeLabelRenderer, getBezierPath, useStore, type Edge, type EdgeProps } from "@xyflow/react";
+import { useNodeResult } from "../../../hooks/useNodeResult";
+import type { LinkData } from "../../../lib/canvasGraph";
 import { useSettingsStore } from "../../../stores/settingsStore";
+import { FAR } from "../nodes/BaseNode";
 
-export interface NodeRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+type Path = [path: string, labelX: number, labelY: number];
+
+/** A loop back to an earlier step, above or below the others. */
+function backPath(sx: number, sy: number, tx: number, ty: number, offset: number): Path {
+  const reach = Math.max(50, Math.abs(sx - tx) * 0.3);
+  const height = Math.max(80, Math.abs(sy - ty) * 0.5 + 60) + Math.abs(offset);
+  const arc = offset > 0 ? Math.max(sy, ty) + height : Math.min(sy, ty) - height;
+  const middle = (sx + tx) / 2;
+  return [
+    `M ${sx},${sy} C ${sx + reach},${sy} ${sx + reach},${arc} ${middle},${arc} C ${tx - reach},${arc} ${tx - reach},${ty} ${tx},${ty}`,
+    middle,
+    arc,
+  ];
 }
 
-export interface ConditionalEdgeData {
-  condition?: string;
-  synthetic?: boolean;
-  synthLabel?: string;
-  graphMidY?: number;
-  nodeRects?: NodeRect[];
-  /**
-   * Pre-computed routing offset from central lane assignment.
-   * Negative = route above, positive = route below, 0 = default bezier.
-   */
-  routeOffset?: number;
-  /** When true, always draw a direct bezier — skip backward edge detection */
-  directPath?: boolean;
-  dimmed?: boolean;
-  [key: string]: unknown;
+/** Forward, but around the steps that are in the way. */
+function aroundPath(sx: number, sy: number, tx: number, ty: number, offset: number): Path {
+  const [x, y] = [(sx + tx) / 2, (sy + ty) / 2 + offset];
+  // Never past the middle: between close steps the line would loop
+  const spread = Math.min(Math.max(60, Math.abs(tx - sx) * 0.25), Math.abs(tx - sx) / 2);
+  return [`M ${sx},${sy} C ${sx + spread},${sy} ${x},${y} ${x},${y} S ${tx - spread},${ty} ${tx},${ty}`, x, y];
 }
 
-/**
- * Build a looping path for backward edges (source is to the right of target).
- * Uses the routeOffset to determine direction and magnitude of the arc.
- */
-function getBackwardEdgePath(
-  sourceX: number,
-  sourceY: number,
-  targetX: number,
-  targetY: number,
-  routeOffset: number,
-): [string, number, number] {
-  const dx = Math.abs(sourceX - targetX);
-  const dy = Math.abs(sourceY - targetY);
-  const offset = Math.max(50, dx * 0.3);
-  const baseLoopHeight = Math.max(80, dy * 0.5 + 60);
+const FRIENDLY: Record<string, string> = { success: "If successful", failure: "If failed", always: "Always" };
 
-  const midX = (sourceX + targetX) / 2;
-  const magnitude = Math.abs(routeOffset);
-  const loopHeight = baseLoopHeight + magnitude;
-
-  let arcY: number;
-  if (routeOffset > 0) {
-    // Route below
-    arcY = Math.max(sourceY, targetY) + loopHeight;
-  } else {
-    // Route above (default)
-    arcY = Math.min(sourceY, targetY) - loopHeight;
-  }
-
-  const path = [
-    `M ${sourceX},${sourceY}`,
-    `C ${sourceX + offset},${sourceY}`,
-    `  ${sourceX + offset},${arcY}`,
-    `  ${midX},${arcY}`,
-    `C ${targetX - offset},${arcY}`,
-    `  ${targetX - offset},${targetY}`,
-    `  ${targetX},${targetY}`,
-  ].join(" ");
-
-  return [path, midX, arcY];
+/** The arrows, shared by all links. */
+export function LinkArrows() {
+  return (
+    <svg className="pointer-events-none absolute size-0" aria-hidden>
+      <defs>
+        {[["", "var(--edge)"], ["-failure", "var(--edge-failure)"], ["-selected", "var(--ring)"]].map(([name, color]) => (
+          <marker key={name} id={`af-arrow${name}`} markerWidth="16" markerHeight="16" viewBox="-10 -10 20 20" orient="auto-start-reverse" markerUnits="strokeWidth" refX="0" refY="0">
+            <polyline style={{ stroke: color, fill: color }} strokeLinecap="round" strokeLinejoin="round" strokeWidth="1" points="-5,-4 0,0 -5,4 -5,-4" />
+          </marker>
+        ))}
+      </defs>
+    </svg>
+  );
 }
 
-/**
- * Build a custom bezier for forward edges that need to avoid obstacles.
- * Uses routeOffset to curve the edge above or below the straight path.
- */
-function getAvoidancePath(
-  sourceX: number,
-  sourceY: number,
-  targetX: number,
-  targetY: number,
-  routeOffset: number,
-): [string, number, number] {
-  const midX = (sourceX + targetX) / 2;
-  const midY = (sourceY + targetY) / 2;
-  const cpY = midY + routeOffset;
-  const dx = Math.abs(targetX - sourceX);
-  const cpSpread = Math.max(60, dx * 0.25);
+function ConditionalEdge({ id, sourceX, sourceY, targetX, targetY, target, sourcePosition, targetPosition, data, selected }: EdgeProps<Edge<LinkData>>) {
+  const { condition, synthetic, direct, offset = 0, lit } = data ?? {};
+  const isSimple = useSettingsStore((s) => s.local.mode === "simple");
+  const far = useStore((s) => s.transform[2] < FAR);
+  // Only the links to a running step move, and not from far away, where a colour says it:
+  // each one that moves makes the window draw its surroundings again at every image
+  const flowing = useNodeResult(target)?.status === "Running";
 
-  const path = [
-    `M ${sourceX},${sourceY}`,
-    `C ${sourceX + cpSpread},${sourceY}`,
-    `  ${midX},${cpY}`,
-    `  ${midX},${cpY}`,
-    `S ${targetX - cpSpread},${targetY}`,
-    `  ${targetX},${targetY}`,
-  ].join(" ");
-
-  return [path, midX, cpY];
-}
-
-function ConditionalEdge({
-  id,
-  sourceX,
-  sourceY,
-  targetX,
-  targetY,
-  target,
-  sourcePosition,
-  targetPosition,
-  data,
-  selected,
-}: EdgeProps) {
-  const edgeData = data as ConditionalEdgeData | undefined;
-  const condition = edgeData?.condition;
-  const isSynthetic = edgeData?.synthetic === true;
-  const isDimmed = edgeData?.dimmed === true;
-  const routeOffset = edgeData?.routeOffset ?? 0;
-  const isSimple = useSettingsStore.getState().local.mode === "simple";
-
-  // Only the links to a running step move: an endless animation on every link keeps the window repainting
-  const flowing = useStore((s) => s.nodeLookup.get(target)?.data.runStatus === "Running");
-
-  // Fully hide synthetic edges when dimmed (hover-focus on a different node).
-  // CSS alone can't reach the SVG marker <defs>, so we bail out here.
-  if (isSynthetic && isDimmed) return null;
-
-  // Detect backward edge: source is to the right of (or very close to) target
-  // directPath edges (reversed synthetic edges) skip backward detection
-  const isBackward = !edgeData?.directPath && sourceX > targetX - 20;
-
-  let edgePath: string;
-  let labelX: number;
-  let labelY: number;
-
-  if (isBackward) {
-    [edgePath, labelX, labelY] = getBackwardEdgePath(
-      sourceX, sourceY, targetX, targetY, routeOffset,
-    );
-  } else if (routeOffset !== 0) {
-    [edgePath, labelX, labelY] = getAvoidancePath(
-      sourceX, sourceY, targetX, targetY, routeOffset,
-    );
-  } else {
-    [edgePath, labelX, labelY] = getBezierPath({
-      sourceX,
-      sourceY,
-      sourcePosition,
-      targetX,
-      targetY,
-      targetPosition,
-    });
-  }
+  const [path, labelX, labelY]: Path =
+    !direct && sourceX > targetX - 20
+      ? backPath(sourceX, sourceY, targetX, targetY, offset)
+      : offset
+        ? aroundPath(sourceX, sourceY, targetX, targetY, offset)
+        : (getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition }).slice(0, 3) as Path);
 
   // Only a failure has its own colour: a link is a line, not a signal
-  const strokeColor = condition === "failure" && !isSynthetic ? "var(--edge-failure)" : "var(--edge)";
-  const arrowColor = selected ? "var(--ring)" : strokeColor;
-  const markerId = `af-arrow-${id}`;
-
-  const label = isSynthetic && edgeData?.synthLabel
-    ? edgeData.synthLabel
-    : !condition
-      ? isSimple ? "Then" : "then →"
-      : !isSimple
-        ? condition
-        : { success: "If successful", failure: "If failed", always: "Always" }[condition] ?? condition;
+  const failure = condition === "failure" && !synthetic;
+  const label = synthetic ?? (condition && isSimple ? FRIENDLY[condition] : condition);
 
   return (
     <>
-      <defs>
-        <marker
-          id={markerId}
-          markerWidth="16"
-          markerHeight="16"
-          viewBox="-10 -10 20 20"
-          orient="auto-start-reverse"
-          markerUnits="strokeWidth"
-          refX="0"
-          refY="0"
-        >
-          <polyline
-            style={{ stroke: arrowColor, fill: arrowColor }}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth="1"
-            points="-5,-4 0,0 -5,4 -5,-4"
-          />
-        </marker>
-      </defs>
       <BaseEdge
         id={id}
-        path={edgePath}
-        className={flowing ? "af-flowing" : undefined}
-        markerEnd={`url(#${markerId})`}
+        path={path}
+        className={flowing && !far ? "af-flowing" : undefined}
+        markerEnd={`url(#af-arrow${selected ? "-selected" : failure ? "-failure" : ""})`}
         style={{
-          stroke: arrowColor,
-          strokeWidth: isSynthetic ? 1 : 1.5,
-          strokeDasharray: isSynthetic ? "6,4" : undefined,
+          stroke: selected ? "var(--ring)" : flowing && far ? "var(--info)" : failure ? "var(--edge-failure)" : "var(--edge)",
+          // Still a line from far away
+          strokeWidth: far ? 3 : synthetic ? 1 : 1.5,
+          strokeDasharray: synthetic ? "6,4" : undefined,
         }}
       />
-      <EdgeLabelRenderer>
-        <div
-          className="nodrag nopan pointer-events-auto absolute"
-          style={{
-            transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
-            opacity: edgeData?.dimmed ? 0.1 : undefined,
-            transition: "opacity 0.35s ease-in-out",
-          }}
-        >
-          <span className="flex items-center gap-1 rounded-sm border border-border bg-surface px-1.5 text-2xs text-muted">
-            {(condition === "success" || condition === "failure") && !isSynthetic && (
+      {/* No label for the usual case: the next step, after a success */}
+      {label && !far && (
+        <EdgeLabelRenderer>
+          <div
+            className="af-link-label nodrag nopan pointer-events-none absolute flex items-center gap-1 rounded-sm border border-border bg-surface px-1.5 text-2xs text-muted"
+            data-lit={lit || undefined}
+            data-synthetic={synthetic ? true : undefined}
+            style={{ transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}
+          >
+            {!synthetic && (condition === "success" || condition === "failure") && (
               <span className={`size-1.5 rounded-full ${condition === "success" ? "bg-success" : "bg-danger"}`} />
             )}
             {label}
-          </span>
-        </div>
-      </EdgeLabelRenderer>
+          </div>
+        </EdgeLabelRenderer>
+      )}
     </>
   );
 }
 
-export default memo(ConditionalEdge, (prev, next) => {
-  const pd = prev.data as ConditionalEdgeData | undefined;
-  const nd = next.data as ConditionalEdgeData | undefined;
-  return (
-    prev.id === next.id &&
-    prev.sourceX === next.sourceX &&
-    prev.sourceY === next.sourceY &&
-    prev.targetX === next.targetX &&
-    prev.targetY === next.targetY &&
-    prev.sourcePosition === next.sourcePosition &&
-    prev.targetPosition === next.targetPosition &&
-    pd?.condition === nd?.condition &&
-    pd?.synthetic === nd?.synthetic &&
-    pd?.synthLabel === nd?.synthLabel &&
-    pd?.routeOffset === nd?.routeOffset &&
-    pd?.directPath === nd?.directPath &&
-    pd?.dimmed === nd?.dimmed &&
-    prev.selected === next.selected
-  );
-});
+export default memo(ConditionalEdge);

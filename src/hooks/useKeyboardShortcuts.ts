@@ -7,24 +7,17 @@ import { addToast } from "../lib/errorReporter";
 
 /** Everything that already answers to Space when it has the focus. */
 const SPACE_CONTROLS =
-  "button, a[href], select, summary, [role=combobox], [role=checkbox], [role=switch], [role=radio], [role=tab], [role=menuitem], [role=option], [role=dialog]";
+  "button, [role=button], .react-flow__node, .react-flow__edge, a[href], select, summary, [role=combobox], [role=checkbox], [role=switch], [role=radio], [role=tab], [role=menuitem], [role=option], [role=dialog]";
+
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
+  (target instanceof Element && !!target.closest("[role=combobox], [role=dialog]"));
 
 export function useKeyboardShortcuts() {
-  const savePipeline = usePipelineStore((s) => s.savePipeline);
-  const selectedNodeId = usePipelineStore((s) => s.selectedNodeId);
-  const removeNode = usePipelineStore((s) => s.removeNode);
-  const selectNode = usePipelineStore((s) => s.selectNode);
-  const undo = usePipelineStore((s) => s.undo);
-  const redo = usePipelineStore((s) => s.redo);
-  const copyNode = usePipelineStore((s) => s.copyNode);
-  const pasteNode = usePipelineStore((s) => s.pasteNode);
-  const closePanel = useUIStore((s) => s.closePanel);
-  const triggerFitView = useUIStore((s) => s.triggerFitView);
-
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       const isMod = e.ctrlKey || e.metaKey;
-      const { page, commandsOpen, setCommandsOpen, panelOpen, closeDock } = useUIStore.getState();
+      const { page, commandsOpen, setCommandsOpen, panelOpen, closePanel, closeDock, triggerFitView } = useUIStore.getState();
 
       if (isMod && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -63,48 +56,28 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Delete/Backspace — delete selected node (handled by React Flow)
-      // We don't override here since React Flow's deleteKeyCode handles it
-
-      // Ctrl+C — copy node (guarded against input/textarea focus)
-      if (
-        isMod &&
-        e.key === "c" &&
-        !(e.target instanceof HTMLInputElement) &&
-        !(e.target instanceof HTMLTextAreaElement) &&
-        !(e.target instanceof Element && e.target.closest("[role=combobox]"))
-      ) {
-        if (selectedNodeId) {
-          e.preventDefault();
-          copyNode();
-          return;
-        }
-      }
-
-      // Ctrl+V — paste node (guarded against input/textarea focus)
-      if (
-        isMod &&
-        e.key === "v" &&
-        !(e.target instanceof HTMLInputElement) &&
-        !(e.target instanceof HTMLTextAreaElement) &&
-        !(e.target instanceof Element && e.target.closest("[role=combobox]"))
-      ) {
+      // Copy, paste, select all: steps, unless a text is being edited or is selected
+      if (isMod && !isTyping(e.target) && ["c", "v", "a"].includes(e.key)) {
+        const { currentPipeline, selectedNodeIds, copyNodes, pasteNodes, select } = usePipelineStore.getState();
+        if (e.key === "c" && (!selectedNodeIds.length || window.getSelection()?.toString())) return;
         e.preventDefault();
-        pasteNode();
+        if (e.key === "c") copyNodes();
+        if (e.key === "v") pasteNodes();
+        if (e.key === "a") select(currentPipeline?.nodes.map((n) => n.id) ?? []);
         return;
       }
 
       // Ctrl+Z — undo
       if (isMod && e.key === "z" && !e.shiftKey) {
         e.preventDefault();
-        undo();
+        usePipelineStore.getState().undo();
         return;
       }
 
       // Ctrl+Shift+Z or Ctrl+Y — redo
       if (isMod && ((e.key === "z" && e.shiftKey) || e.key === "y")) {
         e.preventDefault();
-        redo();
+        usePipelineStore.getState().redo();
         return;
       }
 
@@ -122,16 +95,5 @@ export function useKeyboardShortcuts() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    selectedNodeId,
-    savePipeline,
-    removeNode,
-    selectNode,
-    closePanel,
-    triggerFitView,
-    undo,
-    redo,
-    copyNode,
-    pasteNode,
-  ]);
+  }, []);
 }

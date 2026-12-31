@@ -1,6 +1,7 @@
 // Nothing the user wrote is lost: saving, switching, undoing, and changes made outside the app.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pipeline } from "../types/pipeline";
+import { saveCachedLayout } from "../lib/layoutCache";
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 
@@ -156,7 +157,7 @@ describe("text typed in a panel and not applied", () => {
 
   it.each([
     ["selecting", () => store().selectNode(null)],
-    ["moving", () => store().updateNodePosition("n1", { x: 9, y: 9 })],
+    ["moving", () => store().moveNodes({ n1: { x: 9, y: 9 } })],
     ["adding", () => store().addNode("shell", { x: 0, y: 0 })],
   ])("survives %s", async (_label, action) => {
     await store().openPipeline(onDisk("/A", "a"));
@@ -211,9 +212,17 @@ describe("one document at a time", () => {
     expect(step(first)).toBe(saved);
   });
 
+  it("opens with the arrangement kept on this machine", async () => {
+    const path = onDisk("/A", "first");
+    saveCachedLayout(path, { n1: { x: 7, y: 8 } });
+    await store().openPipeline(path);
+    expect(store().currentPipeline!.nodes[0].position).toEqual({ x: 7, y: 8 });
+    expect(store().dirty).toBe(false);
+  });
+
   it("does not ask when only the layout moved", async () => {
     await store().openPipeline(onDisk("/A", "first"));
-    store().updateAllNodePositions({ n1: { x: 50, y: 50 } });
+    store().moveNodes({ n1: { x: 50, y: 50 } });
     expect(await store().leavePipeline()).toBe(true);
   });
 

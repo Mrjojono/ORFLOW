@@ -66,7 +66,7 @@ agent-flow/
 - **Tauri IPC**: Frontend calls Rust via `invoke()` from `@tauri-apps/api/core`. Backend exposes `#[tauri::command]` functions.
 - **State management**: Zustand stores with actions that call Tauri commands. No Redux.
 - **Error handling**: Use `logError()` / `logWarning()` from `src/lib/errorReporter.ts` + `addToast()` from `uiStore`. Never use `alert()` or `confirm()`: Tauri makes `confirm()` async, so it is always truthy. Ask with `useUIStore.getState().ask()`.
-- **Saving**: every pipeline write goes through `save_pipeline` (Rust), other files through `files::write_atomic`. Side panels declare unapplied edits with `useDraft`.
+- **Saving**: every pipeline write goes through `save_pipeline` (Rust), other files through `files::write_atomic`. Side panels declare what they hold with `useDraft`.
 - **Engine**: no Tauri in `core`, and no name of a step type outside `core/src/nodes/`: ask the manifest (`role`, `ai`, `commands`...).
 - **Scheduling**: a step starts as soon as everything it needs is over, including the results it mentions. It only sees results of steps that lead to it.
 - **File format**: changing what a file means or can hold = a new `Change` at the end of `CHANGES` in `formats.rs`. A question without an answer keeps the old number; a newer file is never saved or run.
@@ -112,12 +112,16 @@ To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, the
 - **comment** — Annotation node (no execution)
 - **wait** — Wait for a given time (`config.seconds`)
 
-## Canvas Features
+## Canvas
 
-- **Edge routing**: Backward edges and edges blocked by intermediate nodes are auto-rerouted via lane assignment (`computeRouteOffsets` in `Canvas.tsx`)
-- **Synthetic edges**: Loop/parallel parent→child connections are auto-generated dashed edges. Handle selection is position-aware (closest pair of left/right handles)
-- **Hover focus**: Hovering a node highlights it + parent + children + siblings + direct edge neighbors; all other nodes/edges dim. Uses `af-dimmed`/`af-highlighted` CSS classes
-- **Handle styling**: Connected handles (`af-handle-connected`), unconnected (`af-handle-subtle`), and group child handles (`af-handle-child`) have distinct visual states defined in `globals.css`
+- **From pipeline to drawing**: `src/lib/canvasGraph.ts`, without React. A step or a link that did not change keeps the same object: keep it so, or everything is drawn again. `npm run bench:canvas` must stay under 50 ms per state change at 500 steps.
+- **State of a run**: never in the nodes. Each step and link reads its own with `useNodeResult(id)`. Progress events go through `receiveDelta()` and `receiveLogs()`, applied once per image, and always before any other event of the run.
+- **Size of a step**: fixed (`NODE_W`, `NODE_H`, `NOTE_H` in `autoLayout.ts`), and its handles are declared in `canvasGraph.ts`, so nothing is measured and steps out of view are not drawn. Under the zoom `FAR`, only the icon and the name are.
+- **Selection**: `selectedNodeIds` in `pipelineStore`; `selectedNodeId` is the only one, or null. Panels show one item.
+- **Undo**: each store action calls `remember()` once. With a key, calls in a row are undone together. Positions are part of it.
+- **Settings of a step**: applied after a pause by `useDraft`, with no button. A panel fills its fields again only when they differ from the step.
+- **Links around steps**: `routeLinks()` picks a lane for those that go back or are blocked. Links between a group and its children are made on the way (`_synth_…`) and are not in the file.
+- **Hover**: `af-focus` on the canvas dims everything; only what is linked gets `af-lit`.
 
 ## Conventions
 

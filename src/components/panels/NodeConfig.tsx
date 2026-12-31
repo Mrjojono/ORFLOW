@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, memo } from "react";
-import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
+import { usePipelineStore } from "../../stores/pipelineStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import type { PipelineNode } from "../../types/pipeline";
 import { getSetting, isKnownType, nodeType, withSettings, type NodeField } from "../../lib/nodeTypes";
@@ -14,6 +14,7 @@ import { EmptyState, SheetBody, SheetFooter, SheetSection } from "../ui/sheet";
 import { NodeIconTile } from "../canvas/nodes/NodeIcons";
 import { HelpIcon } from "../HintOverlay";
 import { useDraft } from "../../hooks/useDraft";
+import { sameContent } from "../../lib/pipelineDiff";
 import SettingField from "./SettingField";
 
 const TIMEOUT_OPTIONS = [
@@ -35,9 +36,9 @@ const saved = (field: NodeField, value: unknown) =>
 export default memo(function NodeConfig() {
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const selectedNodeId = usePipelineStore((s) => s.selectedNodeId);
+  const selectedCount = usePipelineStore((s) => s.selectedNodeIds.length);
   const updateNode = usePipelineStore((s) => s.updateNode);
   const removeNode = usePipelineStore((s) => s.removeNode);
-  const selectNode = usePipelineStore((s) => s.selectNode);
   const isSimple = useSettingsStore((s) => s.local.mode) === "simple";
 
   const node = useMemo(
@@ -58,19 +59,6 @@ export default memo(function NodeConfig() {
   /** The node the fields above were filled from. */
   const [loadedNode, setLoadedNode] = useState<PipelineNode>();
 
-  useEffect(() => {
-    setLoadedNode(node);
-    if (!node) return;
-    setName(node.name);
-    setSettings(Object.fromEntries(nodeType(node.type).fields.map((f) => [f.key, shown(f, getSetting(node, f.key))])));
-    setInputs(node.inputs.join(", "));
-    setOutputs(node.outputs.join(", "));
-    setRetryMax(node.retry?.max ?? 0);
-    setRetryDelay(node.retry?.delay ?? 0);
-    setTimeout_(node.timeout ?? 0);
-    setConfirmDelete(false);
-  }, [node]);
-
   const getUpdates = (node: PipelineNode): Partial<PipelineNode> => ({
     ...withSettings(node, Object.fromEntries(kind.fields.map((f) => [f.key, saved(f, settings[f.key])]))),
     name,
@@ -80,11 +68,27 @@ export default memo(function NodeConfig() {
     timeout: timeout > 0 ? timeout : undefined,
   });
 
+  useEffect(() => {
+    setLoadedNode(node);
+    if (!node) return;
+    // What was typed here has just been applied: leave the fields as they are, a comma may be half way
+    if (loadedNode?.id === node.id && sameContent({ ...node, ...getUpdates(node) }, node)) return;
+    setName(node.name);
+    setSettings(Object.fromEntries(nodeType(node.type).fields.map((f) => [f.key, shown(f, getSetting(node, f.key))])));
+    setInputs(node.inputs.join(", "));
+    setOutputs(node.outputs.join(", "));
+    setRetryMax(node.retry?.max ?? 0);
+    setRetryDelay(node.retry?.delay ?? 0);
+    setTimeout_(node.timeout ?? 0);
+    setConfirmDelete(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [node]);
+
   const loaded = loadedNode === node;
   useDraft(
     loaded ? node : undefined,
     node ? getUpdates(node) : null,
-    (changes) => node && updateNode(node.id, changes),
+    (changes) => node && updateNode(node.id, changes, `node ${node.id} ${Object.keys(changes)}`),
   );
 
   // Steps whose results this one can use
@@ -95,15 +99,15 @@ export default memo(function NodeConfig() {
 
   if (!node) {
     return (
-      <EmptyState icon={<MousePointerClick />} title="Select a node on the canvas to configure it" />
+      <EmptyState
+        icon={<MousePointerClick />}
+        title={selectedCount > 1 ? `${selectedCount} steps selected: move, copy or delete them together` : "Select a node on the canvas to configure it"}
+      />
     );
   }
 
   const set = (key: string, value: unknown) => setSettings((all) => ({ ...all, [key]: value }));
-  const handleDelete = () => {
-    removeNode(node.id);
-    selectNode(null);
-  };
+  const handleDelete = () => removeNode(node.id);
 
   const isNote = kind.role === "note";
   // The other groups have no time limit of their own
@@ -243,7 +247,6 @@ export default memo(function NodeConfig() {
 
       <SheetFooter>
         <ConfirmDelete label="Delete node" question="Delete this node?" asking={confirmDelete} onAsk={setConfirmDelete} onConfirm={handleDelete} />
-        {!confirmDelete && <Button variant="primary" onClick={flushDraft}>Apply Changes</Button>}
       </SheetFooter>
     </div>
   );

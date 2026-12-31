@@ -7,7 +7,8 @@ import type {
   PipelineEdge,
 } from "../types/pipeline";
 import * as api from "../lib/tauri";
-import { getCachedLayout, moveCachedLayout, saveCachedLayout } from "../lib/layoutCache";
+import { NODE_H } from "../lib/autoLayout";
+import { getCachedLayout, moveCachedLayout, saveCachedLayout, type PositionMap } from "../lib/layoutCache";
 import { computePipelineDiff, samePipeline } from "../lib/pipelineDiff";
 import { logError } from "../lib/errorReporter";
 import { useUIStore } from "./uiStore";
@@ -33,6 +34,17 @@ function clonePipeline(p: Pipeline): Pipeline {
   };
 }
 
+/** The user's own arrangement of the steps, kept on this machine, wins over the file's. */
+function withCachedLayout(p: Pipeline, path: string): Pipeline {
+  const cached = getCachedLayout(path);
+  return cached ? { ...p, nodes: p.nodes.map((n) => ({ ...n, position: cached[n.id] ?? n.position })) } : p;
+}
+
+function rememberLayout({ currentPipeline, currentPipelinePath }: PipelineState) {
+  if (!currentPipeline || !currentPipelinePath) return;
+  saveCachedLayout(currentPipelinePath, Object.fromEntries(currentPipeline.nodes.map((n) => [n.id, n.position])));
+}
+
 /** Shallow-clone a single node. */
 function cloneNode(n: PipelineNode): PipelineNode {
   return {
@@ -54,16 +66,43 @@ function nextEdgeId(): string {
   return `edge-${Date.now()}-${nodeIdCounter++}`;
 }
 
+let documents = 0;
+
 /** Everything that belongs to the open document, including its own undo history. */
 function openDocument(pipeline: Pipeline | null, path: string | null) {
+  lastEdit = null;
   return {
-    currentPipeline: pipeline,
+    opened: ++documents,
+    currentPipeline: pipeline && path ? withCachedLayout(pipeline, path) : pipeline,
     currentPipelinePath: path,
     savedPipeline: pipeline ? clonePipeline(pipeline) : null,
     dirty: false,
-    selectedNodeId: null,
-    selectedEdgeId: null,
+    ...selection([]),
     undoStack: [],
+    redoStack: [],
+  };
+}
+
+/** What is selected. The panels show one item, so nothing when there are several. */
+function selection(nodeIds: string[], edgeId: string | null = null) {
+  return {
+    selectedNodeIds: nodeIds,
+    selectedNodeId: nodeIds.length === 1 ? nodeIds[0] : null,
+    selectedEdgeId: nodeIds.length ? null : edgeId,
+  };
+}
+
+/** Edits of the same thing made in a row are undone together. */
+const SAME_EDIT = 1000;
+let lastEdit: { key: string; at: number } | null = null;
+
+/** The history once the current state is remembered. `key`: what is being edited. */
+function remember({ currentPipeline, undoStack }: PipelineState, key?: string) {
+  const now = Date.now();
+  const goesOn = !!key && lastEdit?.key === key && now - lastEdit.at < SAME_EDIT && undoStack.length > 0;
+  lastEdit = key ? { key, at: now } : null;
+  return {
+    undoStack: goesOn || !currentPipeline ? undoStack : [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
     redoStack: [],
   };
 }
@@ -152,11 +191,15 @@ interface PipelineState {
   savedPipeline: Pipeline | null;
   dirty: boolean;
   loading: boolean;
+  /** Changes each time a document is opened or loaded again. */
+  opened: number;
+  selectedNodeIds: string[];
+  /** The selected step, if there is only one. */
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
   undoStack: Pipeline[];
   redoStack: Pipeline[];
-  clipboardNode: PipelineNode | null;
+  clipboard: { nodes: PipelineNode[]; edges: PipelineEdge[] } | null;
 
   loadPipelines: (projectPath: string) => Promise<void>;
   /** Resolves to false if the user chose to stay on the current pipeline. */
@@ -176,20 +219,22 @@ interface PipelineState {
 
   // Canvas operations
   addNode: (type: string, position: { x: number; y: number }) => void;
-  updateNode: (id: string, updates: Partial<PipelineNode>) => void;
+  /** `key`: calls in a row with the same one are undone together. */
+  updateNode: (id: string, updates: Partial<PipelineNode>, key?: string) => void;
   removeNode: (id: string) => void;
+  /** Remove them all, with the links of the steps, in a single undo. */
+  removeItems: (nodeIds: string[], edgeIds?: string[]) => void;
   addEdge: (from: string, to: string, condition?: string) => void;
   updateEdge: (id: string, updates: Partial<PipelineEdge>) => void;
-  removeEdge: (id: string) => void;
-  updateNodePosition: (id: string, position: { x: number; y: number }) => void;
-  /** `dirty: false` for the automatic layout of a pipeline the user has just opened. */
-  updateAllNodePositions: (positions: Record<string, { x: number; y: number }>, dirty?: boolean) => void;
+  /** `automatic` for the first layout of a pipeline: it is not a change made by the user. */
+  moveNodes: (positions: PositionMap, automatic?: boolean) => void;
+  select: (nodeIds: string[], edgeId?: string | null) => void;
   selectNode: (id: string | null) => void;
   selectEdge: (id: string | null) => void;
-  updatePipelineMeta: (updates: Partial<Pipeline>) => void;
-  copyNode: () => void;
-  pasteNode: () => void;
-  pushUndoSnapshot: () => void;
+  updatePipelineMeta: (updates: Partial<Pipeline>, key?: string) => void;
+  /** Copy what is selected: steps, those that a group runs, and the links between them. */
+  copyNodes: () => void;
+  pasteNodes: () => void;
   undo: () => void;
   redo: () => void;
   canUndo: () => boolean;
@@ -255,11 +300,13 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   savedPipeline: null,
   dirty: false,
   loading: false,
+  opened: 0,
+  selectedNodeIds: [],
   selectedNodeId: null,
   selectedEdgeId: null,
   undoStack: [],
   redoStack: [],
-  clipboardNode: null,
+  clipboard: null,
 
   loadPipelines: async (projectPath: string) => {
     const request = ++latestList;
@@ -374,11 +421,10 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
     await inOrder(reconcile);
   },
 
-  addNode: (type: string, position: { x: number; y: number }) => {
+  addNode: (type, position) => {
     flushDraft();
-    const { currentPipeline, undoStack } = get();
+    const { currentPipeline } = get();
     if (!currentPipeline) return;
-
     const node: PipelineNode = {
       id: nextNodeId(),
       name: nodeType(type).label,
@@ -389,274 +435,181 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       requires_tools: [],
       position,
     };
-
     set({
-      undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
-      redoStack: [],
-      currentPipeline: {
-        ...currentPipeline,
-        nodes: [...currentPipeline.nodes, node],
-      },
+      ...remember(get()),
+      currentPipeline: { ...currentPipeline, nodes: [...currentPipeline.nodes, node] },
       dirty: true,
-      selectedNodeId: node.id,
+      ...selection([node.id]),
     });
   },
 
-  updateNode: (id: string, updates: Partial<PipelineNode>) => {
-    const { currentPipeline, undoStack } = get();
-    if (!currentPipeline) return;
-
-    set({
-      undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
-      redoStack: [],
-      currentPipeline: {
-        ...currentPipeline,
-        nodes: currentPipeline.nodes.map((n) =>
-          n.id === id ? { ...n, ...updates } : n,
-        ),
-      },
-      dirty: true,
-    });
-  },
-
-  removeNode: (id: string) => {
-    flushDraft();
-    const { currentPipeline, undoStack } = get();
-    if (!currentPipeline) return;
-
-    set({
-      undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
-      redoStack: [],
-      currentPipeline: {
-        ...currentPipeline,
-        nodes: currentPipeline.nodes
-          .filter((n) => n.id !== id)
-          .map((n) =>
-            n.children?.includes(id) ? { ...n, children: n.children.filter((c) => c !== id) } : n,
-          ),
-        edges: currentPipeline.edges.filter(
-          (e) => e.from !== id && e.to !== id,
-        ),
-      },
-      dirty: true,
-      selectedNodeId: null,
-    });
-  },
-
-  addEdge: (from: string, to: string, condition?: string) => {
-    const { currentPipeline, undoStack } = get();
-    if (!currentPipeline) return;
-
-    // Prevent duplicate edges
-    const exists = currentPipeline.edges.some(
-      (e) => e.from === from && e.to === to,
-    );
-    if (exists) return;
-
-    const edge: PipelineEdge = {
-      id: nextEdgeId(),
-      from,
-      to,
-      ...(condition ? { condition } : {}),
-    };
-
-    set({
-      undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
-      redoStack: [],
-      currentPipeline: {
-        ...currentPipeline,
-        edges: [...currentPipeline.edges, edge],
-      },
-      dirty: true,
-    });
-  },
-
-  updateEdge: (id: string, updates: Partial<PipelineEdge>) => {
-    const { currentPipeline, undoStack } = get();
-    if (!currentPipeline) return;
-
-    set({
-      undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
-      redoStack: [],
-      currentPipeline: {
-        ...currentPipeline,
-        edges: currentPipeline.edges.map((e) =>
-          e.id === id ? { ...e, ...updates } : e,
-        ),
-      },
-      dirty: true,
-    });
-  },
-
-  removeEdge: (id: string) => {
-    const { currentPipeline, undoStack } = get();
-    if (!currentPipeline) return;
-
-    set({
-      undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
-      redoStack: [],
-      currentPipeline: {
-        ...currentPipeline,
-        edges: currentPipeline.edges.filter((e) => e.id !== id),
-      },
-      dirty: true,
-    });
-  },
-
-  updateNodePosition: (id: string, position: { x: number; y: number }) => {
-    flushDraft();
+  updateNode: (id, updates, key) => {
     const { currentPipeline } = get();
     if (!currentPipeline) return;
-    // Position changes don't push to undo — they are a layout/view concern
-    // persisted via the layout cache, not structural pipeline changes.
     set({
+      ...remember(get(), key),
       currentPipeline: {
         ...currentPipeline,
-        nodes: currentPipeline.nodes.map((n) =>
-          n.id === id ? { ...n, position } : n,
-        ),
+        nodes: currentPipeline.nodes.map((n) => (n.id === id ? { ...n, ...updates } : n)),
       },
       dirty: true,
     });
   },
 
-  updateAllNodePositions: (positions: Record<string, { x: number; y: number }>, dirty = true) => {
+  removeNode: (id) => get().removeItems([id]),
+
+  removeItems: (nodeIds, edgeIds = []) => {
     flushDraft();
     const { currentPipeline } = get();
-    if (!currentPipeline) return;
-    // Position changes don't push to undo — auto-layout and drag are view concerns.
+    if (!currentPipeline || !(nodeIds.length || edgeIds.length)) return;
+    const [nodes, edges] = [new Set(nodeIds), new Set(edgeIds)];
     set({
-      currentPipeline: {
-        ...currentPipeline,
-        nodes: currentPipeline.nodes.map((n) =>
-          positions[n.id] ? { ...n, position: positions[n.id] } : n,
-        ),
-      },
-      dirty: get().dirty || dirty,
-    });
-  },
-
-  selectNode: (id: string | null) => {
-    flushDraft();
-    set({ selectedNodeId: id, selectedEdgeId: null });
-  },
-
-  selectEdge: (id: string | null) => {
-    flushDraft();
-    set({ selectedEdgeId: id, selectedNodeId: null });
-  },
-
-  updatePipelineMeta: (updates: Partial<Pipeline>) => {
-    const { currentPipeline, undoStack } = get();
-    if (!currentPipeline) return;
-
-    set({
-      undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
-      redoStack: [],
-      currentPipeline: { ...currentPipeline, ...updates },
-      dirty: true,
-    });
-  },
-
-  copyNode: () => {
-    flushDraft();
-    const { currentPipeline, selectedNodeId } = get();
-    if (!currentPipeline || !selectedNodeId) return;
-    const node = currentPipeline.nodes.find((n) => n.id === selectedNodeId);
-    if (node) {
-      set({ clipboardNode: cloneNode(node) });
-    }
-  },
-
-  pasteNode: () => {
-    flushDraft();
-    const { currentPipeline, clipboardNode, undoStack } = get();
-    if (!currentPipeline || !clipboardNode) return;
-
-    const newNode: PipelineNode = {
-      ...cloneNode(clipboardNode),
-      id: nextNodeId(),
-      name: `${clipboardNode.name} (copy)`,
-      position: {
-        x: clipboardNode.position.x + 40,
-        y: clipboardNode.position.y + 40,
-      },
-    };
-
-    set({
-      undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
-      redoStack: [],
-      // The copied group may come from another pipeline, without its children.
+      ...remember(get()),
       currentPipeline: withoutMissingChildren({
         ...currentPipeline,
-        nodes: [...currentPipeline.nodes, newNode],
+        nodes: currentPipeline.nodes.filter((n) => !nodes.has(n.id)),
+        edges: currentPipeline.edges.filter((e) => !edges.has(e.id) && !nodes.has(e.from) && !nodes.has(e.to)),
       }),
       dirty: true,
-      selectedNodeId: newNode.id,
+      ...selection([]),
     });
   },
 
-  pushUndoSnapshot: () => {
-    flushDraft();
-    const { currentPipeline, undoStack } = get();
+  addEdge: (from, to, condition) => {
+    const { currentPipeline } = get();
+    if (!currentPipeline || currentPipeline.edges.some((e) => e.from === from && e.to === to)) return;
+    const edge: PipelineEdge = { id: nextEdgeId(), from, to, ...(condition ? { condition } : {}) };
+    set({
+      ...remember(get()),
+      currentPipeline: { ...currentPipeline, edges: [...currentPipeline.edges, edge] },
+      dirty: true,
+    });
+  },
+
+  updateEdge: (id, updates) => {
+    const { currentPipeline } = get();
     if (!currentPipeline) return;
     set({
-      undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
-      redoStack: [],
+      ...remember(get()),
+      currentPipeline: {
+        ...currentPipeline,
+        edges: currentPipeline.edges.map((e) => (e.id === id ? { ...e, ...updates } : e)),
+      },
+      dirty: true,
+    });
+  },
+
+  moveNodes: (positions, automatic = false) => {
+    flushDraft();
+    const { currentPipeline, dirty } = get();
+    if (!currentPipeline) return;
+    let moved = false;
+    const nodes = currentPipeline.nodes.map((n) => {
+      const to = positions[n.id];
+      if (!to) return n;
+      const position = { x: Math.round(to.x), y: Math.round(to.y) };
+      if (position.x === n.position.x && position.y === n.position.y) return n;
+      moved = true;
+      return { ...n, position };
+    });
+    if (moved) {
+      set({
+        ...(automatic ? {} : remember(get(), `move ${Object.keys(positions).sort().join(" ")}`)),
+        currentPipeline: { ...currentPipeline, nodes },
+        dirty: dirty || !automatic,
+      });
+    }
+    rememberLayout(get());
+  },
+
+  select: (nodeIds, edgeId = null) => {
+    flushDraft();
+    set(selection(nodeIds, edgeId));
+  },
+  selectNode: (id) => get().select(id ? [id] : []),
+  selectEdge: (id) => get().select([], id),
+
+  updatePipelineMeta: (updates, key) => {
+    const { currentPipeline } = get();
+    if (!currentPipeline) return;
+    set({ ...remember(get(), key), currentPipeline: { ...currentPipeline, ...updates }, dirty: true });
+  },
+
+  copyNodes: () => {
+    flushDraft();
+    const { currentPipeline, selectedNodeIds } = get();
+    if (!currentPipeline || !selectedNodeIds.length) return;
+    const ids = new Set(selectedNodeIds);
+    // A set also goes through what is added on the way: groups inside groups
+    for (const id of ids) currentPipeline.nodes.find((n) => n.id === id)?.children?.forEach((c) => ids.add(c));
+    set({
+      clipboard: {
+        nodes: currentPipeline.nodes.filter((n) => ids.has(n.id)).map(cloneNode),
+        edges: currentPipeline.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).map((e) => ({ ...e })),
+      },
+    });
+  },
+
+  pasteNodes: () => {
+    flushDraft();
+    const { currentPipeline, clipboard } = get();
+    if (!currentPipeline || !clipboard) return;
+    const ids = new Map(clipboard.nodes.map((n) => [n.id, nextNodeId()]));
+    /** The copies use each other's results, not those of the originals. */
+    const refer = <T,>(value: T): T => {
+      if (typeof value === "string") return value.replace(/\{output\.([^{}]+)\}/g, (all, id) => (ids.has(id) ? `{output.${ids.get(id)}}` : all)) as T;
+      if (Array.isArray(value)) return value.map(refer) as T;
+      if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, refer(v)])) as T;
+      return value;
+    };
+    const shifted = clipboard.nodes.map((n) => ({ ...n, position: { x: n.position.x + 40, y: n.position.y + NODE_H + 24 } }));
+    const nodes = shifted.map((n) => ({
+      ...refer(cloneNode(n)),
+      id: ids.get(n.id)!,
+      name: `${n.name} (copy)`,
+      children: n.children?.map((c) => ids.get(c) ?? c),
+    }));
+    const edges = clipboard.edges.map((e) => ({ ...e, id: nextEdgeId(), from: ids.get(e.from)!, to: ids.get(e.to)! }));
+    set({
+      ...remember(get()),
+      currentPipeline: withoutMissingChildren({
+        ...currentPipeline,
+        nodes: [...currentPipeline.nodes, ...nodes],
+        edges: [...currentPipeline.edges, ...edges],
+      }),
+      dirty: true,
+      ...selection(nodes.map((n) => n.id)),
+      // Pasted again, they do not cover the previous ones
+      clipboard: { ...clipboard, nodes: shifted },
     });
   },
 
   undo: () => {
     flushDraft();
-    const { currentPipeline, currentPipelinePath, undoStack, redoStack } = get();
+    const { currentPipeline, undoStack, redoStack } = get();
     if (undoStack.length === 0 || !currentPipeline) return;
-    const prev = undoStack[undoStack.length - 1];
-    // Merge restored positions into cache: keep current positions for nodes
-    // that exist in both (preserves user drags), add positions only for
-    // nodes reintroduced by the undo (e.g. undeleted nodes).
-    if (currentPipelinePath) {
-      const cached = getCachedLayout(currentPipelinePath) ?? {};
-      const merged = { ...cached };
-      for (const n of prev.nodes) {
-        if (!merged[n.id]) merged[n.id] = n.position;
-      }
-      // Also update the prev snapshot positions so Canvas picks them up correctly
-      for (const n of prev.nodes) {
-        if (cached[n.id]) n.position = cached[n.id];
-      }
-      saveCachedLayout(currentPipelinePath, merged);
-    }
+    lastEdit = null;
     set({
-      currentPipeline: { ...prev, id: currentPipeline.id },
+      currentPipeline: { ...undoStack[undoStack.length - 1], id: currentPipeline.id },
       undoStack: undoStack.slice(0, -1),
       redoStack: [...redoStack, clonePipeline(currentPipeline)],
       dirty: true,
     });
+    rememberLayout(get());
   },
 
   redo: () => {
     flushDraft();
-    const { currentPipeline, currentPipelinePath, undoStack, redoStack } = get();
+    const { currentPipeline, undoStack, redoStack } = get();
     if (redoStack.length === 0 || !currentPipeline) return;
-    const next = redoStack[redoStack.length - 1];
-    // Merge restored positions into cache (same logic as undo)
-    if (currentPipelinePath) {
-      const cached = getCachedLayout(currentPipelinePath) ?? {};
-      const merged = { ...cached };
-      for (const n of next.nodes) {
-        if (!merged[n.id]) merged[n.id] = n.position;
-      }
-      for (const n of next.nodes) {
-        if (cached[n.id]) n.position = cached[n.id];
-      }
-      saveCachedLayout(currentPipelinePath, merged);
-    }
+    lastEdit = null;
     set({
-      currentPipeline: { ...next, id: currentPipeline.id },
+      currentPipeline: { ...redoStack[redoStack.length - 1], id: currentPipeline.id },
       redoStack: redoStack.slice(0, -1),
       undoStack: [...undoStack, clonePipeline(currentPipeline)],
       dirty: true,
     });
+    rememberLayout(get());
   },
 
   canUndo: () => get().undoStack.length > 0,
