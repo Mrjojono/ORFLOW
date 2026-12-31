@@ -31,7 +31,7 @@ pub fn shell() -> Shell {
         friendly_label: "Run Command",
         description: "Execute a shell command",
         friendly_description: "Run a command on your computer",
-        icon: "shell",
+        icon: "terminal",
         commands: true,
         retries: true,
         fields: vec![command_field("Command to run", "e.g., npm test")],

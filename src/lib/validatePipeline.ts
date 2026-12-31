@@ -1,4 +1,5 @@
 import type { Pipeline } from "../types/pipeline";
+import { getSetting, isKnownType, isUnset, nodeType } from "./nodeTypes";
 
 export interface ValidationError {
   nodeId?: string;
@@ -13,12 +14,12 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
   // Collect nodes that are children of a parallel or loop node (implicitly connected)
   const childOfGroup = new Set<string>();
   for (const node of pipeline.nodes) {
-    if ((node.type === "parallel" || node.type === "loop") && node.children?.length) {
+    if (nodeType(node.type).has_children && node.children?.length) {
       for (const cid of node.children) childOfGroup.add(cid);
     }
   }
   for (const node of pipeline.nodes) {
-    if (node.type === "comment") continue; // comments don't need connections
+    if (nodeType(node.type).role === "note") continue; // notes don't need connections
     if (childOfGroup.has(node.id)) continue; // implicitly connected via parent
     const hasIncoming = pipeline.edges.some((e) => e.to === node.id);
     const hasOutgoing = pipeline.edges.some((e) => e.from === node.id);
@@ -31,14 +32,14 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
     }
   }
 
-  // 2. Check for empty instructions on ai-task/shell/git nodes
+  // 2. Each type says what it needs
   for (const node of pipeline.nodes) {
-    if (["ai-task", "shell", "git"].includes(node.type) && !node.instructions.trim()) {
-      errors.push({
-        nodeId: node.id,
-        severity: "error",
-        message: `Node "${node.name}" has empty instructions`,
-      });
+    const problem = (message: string) => errors.push({ nodeId: node.id, severity: "error", message });
+    if (!isKnownType(node.type)) {
+      problem(`Node "${node.name}": this version of AgentFlow does not know the step type "${node.type}"`);
+    }
+    for (const field of nodeType(node.type).fields) {
+      if (field.required && isUnset(getSetting(node, field.key))) problem(`Node "${node.name}": "${field.label}" is empty`);
     }
   }
 
@@ -75,17 +76,6 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
       severity: "error",
       message: "Pipeline contains a cycle — nodes cannot reference each other in a loop",
     });
-  }
-
-  // 4. Missing pipeline_ref on sub-pipeline nodes
-  for (const node of pipeline.nodes) {
-    if (node.type === "sub-pipeline" && !node.pipeline_ref) {
-      errors.push({
-        nodeId: node.id,
-        severity: "error",
-        message: `Sub-pipeline node "${node.name}" has no pipeline selected`,
-      });
-    }
   }
 
   // Children that no longer exist

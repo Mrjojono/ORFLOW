@@ -22,7 +22,7 @@ pub fn approval() -> Approval {
         friendly_label: "Wait for Approval",
         description: "Pause for manual approval",
         friendly_description: "Pause and wait for you to approve before continuing",
-        icon: "approval-gate",
+        icon: "shield",
         asks: true,
         fields: vec![Field::new("instructions", "What to check before approving", Input::Text)],
         how_to_use: "Pauses for human approval before continuing.",

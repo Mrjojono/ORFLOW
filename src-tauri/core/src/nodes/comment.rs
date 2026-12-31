@@ -23,9 +23,9 @@ pub fn comment() -> Comment {
         friendly_label: "Note",
         description: "Annotation, never executed",
         friendly_description: "Add a note to the canvas (does not run)",
-        icon: "comment",
+        icon: "note",
         role: Role::Note,
-        fields: vec![Field::new("instructions", "Note", Input::Text)],
+        fields: vec![Field { placeholder: "Write your note here...", ..Field::new("instructions", "Note", Input::Text) }],
         ..Manifest::new("comment")
     })
 }

@@ -1,21 +1,9 @@
 import { useRef, useState, type DragEvent } from "react";
-import type { NodeType } from "../../types/pipeline";
-import { NODE_TYPE_META } from "../../types/pipeline";
+import { nodeTypes, type NodeType } from "../../lib/nodeTypes";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { AlignHorizontalDistributeCenter, ChevronRight } from "lucide-react";
 import { cn } from "../../lib/utils";
 import NodeIcon, { NodeIconTile } from "./nodes/NodeIcons";
-
-const allNodeTypes: NodeType[] = [
-  "ai-task",
-  "shell",
-  "git",
-  "parallel",
-  "loop",
-  "approval-gate",
-  "sub-pipeline",
-  "comment",
-];
 
 /** One line of the palette. Its label only shows once the palette is open. */
 const item = "flex w-full items-center rounded-md px-2 py-1.5 text-xs text-muted transition-colors duration-150 hover:bg-hover hover:text-foreground";
@@ -32,40 +20,36 @@ export default function NodePalette({ onAutoLayout }: NodePaletteProps) {
   const mode = useSettingsStore((s) => s.local.mode);
   const isSimple = mode === "simple";
 
-  const basicTypes = allNodeTypes.filter((t) => !NODE_TYPE_META[t].isAdvanced);
-  const advancedTypes = allNodeTypes.filter((t) => NODE_TYPE_META[t].isAdvanced);
-  const visibleTypes = isSimple ? basicTypes : allNodeTypes;
+  const allTypes = nodeTypes();
+  const advancedTypes = allTypes.filter((t) => t.advanced);
+  const visibleTypes = isSimple ? allTypes.filter((t) => !t.advanced) : allTypes;
 
-  const onDragStart = (event: DragEvent, nodeType: NodeType) => {
-    event.dataTransfer.setData("application/agentflow-node", nodeType);
+  const onDragStart = (event: DragEvent, { type }: NodeType) => {
+    event.dataTransfer.setData("application/agentflow-node", type);
     event.dataTransfer.effectAllowed = "move";
 
-    const preview = previewRefs.current[nodeType];
+    const preview = previewRefs.current[type];
     if (preview) {
       event.dataTransfer.setDragImage(preview, 90, 25);
     }
   };
 
-  const getLabel = (type: NodeType) => {
-    const meta = NODE_TYPE_META[type];
-    return isSimple ? meta.friendlyLabel : meta.label;
-  };
+  const getLabel = (kind: NodeType) => (isSimple ? kind.friendly_label : kind.label);
 
-  const renderNodeItem = (type: NodeType) => {
-    const meta = NODE_TYPE_META[type];
+  const renderNodeItem = (kind: NodeType) => {
     return (
       <div
-        key={type}
+        key={kind.type}
         draggable
-        onDragStart={(e) => onDragStart(e, type)}
+        onDragStart={(e) => onDragStart(e, kind)}
         className={cn(item, "group/item cursor-grab active:cursor-grabbing")}
-        title={`Drag to add ${getLabel(type)}`}
+        title={`Drag to add ${getLabel(kind)}`}
       >
-        <NodeIcon type={type} />
+        <NodeIcon type={kind.type} />
         <div className={cn(reveal, expanded ? "ml-2 max-w-[260px]" : "ml-0 max-w-0")}>
-          {getLabel(type)}
+          {getLabel(kind)}
           {isSimple && expanded && (
-            <div className="hidden text-2xs text-subtle group-hover/item:block">{meta.description}</div>
+            <div className="hidden text-2xs text-subtle group-hover/item:block">{kind.friendly_description}</div>
           )}
         </div>
       </div>
@@ -76,14 +60,14 @@ export default function NodePalette({ onAutoLayout }: NodePaletteProps) {
     <>
       {/* Off-screen drag preview elements (styled like actual nodes) */}
       <div style={{ position: "fixed", left: -10000, top: -10000, pointerEvents: "none" }}>
-        {allNodeTypes.map((type) => (
+        {allTypes.map((kind) => (
           <div
-            key={type}
-            ref={(el) => { previewRefs.current[type] = el; }}
+            key={kind.type}
+            ref={(el) => { previewRefs.current[kind.type] = el; }}
             className="flex w-45 items-center gap-2.5 rounded-lg border border-border bg-elevated px-3 py-2"
           >
-            <NodeIconTile type={type} />
-            <span className="text-xs font-semibold text-foreground">{getLabel(type)}</span>
+            <NodeIconTile type={kind.type} />
+            <span className="text-xs font-semibold text-foreground">{getLabel(kind)}</span>
           </div>
         ))}
       </div>

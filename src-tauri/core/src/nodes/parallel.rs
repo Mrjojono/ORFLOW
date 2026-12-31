@@ -32,11 +32,11 @@ pub fn parallel() -> Parallel {
         friendly_label: "Parallel Group",
         description: "Run children simultaneously",
         friendly_description: "Run multiple steps at the same time",
-        icon: "parallel",
+        icon: "layers",
         advanced: true,
         role: Role::Group,
         has_children: true,
-        fields: vec![Field { required: true, ..Field::new("children", "Steps to run together", Input::Steps) }],
+        fields: vec![Field { help: "They run at the same time", ..Field::new("children", "Steps to run together", Input::Steps) }],
         how_to_use: "A group node whose \"children\" array lists node IDs that run concurrently.",
         ..Manifest::new("parallel")
     })

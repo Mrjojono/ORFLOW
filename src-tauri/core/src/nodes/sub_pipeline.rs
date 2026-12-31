@@ -75,10 +75,10 @@ pub fn sub_pipeline() -> SubPipeline {
         friendly_label: "Run Another Pipeline",
         description: "Call another pipeline",
         friendly_description: "Run a different pipeline as a step",
-        icon: "sub-pipeline",
+        icon: "workflow",
         advanced: true,
         role: Role::Group,
-        fields: vec![Field { required: true, ..Field::new("pipeline_ref", "Pipeline to run", Input::Pipeline) }],
+        fields: vec![Field { required: true, help: "All of its steps run, then this one is over", ..Field::new("pipeline_ref", "Pipeline to run", Input::Pipeline) }],
         how_to_use: "Calls another pipeline by name via \"pipeline_ref\".",
         ..Manifest::new("sub-pipeline")
     })

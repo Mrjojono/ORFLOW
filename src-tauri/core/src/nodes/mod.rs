@@ -226,4 +226,18 @@ mod tests {
             }
         }
     }
+
+    /// The tests of the interface use a copy of the list, which has to be the real one.
+    /// To write it again: `UPDATE_NODE_TYPES=1 cargo test -p agentflow-core interface`.
+    #[test]
+    fn the_interface_is_tested_with_the_real_list() {
+        let copy = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/nodeTypes.fixture.json");
+        let list: Vec<_> = all().iter().map(|k| k.manifest()).filter(|m| m.kind != "crash").collect();
+        let expected = serde_json::to_string_pretty(&list).unwrap() + "\n";
+        if std::env::var_os("UPDATE_NODE_TYPES").is_some() {
+            std::fs::write(&copy, &expected).unwrap();
+        }
+        let found = std::fs::read_to_string(&copy).unwrap().replace("\r\n", "\n");
+        assert!(found == expected, "the list changed: see the comment of this test");
+    }
 }

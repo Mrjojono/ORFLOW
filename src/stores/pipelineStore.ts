@@ -1,10 +1,10 @@
+import { nodeType } from "../lib/nodeTypes";
 import { create } from "zustand";
 import type {
   Pipeline,
   PipelineInfo,
   PipelineNode,
   PipelineEdge,
-  NodeType,
 } from "../types/pipeline";
 import * as api from "../lib/tauri";
 import { getCachedLayout, moveCachedLayout, saveCachedLayout } from "../lib/layoutCache";
@@ -25,6 +25,7 @@ function clonePipeline(p: Pipeline): Pipeline {
       outputs: n.outputs.slice(),
       children: n.children ? n.children.slice() : undefined,
       retry: n.retry ? { ...n.retry } : undefined,
+      config: n.config ? { ...n.config } : undefined,
       position: { ...n.position },
     })),
     edges: p.edges.map((e) => ({ ...e })),
@@ -39,6 +40,7 @@ function cloneNode(n: PipelineNode): PipelineNode {
     outputs: n.outputs.slice(),
     children: n.children ? n.children.slice() : undefined,
     retry: n.retry ? { ...n.retry } : undefined,
+    config: n.config ? { ...n.config } : undefined,
     position: { ...n.position },
   };
 }
@@ -209,7 +211,7 @@ interface PipelineState {
   syncWithDisk: () => Promise<void>;
 
   // Canvas operations
-  addNode: (type: NodeType, position: { x: number; y: number }) => void;
+  addNode: (type: string, position: { x: number; y: number }) => void;
   updateNode: (id: string, updates: Partial<PipelineNode>) => void;
   removeNode: (id: string) => void;
   addEdge: (from: string, to: string, condition?: string) => void;
@@ -409,25 +411,14 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
     await inOrder(reconcile);
   },
 
-  addNode: (type: NodeType, position: { x: number; y: number }) => {
+  addNode: (type: string, position: { x: number; y: number }) => {
     flushDraft();
     const { currentPipeline, undoStack } = get();
     if (!currentPipeline) return;
 
-    const typeLabels: Record<NodeType, string> = {
-      "ai-task": "AI Task",
-      shell: "Shell Command",
-      git: "Git Operation",
-      parallel: "Parallel Group",
-      loop: "Loop",
-      "approval-gate": "Approval Gate",
-      "sub-pipeline": "Sub-pipeline",
-      comment: "Comment",
-    };
-
     const node: PipelineNode = {
       id: nextNodeId(),
-      name: typeLabels[type],
+      name: nodeType(type).label,
       type,
       instructions: "",
       inputs: [],

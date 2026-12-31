@@ -29,7 +29,8 @@ import NodePalette from "./NodePalette";
 import { computeLayoutAsync } from "../../lib/autoLayoutAsync";
 import { getCachedLayout, saveCachedLayout, updateCachedNodePosition } from "../../lib/layoutCache";
 import type { FlowNodeData } from "./nodes/BaseNode";
-import { type NodeType, type PipelineNode } from "../../types/pipeline";
+import type { PipelineNode } from "../../types/pipeline";
+import { isKnownType, nodeType, summary } from "../../lib/nodeTypes";
 import { Maximize2, Minimize2, Workflow } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -48,15 +49,15 @@ const edgeTypes: EdgeTypes = {
 function buildChildParentMap(
   nodes: PipelineNode[],
   cachedPositions?: Record<string, { x: number; y: number }> | null,
-): Map<string, { name: string; type: NodeType; side: "left" | "right" }> {
-  const map = new Map<string, { name: string; type: NodeType; side: "left" | "right" }>();
+): Map<string, { name: string; repeats: boolean; side: "left" | "right" }> {
+  const map = new Map<string, { name: string; repeats: boolean; side: "left" | "right" }>();
   for (const node of nodes) {
-    if ((node.type === "loop" || node.type === "parallel") && node.children?.length) {
+    if (nodeType(node.type).has_children && node.children?.length) {
       const parentPos = cachedPositions?.[node.id] ?? node.position;
       for (const cid of node.children) {
         const childPos = cachedPositions?.[cid] ?? nodes.find((n) => n.id === cid)?.position;
         const childIsLeft = childPos != null && childPos.x + 200 < parentPos.x + 100;
-        map.set(cid, { name: node.name, type: node.type, side: childIsLeft ? "right" : "left" });
+        map.set(cid, { name: node.name, repeats: nodeType(node.type).repeats, side: childIsLeft ? "right" : "left" });
       }
     }
   }
@@ -76,7 +77,7 @@ function buildConnectionSets(
   }
   // Implicit connections: loop/parallel parent → children
   for (const node of nodes) {
-    if ((node.type === "loop" || node.type === "parallel") && node.children?.length) {
+    if (nodeType(node.type).has_children && node.children?.length) {
       outgoing.add(node.id);
       for (const cid of node.children) incoming.add(cid);
     }
@@ -90,7 +91,7 @@ function pipelineNodesToFlow(
   nodeCosts?: Record<string, number | null>,
   cachedPositions?: Record<string, { x: number; y: number }> | null,
   nodeDurations?: Record<string, string | undefined>,
-  childParentMap?: Map<string, { name: string; type: NodeType; side: "left" | "right" }>,
+  childParentMap?: Map<string, { name: string; repeats: boolean; side: "left" | "right" }>,
   connectionSets?: { incoming: Set<string>; outgoing: Set<string> },
   compact?: boolean,
 ): Node[] {
@@ -104,7 +105,7 @@ function pipelineNodesToFlow(
       data: {
         label: n.name,
         nodeType: n.type,
-        instructions: n.instructions,
+        summary: summary(n),
         inputs: n.inputs,
         outputs: n.outputs,
         agent: n.agent,
@@ -113,7 +114,7 @@ function pipelineNodesToFlow(
         costUsd: nodeCosts?.[n.id] ?? undefined,
         durationStr: nodeDurations?.[n.id],
         groupParentName: parent?.name,
-        groupParentType: parent?.type,
+        groupRepeats: parent?.repeats,
         groupParentSide: parent?.side,
         hasIncoming: connectionSets?.incoming.has(n.id),
         hasOutgoing: connectionSets?.outgoing.has(n.id),
@@ -322,8 +323,8 @@ function pipelineEdgesToFlow(
   // Uses the closest pair of handles based on relative node positions
   if (nodes) {
     for (const node of nodes) {
-      if ((node.type === "loop" || node.type === "parallel") && node.children?.length) {
-        const label = node.type === "loop" ? "each item \u21BB" : "branch \u2225";
+      if (nodeType(node.type).has_children && node.children?.length) {
+        const label = nodeType(node.type).repeats ? "each item \u21BB" : "branch \u2225";
         const parentPos = nodeMap.get(node.id);
         for (const cid of node.children) {
           const childPos = nodeMap.get(cid);
@@ -440,7 +441,7 @@ export default function Canvas() {
     const hoverParentToChildren = new Map<string, string[]>();
     const hoverChildToParent = new Map<string, string>();
     for (const node of currentPipeline.nodes) {
-      if ((node.type === "loop" || node.type === "parallel") && node.children?.length) {
+      if (nodeType(node.type).has_children && node.children?.length) {
         hoverParentToChildren.set(node.id, node.children);
         for (const cid of node.children) {
           hoverChildToParent.set(cid, node.id);
@@ -736,8 +737,8 @@ export default function Canvas() {
   const onDrop = useCallback(
     (event: DragEvent) => {
       event.preventDefault();
-      const type = event.dataTransfer.getData("application/agentflow-node") as NodeType;
-      if (!type || !currentPipeline) return;
+      const type = event.dataTransfer.getData("application/agentflow-node");
+      if (!isKnownType(type) || !currentPipeline) return;
 
       // Convert screen coordinates to flow coordinates (accounts for zoom/pan)
       const position = reactFlowInstance.current

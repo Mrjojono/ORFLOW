@@ -93,7 +93,7 @@ npm run test:keychain    # Secrets against a real, temporary keychain (Linux)
 
 ## Node Types
 
-To add one to the engine: write `core/src/nodes/<name>.rs` and add it to `all()` in `mod.rs`. The interface still has its own list in `src/types/pipeline.ts` (`NODE_TYPE_META`), until it reads `list_node_types`:
+To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, then run `UPDATE_NODE_TYPES=1 cargo test -p agentflow-core interface` to refresh the list used by the tests of the interface. The palette, the settings panel, the canvas and the checks before a run read it from `list_node_types`:
 
 - **ai-task** — Run a prompt with Claude CLI
 - **shell** — Execute a shell command
@@ -103,7 +103,7 @@ To add one to the engine: write `core/src/nodes/<name>.rs` and add it to `all()`
 - **approval-gate** — Pause for manual approval
 - **sub-pipeline** — Reference another pipeline
 - **comment** — Annotation node (no execution)
-- **wait** — Wait `config.seconds` (engine only for now)
+- **wait** — Wait for a given time (`config.seconds`)
 
 ## Canvas Features
 
@@ -114,7 +114,7 @@ To add one to the engine: write `core/src/nodes/<name>.rs` and add it to `all()`
 
 ## Conventions
 
-- Node types are defined in `src/types/pipeline.ts` (`NODE_TYPE_META`)
+- No name of a step type in the interface: ask `nodeType(type)` (`src/lib/nodeTypes.ts`). Settings are drawn by `SettingField`, from the fields of the type
 - All Tauri command wrappers live in `src/lib/tauri.ts`
 - Duration formatting uses `formatDuration()` / `formatMs()` from `src/lib/format.ts`
 - Cost formatting: `$X.XX` for >= $0.01, `$X.XXXX` for < $0.01
