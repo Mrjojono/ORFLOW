@@ -9,6 +9,7 @@ import {
   useNodesState,
   useEdgesState,
   addEdge,
+  type OnConnectEnd,
   type Connection,
   type Node,
   type Edge,
@@ -34,6 +35,7 @@ import { isKnownType, nodeType, summary } from "../../lib/nodeTypes";
 import { Maximize2, Minimize2, Workflow } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { goesBack, linkProblem } from "../../lib/links";
 import { formatDuration } from "../../lib/format";
 import { useEffect, useRef } from "react";
 
@@ -654,16 +656,30 @@ export default function Canvas() {
 
   const onConnect = useCallback(
     (params: Connection) => {
-      setEdges((eds) => addEdge({
-        ...params,
-        type: "conditional",
-      }, eds));
-      if (params.source && params.target) {
-        addPipelineEdge(params.source, params.target);
+      const pipeline = usePipelineStore.getState().currentPipeline;
+      if (!pipeline) return;
+      // A link that goes back only makes sense to try again: a cycle without a condition cannot run
+      const condition = goesBack(pipeline, params.source, params.target) ? "failure" : undefined;
+      setEdges((eds) => addEdge({ ...params, type: "conditional", data: { condition } }, eds));
+      addPipelineEdge(params.source, params.target, condition);
+      if (condition) {
+        useUIStore.getState().addToast("This link goes back: it will try again from there after a failure.", "info");
       }
     },
     [setEdges, addPipelineEdge],
   );
+
+  const problemOf = (from?: string | null, to?: string | null) => {
+    const pipeline = usePipelineStore.getState().currentPipeline;
+    return pipeline && from && to ? linkProblem(pipeline, from, to) : null;
+  };
+  const isValidConnection = useCallback((link: Connection | Edge) => !problemOf(link.source, link.target), []);
+  const onConnectEnd: OnConnectEnd = useCallback((_event, { isValid, fromHandle, toNode }) => {
+    if (isValid !== false || !fromHandle || !toNode) return;
+    const [from, to] = fromHandle.type === "source" ? [fromHandle.nodeId, toNode.id] : [toNode.id, fromHandle.nodeId];
+    const problem = problemOf(from, to);
+    if (problem) useUIStore.getState().addToast(problem, "warning");
+  }, []);
 
   const onNodeDragStart = useCallback(() => {
     pushUndoSnapshot();
@@ -832,6 +848,8 @@ export default function Canvas() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onConnectEnd={onConnectEnd}
+        isValidConnection={isValidConnection}
         onNodeDragStart={onNodeDragStart}
         onNodeDragStop={onNodeDragStop}
         onNodeClick={onNodeClick}

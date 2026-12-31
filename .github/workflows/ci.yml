@@ -76,9 +76,35 @@ jobs:
         working-directory: src-tauri
         run: cargo audit
 
+  # Stopping a program and all that it started is done differently on each system.
+  check-engine:
+    name: Engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            tests: ""
+          # The other tests are written for bash and Unix paths.
+          - os: windows-latest
+            tests: "process::"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Cargo test
+        working-directory: src-tauri
+        run: cargo test -p agentflow-core ${{ matrix.tests }}
+
   build:
     name: Build (${{ matrix.os }})
-    needs: [check-frontend, check-backend]
+    needs: [check-frontend, check-backend, check-engine]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

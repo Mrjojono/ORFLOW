@@ -1,3 +1,4 @@
+import type { Dialog } from "../stores/uiStore";
 import type { NodeType } from "./nodeTypes";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentInfo, AgentContent } from "../types/agent";
@@ -113,11 +114,12 @@ export async function generatePipeline(
   });
 }
 
-/** Rewrite the scripts of an older pipeline so that they keep their meaning. */
-export async function modernizePipeline(
+/** Bring an older pipeline up to date, until a question only the user can answer. */
+export async function upgradePipeline(
   pipeline: Pipeline,
-): Promise<{ pipeline: Pipeline; converted: string[]; to_check: string[] }> {
-  return invoke("modernize_pipeline", { pipeline });
+  answer: string | null = null,
+): Promise<{ pipeline: Pipeline; question: Dialog | null; problem: string | null }> {
+  return invoke("upgrade_pipeline", { pipeline, answer });
 }
 
 /** Resolves to null if the user chose no file. */

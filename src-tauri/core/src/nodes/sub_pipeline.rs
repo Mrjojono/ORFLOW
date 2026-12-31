@@ -2,6 +2,7 @@
 
 use super::{Boxed, Field, Input, Manifest, NodeKind, Role};
 use crate::engine::NodeStatus;
+use crate::formats;
 use crate::graph;
 use crate::pipelines::{load_pipeline_by_name, PipelineNode};
 use crate::process::Outcome;
@@ -57,6 +58,11 @@ fn open(step: &Step) -> Result<Arc<Scope>, String> {
     let (scope, node) = (&step.scope, &step.node);
     let name = chosen(node).ok_or_else(|| format!("No pipeline selected for sub-pipeline node '{}'", node.name))?;
     let pipeline = load_pipeline_by_name(step.project_path(), name)?;
+    formats::check(&pipeline)?;
+    if formats::upgrade(pipeline.clone(), None).question.is_some() {
+        let note = format!("'{}' was made with an older version: open it once to check it", pipeline.name);
+        step.run.show_lines(&scope.shown_id(node), vec![note]);
+    }
     let mut chain = scope.chain.clone();
     chain.push(pipeline.name.clone());
     if scope.chain.contains(&pipeline.name) {

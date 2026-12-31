@@ -14,6 +14,7 @@ mod wait;
 
 pub use repeat::split_items;
 
+use crate::formats;
 use crate::pipelines::{Pipeline, PipelineNode};
 use crate::process::Outcome;
 use crate::step::Step;
@@ -77,6 +78,10 @@ pub struct Manifest {
     pub retries: bool,
     /// Its result is the answer of the user.
     pub asks: bool,
+    /// Links can arrive at it.
+    pub entry: bool,
+    /// Links can start from it.
+    pub exit: bool,
     pub fields: Vec<Field>,
     /// For the AI that writes pipelines. Empty: it does not use this kind.
     #[serde(skip)]
@@ -100,6 +105,8 @@ impl Manifest {
             commands: false,
             retries: false,
             asks: false,
+            entry: true,
+            exit: true,
             fields: Vec::new(),
             how_to_use: "",
         }
@@ -175,6 +182,7 @@ pub fn unknown(kind: &str) -> String {
 
 /// Can this pipeline run? Every problem at once.
 pub fn check(pipeline: &Pipeline, project_path: &str) -> Result<(), String> {
+    formats::check(pipeline)?;
     let problem = |node: &PipelineNode| {
         let checked = match find(&node.node_type) {
             Some(kind) => kind.check(node, project_path),
