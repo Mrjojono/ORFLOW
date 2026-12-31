@@ -14,6 +14,7 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 
 | Step | Role |
 |---|---|
+| **Trigger** | Says when the workflow starts: when you press Run, at a set time, every few hours or minutes, or when files change |
 | **AI Task** | Gives instructions to Claude Code, with the agent and model of your choice |
 | **Shell** | Runs a bash command |
 | **LLM** | Asks a Claude model one question, without access to your files: sort, summarise, extract. Its answer can be split into named parts |
@@ -37,9 +38,13 @@ Links say what happens next: on success (the default), on failure, or always. St
 - Follow the state, logs, duration, tokens and cost of each step live.
 - Answer approvals, several at once if needed.
 - Cancel at any time: everything the run started is stopped.
+- Pause a run: the step in progress ends, the next ones wait.
+- Run a single step, or up to a step, or from a step, with the results of the last run. Keep a result as test data to try the rest without paying for it again.
 - Resume a run that failed, was cancelled or was cut short, even by a crash. Finished steps are not run again.
 - Run several workflows at once, in several projects. You choose how many; the others wait for their turn.
 - Set a budget: the run stops when it is exceeded.
+
+A workflow with a trigger starts by itself only after you turn it on, on this computer, while AgentFlow is open. A project you download never starts anything by itself, and the steps that ask still wait for you.
 
 ![A run waiting for an approval before committing](docs/images/approval.png)
 
@@ -70,7 +75,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 4 | New interface, inspired by n8n | Done |
 | 5 | An engine that is easy to extend | Done |
 | 6 | Several projects and runs at once | Done |
-| 7 | New steps: logic, HTTP and LLM calls, triggers | Logic and actions done |
+| 7 | New steps: logic, HTTP and LLM calls, triggers | Done |
 | 8 to 11 | Agent monitor, project hub, integrations, release | Planned |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.

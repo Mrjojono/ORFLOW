@@ -3,10 +3,12 @@ import { Bot, Circle, SlidersHorizontal, SquarePlay, TriangleAlert, type LucideI
 import { useUIStore } from "../../stores/uiStore";
 import { useAgentStore } from "../../stores/agentStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
-import { useStudioRunning } from "../../hooks/useStudioRun";
+import { useStudioStatus } from "../../hooks/useStudioRun";
 import { useErrorLogStore } from "../../stores/errorLogStore";
 import { Button } from "../ui/button";
 import { StatusIcon } from "../ui/status";
+
+const RUN_LABELS: Record<string, string> = { queued: "Waiting", running: "Running", paused: "Paused" };
 
 function formatZoom(zoom: number): string {
   return `${Math.round(zoom * 100)}%`;
@@ -33,7 +35,7 @@ export default function BottomBar() {
   const agents = useAgentStore((s) => s.agents);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const dirty = usePipelineStore((s) => s.dirty);
-  const running = useStudioRunning();
+  const status = useStudioStatus();
   const zoomLevel = useUIStore((s) => s.zoomLevel);
   const panel = useUIStore((s) => (s.panelOpen ? s.panelView : null));
   const dock = useUIStore((s) => (s.dockOpen ? s.dockView : null));
@@ -45,9 +47,9 @@ export default function BottomBar() {
     <div className="nokey flex h-9 items-center justify-between gap-4 border-t border-border bg-surface px-2">
       {/* Left: Panel toggles */}
       <div className="flex items-center gap-0.5">
-        <Toggle icon={running ? null : SquarePlay} shown={dock === "liveLog"} onToggle={() => toggleDock("liveLog")}>
-          {running && <StatusIcon status="running" className="size-3" />}
-          {running ? "Running" : "Output"}
+        <Toggle icon={status ? null : SquarePlay} shown={dock === "liveLog"} onToggle={() => toggleDock("liveLog")}>
+          {status && <StatusIcon status={status} className="size-3" />}
+          {status ? RUN_LABELS[status] : "Output"}
         </Toggle>
         <Toggle icon={Bot} count={agents.length} shown={panel === "library" || panel === "editor"} onToggle={() => togglePanel("library")}>Agents</Toggle>
         <Toggle icon={SlidersHorizontal} disabled={!currentPipeline} shown={panel === "pipelineSettings"} onToggle={() => togglePanel("pipelineSettings")}>Variables</Toggle>

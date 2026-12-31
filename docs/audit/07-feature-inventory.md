@@ -17,7 +17,7 @@
 | Import, export JSON | — | Partielle | Import sans validation complète, écrase sans prévenir |
 | Génération de pipeline par IA | — | À vérifier | Non lancée, demande un appel Claude |
 | Connexions typées | — | Absente | |
-| Exécution partielle | — | Absente | |
+| Exécution partielle | — | **Fonctionnelle** | Une étape, jusqu'à une étape ou à partir d'elle, avec les derniers résultats ; données d'essai (7.3) |
 | Revue des changements non sauvegardés | ✓ | **Fonctionnelle** | `pipelineDiff.ts`, ouverte depuis la barre du haut ; non testée à l'écran |
 | Historique des versions | — | Absente | Git reste le seul recours |
 
@@ -35,7 +35,8 @@
 | Condition | `condition`, et conditions sur les liens | **Fonctionnelle** : plusieurs branches et règles (sprint 7) |
 | Fusion | `merge` | **Fonctionnelle** (sprint 7) |
 | LLM, HTTP Request | `llm`, `http` | Fonctionnelle (7.2) ; l'API Claude réelle n'a pas été essayée |
-| Webhook entrant, Trigger | — | Absente |
+| Trigger | `trigger` | **Fonctionnelle** : manuel, à heure fixe, à intervalle, sur changement de fichier (7.3), tant que l'app est ouverte |
+| Webhook entrant | — | Absente |
 | — | `comment` | Fonctionnelle |
 
 ## Exécution et supervision
@@ -51,7 +52,7 @@
 | Coûts et budget | ✓ | **Fonctionnelle** | M8 corrigé au sprint 2 |
 | Tokens | `llm`, `ai-task` | Fonctionnelle : par étape, dans l'historique (7.2) | |
 | Historique | ✓ | Partielle | 50 entrées, sans purge ni export |
-| Pause | — | Absente | |
+| Pause | — | **Fonctionnelle** | L'étape en cours se termine, les suivantes attendent (7.3) |
 | Plusieurs exécutions | — | **Fonctionnelle** | M10 corrigé au sprint 6 : file d'attente, limite réglable, plusieurs projets |
 | Tableau de suivi des agents | — | Absente | Un panneau de logs seulement |
 

@@ -42,6 +42,11 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
     for (const field of missingFields(node)) problem(`Node "${node.name}": "${field.label}" is empty`);
   }
 
+  const starts = pipeline.nodes.filter((n) => nodeType(n.type).starts);
+  for (const node of starts.slice(1)) {
+    errors.push({ nodeId: node.id, severity: "error", message: `Node "${node.name}": "${starts[0].name}" already says when this pipeline starts` });
+  }
+
   // 3. Cycle detection using Kahn's algorithm
   // Exclude conditional (failure/success) back-edges — these are intentional
   // retry/recovery loops handled by the executor, not true DAG violations.

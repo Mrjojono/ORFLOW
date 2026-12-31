@@ -3,7 +3,7 @@ import { useRunStore } from "../../stores/runStore";
 import { canResume, type RunRow } from "../../types/run";
 import { formatCost, formatDuration, formatMoment } from "../../lib/format";
 import { resume, showRun } from "../../lib/actions";
-import { busyPipelines } from "../../lib/runs";
+import { busyPipelines, unusual } from "../../lib/runs";
 import { useProjectStore } from "../../stores/projectStore";
 import { addToast } from "../../lib/errorReporter";
 import { History } from "lucide-react";
@@ -126,6 +126,7 @@ export default memo(function RunHistory({ rows, over = false }: Props) {
             <div className="flex items-center justify-between gap-3">
               <span className="min-w-0 truncate text-sm font-medium text-foreground">{row.pipeline_name}</span>
               <span className="flex shrink-0 items-center gap-2">
+                {unusual(row.how).map((label) => <Badge key={label}>{label}</Badge>)}
                 {row.resumed_from && <Badge>resumed</Badge>}
                 <Status status={status} />
               </span>

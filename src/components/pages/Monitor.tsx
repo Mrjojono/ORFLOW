@@ -4,13 +4,14 @@ import { useRunStore, type LiveRun } from "../../stores/runStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useElapsed } from "../../hooks/useElapsed";
-import { resume, showRun } from "../../lib/actions";
+import { pause, resume, showRun } from "../../lib/actions";
 import { formatCost, formatDuration, formatMoment, formatMs } from "../../lib/format";
 import { addToast } from "../../lib/errorReporter";
-import { busyPipelines, folderName, liveRuns, needsAttention } from "../../lib/runs";
+import { busyPipelines, folderName, liveRuns, needsAttention, unusual } from "../../lib/runs";
 import { isFinished, type RunRow } from "../../types/run";
 import Approvals from "../panels/Approvals";
 import { Badge } from "../ui/badge";
+import Planned from "./Planned";
 import { Button } from "../ui/button";
 import { Block, Page } from "../ui/page";
 import { Status, StatusIcon } from "../ui/status";
@@ -31,23 +32,27 @@ function Current({ run }: { run: LiveRun }) {
   const results = Object.values(state.node_results);
   const active = results.filter((r) => r.status === "Running");
   const elapsed = useElapsed(state.started_at, true);
+  const paused = state.status === "paused";
   const over = results.filter((r) => !["Pending", "Running"].includes(r.status)).length;
   return (
     <div data-run={state.run_id} className="flex items-start gap-3 px-4 py-3">
-      <StatusIcon status="running" className="mt-1" />
+      <StatusIcon status={state.status} className="mt-1" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="min-w-0 truncate text-sm font-medium text-foreground">{state.pipeline_name}</span>
           <Place path={state.project_path} />
+          {unusual(state.how).map((label) => <Badge key={label}>{label}</Badge>)}
         </div>
         <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-subtle tabular-nums">
-          <span className="min-w-0 truncate text-secondary">{active.map((r) => r.node_name || r.node_id).join(", ") || "Starting…"}</span>
+          <span className="min-w-0 truncate text-secondary">{active.map((r) => r.node_name || r.node_id).join(", ") || (paused ? "Paused" : "Starting…")}</span>
+          {paused && active.length > 0 && <span>Pausing after this step</span>}
           <span>{over} {over === 1 ? "step" : "steps"} done</span>
           {elapsed != null && <span>{formatMs(elapsed * 1000)}</span>}
           {state.total_cost_usd > 0 && <span>{formatCost(state.total_cost_usd)}</span>}
         </div>
       </div>
       <Button size="sm" variant="outline" onClick={() => void showRun(state)}>Show</Button>
+      <Button size="sm" variant="outline" onClick={() => void pause(state.run_id, !paused)}>{paused ? "Continue" : "Pause"}</Button>
       <Button size="sm" variant="danger" onClick={() => stop(run)}>Stop</Button>
     </div>
   );
@@ -131,6 +136,8 @@ export default function Monitor() {
         </Block>
       )}
 
+      <Planned />
+
       <Block title={`Stopped before the end in ${project?.name}`}>
         {stopped.map((row) => <Stopped key={row.id} row={row} />)}
         {stopped.length === 0 && (
@@ -146,7 +153,8 @@ export default function Monitor() {
           {past.slice(0, 6).map((row) => (
             <div key={row.id} className="flex items-center gap-3 px-4 py-2 text-xs text-subtle tabular-nums">
               <StatusIcon status={row.status} />
-              <span className="min-w-0 flex-1 truncate text-sm text-secondary">{row.pipeline_name}</span>
+              <span className="min-w-0 truncate text-sm text-secondary">{row.pipeline_name}</span>
+              <span className="flex min-w-0 flex-1 gap-1.5">{unusual(row.how).map((label) => <Badge key={label}>{label}</Badge>)}</span>
               {row.finished_at && <span>{formatDuration(row.started_at, row.finished_at)}</span>}
               <span className="w-28 text-right">{formatMoment(row.started_at)}</span>
             </div>

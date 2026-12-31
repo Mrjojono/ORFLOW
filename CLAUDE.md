@@ -37,6 +37,8 @@ agent-flow/
 │   │   ├── graph.rs        # Execution order, link conditions, retry links (no I/O)
 │   │   ├── models.rs       # Prices and full names of the models asked directly
 │   │   ├── nodes/          # One file per kind of step, and the registry (`mod.rs`)
+│   │   ├── how.rs          # How a run was asked for: cause, part, test data
+│   │   ├── triggers.rs     # Pipelines that start by themselves; `schedule.rs`: when, `watch.rs`: which files changed
 │   │   ├── rules.rs        # Comparisons used by conditions and loops
 │   │   ├── step.rs         # What a kind of step can use: texts, commands, questions, children
 │   │   ├── process.rs      # Child processes: output, timeout, cancel, whole-tree kill
@@ -79,6 +81,9 @@ agent-flow/
 - **Links**: no condition means `success`; `failure` and `always` are explicit. A step waits for all its entries. Children of loop/parallel only run through their group. What can be linked is decided in `src/lib/links.ts`, from `entry` and `exit` of each type.
 - **Ways out**: a type with several declares them with `exits()`. A link keeps the one it leaves by in `output`; removing a branch removes its links (`withoutLostExits`).
 - **Comparisons**: only through `rules.rs`. What cannot be decided (a text compared as a number) is an error, never false.
+- **How a run was asked for**: `How` goes with the request, the state and the history. A partial run (`part`) takes the results of the run `after`; `graph::select` says which steps are concerned. Test data (`sample` of a step) only counts with `how.samples`, never for an approval nor for the step that was asked for.
+- **Triggers**: the file says when, the table `triggers` says if: never put that decision in the project. One step at most has `starts`. `Triggers::tick(now)` does everything, so tests give it the time. What changes while a run of the project is in progress never starts another one.
+- **Pause**: `run.wait_while_paused()` before a step or an attempt starts. Time limits use `run.now()`, which stops meanwhile. The state is `paused` only in memory: the database says `running`.
 - **Results in settings**: `step.setting()` fills them. A step that did not run gives an empty result; a name that does not exist is an error.
 - **Turns at the same time**: each has its own `lane`, so that results and logs are not mixed (`Run.lanes`).
 - **Data in scripts**: never paste a value into a command. `shell::prepare` turns `{output.x}` into an environment variable; anything new a script can refer to goes through `step::references`.
@@ -92,7 +97,7 @@ agent-flow/
 - **Events of a run**: only through `run.journal`, which numbers, keeps and shows them, and always while holding the run when its state changes: `live()` relies on it. After a reload, `restoreRuns()` takes the views, then applies the events that follow them.
 - **Runs in the interface**: `runStore.runs`, by id. The studio shows the one of the open pipeline: `useStudioRun()`, `useStudioRunning()`, or `studioRun()` outside of a component. Other pages use `liveRuns()`, for all projects.
 - **After a crash**: `Engine::recover()`, once at startup. It stops what the unfinished steps left running, found by `AGENTFLOW_STEP` in their environment (Linux only).
-- **Starting a run**: only through `requestRun()` (`src/lib/requestRun.ts`).
+- **Starting a run**: only through `requestRun(part?)` (`src/lib/requestRun.ts`).
 - **Navigation**: `uiStore.page` is the module shown, changed with `goTo()`. The studio stays mounted but `inert` behind the others: anything that listens to the whole window must check `page === "studio"`. `openPanel()` shows settings on the right, `openDock()` what happens, below; both go to the studio.
 - **Shared actions**: what several places can ask for (save, open, resume...) is in `src/lib/actions.ts`, and in the command palette.
 - **History**: `list_runs` and `get_usage_stats` take the project. For the first, none means the runs made before projects were recorded; for the second, all projects. `runStore.setProject()` empties and reloads it. `Engine::past()` gives a whole run back, with its logs. `clean()` removes results and logs, never the runs.
@@ -119,6 +124,7 @@ npm run test:keychain    # Secrets against a real, temporary keychain (Linux)
 
 To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, then run `UPDATE_NODE_TYPES=1 cargo test -p agentflow-core interface` to refresh the list used by the tests of the interface. The palette, the settings panel, the canvas and the checks before a run read it from `list_node_types`:
 
+- **trigger** — Say when the pipeline starts: `config.when` (nothing, `day`, `hours`, `minutes`, `files`)
 - **ai-task** — Run a prompt with Claude CLI
 - **llm** — Ask a model through the Claude API (`anthropic` crate), without tools or files: `config.answer` lists the parts of a structured answer, each one a result
 - **shell** — Execute a shell command

@@ -2,9 +2,10 @@ import { usePipelineStore } from "../stores/pipelineStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useRunStore } from "../stores/runStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useTriggerStore } from "../stores/triggerStore";
 import { useUIStore } from "../stores/uiStore";
-import { isFinished, type RunState } from "../types/run";
-import { getPastRun } from "./tauri";
+import { isFinished, type RunState, type TriggerView } from "../types/run";
+import { getPastRun, pauseRun } from "./tauri";
 import { addToast, logError } from "./errorReporter";
 
 /*
@@ -65,6 +66,21 @@ export const showRun = ({ run_id, status, pipeline_name, pipeline_id, project_pa
   });
 
 type ShownRun = Pick<RunState, "run_id" | "status" | "pipeline_name" | "pipeline_id" | "project_path">;
+
+export const pause = (runId: string, paused: boolean) => attempt(paused ? "Pause" : "Continue", () => pauseRun(runId, paused));
+
+/** Let the open pipeline start by itself, or no longer. It follows the file: what is on screen is saved first. */
+export const allowTrigger = (on: boolean) =>
+  attempt(on ? "Start by itself" : "Turn off", async () => {
+    const { currentProject, ensureTrusted } = useProjectStore.getState();
+    if (!currentProject) return;
+    if (on && (!(await ensureTrusted()) || !(await usePipelineStore.getState().savePipeline()))) return;
+    const id = usePipelineStore.getState().currentPipeline?.id;
+    if (id) await useTriggerStore.getState().allow(currentProject.path, id, on);
+  });
+
+export const stopTrigger = ({ project_path, pipeline_id }: TriggerView) =>
+  attempt("Turn off", () => useTriggerStore.getState().allow(project_path, pipeline_id, false));
 
 const resuming = new Set<string>();
 

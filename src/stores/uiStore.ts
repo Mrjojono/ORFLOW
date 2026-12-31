@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { DiffEntry } from "../lib/pipelineDiff";
+import type { Part } from "../types/run";
 
 /** The modules of the app. The studio is where pipelines are drawn. */
 export type Page = "studio" | "monitor" | "projects" | "history" | "integrations" | "settings";
@@ -34,7 +35,9 @@ interface UIState {
 
   /** Window shown before a run: what is missing, or the inputs and the cost. */
   runDialog: "setup" | "inputs" | null;
-  askToRun: (dialog: "setup" | "inputs" | null) => void;
+  /** What to run, if it is not the whole pipeline. */
+  runPart: Part | null;
+  askToRun: (dialog: "setup" | "inputs" | null, part?: Part | null) => void;
 
   page: Page;
   goTo: (page: Page) => void;
@@ -84,7 +87,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   runDialog: null,
-  askToRun: (runDialog) => set({ runDialog }),
+  runPart: null,
+  askToRun: (runDialog, runPart = null) => set({ runDialog, runPart }),
 
   page: "studio",
   goTo: (page) => set({ page }),

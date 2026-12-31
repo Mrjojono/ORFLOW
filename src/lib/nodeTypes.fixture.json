@@ -43,11 +43,11 @@
             },
             {
               "value": "hours",
-              "label": "Every few hours"
+              "label": "Every … hours"
             },
             {
               "value": "minutes",
-              "label": "Every few minutes"
+              "label": "Every … minutes"
             },
             {
               "value": "files",

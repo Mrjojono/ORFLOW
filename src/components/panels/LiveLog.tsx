@@ -5,7 +5,8 @@ import { addToast } from "../../lib/errorReporter";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { canResume, type NodeResult, type NodeStatus } from "../../types/run";
 import { useElapsed } from "../../hooks/useElapsed";
-import { resume } from "../../lib/actions";
+import { pause, resume } from "../../lib/actions";
+import { unusual } from "../../lib/runs";
 import { formatCost, formatDuration, formatTokens } from "../../lib/format";
 import { ArrowDown, ChevronRight, Clock, SquarePlay } from "lucide-react";
 import { cn } from "../../lib/utils";
@@ -337,6 +338,7 @@ export default memo(function LiveLog() {
     );
   }
   const budget = currentPipeline?.max_cost_usd;
+  const paused = runState.status === "paused";
 
   return (
     <div className="flex h-full flex-col">
@@ -349,6 +351,7 @@ export default memo(function LiveLog() {
               label={runState.status === "budget_exceeded" ? "BUDGET EXCEEDED" : runState.status.toUpperCase()}
             />
             <span className="min-w-0 truncate text-xs text-subtle">{runState.pipeline_name}</span>
+            {unusual(runState.how).map((label) => <Badge key={label}>{label}</Badge>)}
           </div>
           {runState.total_cost_usd > 0 ? (
             <div className="mt-0.5 text-xs text-subtle tabular-nums">
@@ -366,6 +369,11 @@ export default memo(function LiveLog() {
         )}
         {canResume(runState.status) && !running && (
           <Button size="sm" onClick={() => void resume(runState.run_id)}>Resume</Button>
+        )}
+        {running && (
+          <Button size="sm" variant="outline" onClick={() => void pause(runState.run_id, !paused)} title={paused ? undefined : "What is running goes on to its end, nothing else starts"}>
+            {paused ? "Continue" : "Pause"}
+          </Button>
         )}
         {running && (
           <Button variant="danger" size="sm" onClick={cancel}>Cancel</Button>

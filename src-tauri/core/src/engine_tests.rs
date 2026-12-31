@@ -1864,6 +1864,26 @@ async fn test_data_replaces_the_work_only_when_asked() {
     assert_eq!(status, "failed");
 }
 
+#[tokio::test]
+async fn the_estimate_counts_only_what_will_work() {
+    let e = env("estimate-part").await;
+    let ai = |id: &str| node(id, "ai-task", "think");
+    let mut p = pipe(vec![ai("a"), group("g", "loop", "1", &["in"]), ai("in"), ai("b")], vec![edge("a", "g", None), edge("g", "b", None)]);
+    p.nodes[0].sample = Some(Default::default());
+    let count = |how: How| {
+        let (pool, p) = (e.pool.clone(), p.clone());
+        async move {
+            let seen = crate::engine::estimate_run(&pool, &p, &how, "").await.unwrap();
+            (seen.ai_node_count, seen.sample_count)
+        }
+    };
+    assert_eq!(count(How::default()).await, (3, 1));
+    assert_eq!(count(How { samples: true, ..Default::default() }).await, (2, 1));
+    assert_eq!(count(part(Extent::Only, "b", None)).await, (1, 1));
+    assert_eq!(count(part(Extent::Until, "g", None)).await, (2, 1));
+    assert_eq!(count(How { samples: true, ..part(Extent::Only, "a", None) }).await, (1, 0));
+}
+
 // --- Starting without the user ---
 
 struct Shown(std::sync::Mutex<Vec<serde_json::Value>>);

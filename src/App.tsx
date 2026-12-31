@@ -4,11 +4,12 @@ import { usePipelineStore } from "./stores/pipelineStore";
 import { useAgentStore } from "./stores/agentStore";
 import { receive, restoreRuns, useRunStore, type RunEvent } from "./stores/runStore";
 import { useSettingsStore } from "./stores/settingsStore";
+import { useTriggerStore } from "./stores/triggerStore";
 import { useUIStore } from "./stores/uiStore";
 import { startWatching, stopWatching } from "./lib/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { isFinished } from "./types/run";
+import { isFinished, type TriggerView } from "./types/run";
 import { showRun } from "./lib/actions";
 import { folderName, liveRuns } from "./lib/runs";
 import { studioRun } from "./hooks/useStudioRun";
@@ -117,7 +118,9 @@ export default function App() {
         if (isNotified()) import("./lib/notifications").then((n) => n.notifyApprovalNeeded(name)).catch(() => {});
       }),
     ];
+    listeners.push(listen<TriggerView[]>("triggers-changed", ({ payload }) => useTriggerStore.getState().receive(payload)));
     void restoreRuns(Promise.all(listeners));
+    void useTriggerStore.getState().load(Promise.all(listeners));
     return () => {
       listeners.forEach((p) => p.then((stop) => stop()));
     };

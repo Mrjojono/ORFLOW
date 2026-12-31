@@ -114,8 +114,8 @@ pub fn trigger() -> Trigger {
                     options: vec![
                         choice("", "Only when I press Run"),
                         choice("day", "At a set time"),
-                        choice("hours", "Every few hours"),
-                        choice("minutes", "Every few minutes"),
+                        choice("hours", "Every … hours"),
+                        choice("minutes", "Every … minutes"),
                         choice("files", "When files change"),
                     ],
                 })

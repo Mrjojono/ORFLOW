@@ -54,6 +54,24 @@ export default function SettingField({ field, node, value, onChange, isSimple }:
     return <Steps field={field} node={node} chosen={Array.isArray(value) ? value : []} onChange={onChange} />;
   }
 
+  if (input.kind === "several") {
+    const chosen = Array.isArray(value) ? (value as string[]) : [];
+    return (
+      <div className="flex flex-col gap-1.5" role="group" aria-label={field.label}>
+        <div className="text-xs font-medium text-muted">{field.label}</div>
+        <div className="flex flex-wrap gap-1">
+          {input.options.map((o) => {
+            const on = chosen.includes(o.value);
+            // In the order of the choices, not of the clicks
+            const next = input.options.map((x) => x.value).filter((v) => (v === o.value ? !on : chosen.includes(v)));
+            return <Button key={o.value} type="button" size="sm" variant={on ? "secondary" : "outline"} aria-pressed={on} className={on ? "border-border-strong" : "text-subtle"} onClick={() => onChange(next)}>{o.label}</Button>;
+          })}
+        </div>
+        {field.help && <Hint>{field.help}</Hint>}
+      </div>
+    );
+  }
+
   if (["rules", "branches", "arguments", "pairs", "shape"].includes(input.kind)) {
     return <Conditions field={field} node={node} value={value} onChange={onChange} results={results} />;
   }

@@ -27,6 +27,15 @@ export function useStudioRunning(): boolean {
   return useRunStore((s) => key !== null && inProgress(s.runs[s.shown[key]]));
 }
 
+/** `queued`, `running` or `paused`. Null if it is not running. */
+export function useStudioStatus(): string | null {
+  const key = useKey();
+  return useRunStore((s) => {
+    const run = key === null ? undefined : s.runs[s.shown[key]];
+    return run && inProgress(run) ? run.state.status : null;
+  });
+}
+
 /** What its run says about one step. Only its own changes draw it again. */
 export function useNodeResult(id: string) {
   const key = useKey();

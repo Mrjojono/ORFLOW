@@ -759,9 +759,29 @@ pub struct RunEstimate {
     pub estimated_low: Option<f64>,
     pub estimated_high: Option<f64>,
     pub max_cost_usd: Option<f64>,
+    /// Steps that could give their test data instead of doing their work.
+    pub sample_count: usize,
 }
 
-pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, project_path: &str) -> Result<RunEstimate, String> {
+pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, how: &How, project_path: &str) -> Result<RunEstimate, String> {
+    let parents = graph::group_parents(pipeline)?;
+    let selection = how.part.as_ref().map(|part| graph::select(pipeline, &parents, part)).transpose()?;
+    let top = |node: &PipelineNode| {
+        let mut at = &node.id;
+        while let Some(parent) = parents.get(at) {
+            at = parent;
+        }
+        at.clone()
+    };
+    let concerned: Vec<&PipelineNode> = pipeline.nodes.iter().filter(|n| selection.as_ref().is_none_or(|s| s.members.contains(&top(n)))).collect();
+    let has_sample = |n: &PipelineNode| {
+        let asked = how.part.as_ref().is_some_and(|p| p.step == n.id);
+        n.sample.is_some() && !asked && nodes::find(&n.node_type).is_some_and(|k| k.manifest().takes_sample())
+    };
+    let sample_count = concerned.iter().filter(|n| has_sample(n)).count();
+    let works = |n: &&&PipelineNode| !(how.samples && has_sample(n) || selection.as_ref().is_some_and(|s| s.recorded.contains(&top(n))));
+    let working: Vec<&PipelineNode> = concerned.iter().filter(works).copied().collect();
+
     // Build a map of loop-child node IDs to their estimated iteration count
     let mut loop_multipliers: HashMap<String, usize> = HashMap::new(); // child_id -> estimated iterations
     for node in &pipeline.nodes {
@@ -779,7 +799,7 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, project_path: 
     let mut effective_ai_count: usize = 0;
     let mut ai_count: usize = 0;
     let mut shell_count: usize = 0;
-    for node in &pipeline.nodes {
+    for node in &working {
         let Some(kind) = nodes::find(&node.node_type).map(|k| k.manifest()) else { continue };
         if kind.ai {
             ai_count += 1;
@@ -788,7 +808,7 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, project_path: 
             shell_count += 1;
         }
     }
-    let other_count = pipeline.nodes.len() - ai_count - shell_count;
+    let other_count = working.len() - ai_count - shell_count;
 
     let avg = db::get_avg_ai_step_cost(pool, project_path).await?;
 
@@ -813,6 +833,7 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, project_path: 
         estimated_low: low,
         estimated_high: high,
         max_cost_usd: pipeline.max_cost_usd,
+        sample_count,
     })
 }
 

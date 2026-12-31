@@ -11,6 +11,7 @@ import { chooseProject, saveCurrent, switchProject } from "../../lib/actions";
 import { useStudioRunning } from "../../hooks/useStudioRun";
 import { requestRun } from "../../lib/requestRun";
 import { logError, addToast } from "../../lib/errorReporter";
+import type { How } from "../../types/run";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -56,13 +57,14 @@ export default function TopBar() {
   const openDock = useUIStore((s) => s.openDock);
   const inStudio = useUIStore((s) => s.page === "studio");
   const runDialog = useUIStore((s) => s.runDialog);
+  const runPart = useUIStore((s) => s.runPart);
   const askToRun = useUIStore((s) => s.askToRun);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
   const savedPipeline = usePipelineStore((s) => s.savedPipeline);
   const createPipeline = usePipelineStore((s) => s.createPipeline);
 
-  const doRun = async (inputs: Record<string, string>) => {
+  const doRun = async (inputs: Record<string, string>, how: How) => {
     if (!currentPipeline || !currentProject) return;
     askToRun(null);
     openDock("liveLog");
@@ -72,6 +74,7 @@ export default function TopBar() {
         inputs,
         settings.claude_cli_path || "claude",
         currentProject.path,
+        how,
       );
     } catch (e) {
       logError(`Run failed: ${e}`, "TopBar");
@@ -209,6 +212,7 @@ export default function TopBar() {
         open={runDialog === "inputs"}
         pipeline={currentPipeline}
         variables={currentPipeline?.variables || {}}
+        part={runPart}
         onRun={doRun}
         onCancel={() => askToRun(null)}
       />
@@ -242,7 +246,7 @@ export default function TopBar() {
         onComplete={() => {
           askToRun(null);
           // After wizard completes, proceed to input prompt
-          void requestRun();
+          void requestRun(runPart);
         }}
         onCancel={() => askToRun(null)}
       />

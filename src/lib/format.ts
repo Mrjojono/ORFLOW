@@ -48,6 +48,16 @@ export function formatMoment(iso: string): string {
   return `${at.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
 }
 
+/** "today at 14:32", "tomorrow at 09:00", "Mon 4 Jan at 09:00". */
+export function formatNext(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const day = [now, tomorrow].findIndex((d) => d.toDateString() === at.toDateString());
+  const name = ["today", "tomorrow"][day] ?? at.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  return `${name} at ${time}`;
+}
+
 export function formatElapsed(startedAt: string): string {
   try {
     const start = new Date(startedAt).getTime();

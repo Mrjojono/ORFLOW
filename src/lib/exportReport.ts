@@ -1,5 +1,6 @@
 import type { ApprovalRow, RunState } from "../types/run";
 import type { Pipeline } from "../types/pipeline";
+import { unusual } from "./runs";
 
 function formatCostForReport(cost: number): string {
   if (cost < 0.01) return `$${cost.toFixed(4)}`;
@@ -20,6 +21,7 @@ export function generateRunReport(
   lines.push(`- **Pipeline**: ${runState.pipeline_name}`);
   lines.push(`- **Run ID**: ${runState.run_id}`);
   lines.push(`- **Status**: ${runState.status.toUpperCase()}`);
+  if (unusual(runState.how).length) lines.push(`- **Kind**: ${unusual(runState.how).join(", ")}`);
   lines.push(`- **Total Cost**: ${formatCostForReport(runState.total_cost_usd)}`);
   lines.push("");
 

@@ -3,9 +3,13 @@ import { useState, useEffect } from "react";
 import type { PipelineVariables, Pipeline } from "../../types/pipeline";
 import { nodeType } from "../../lib/nodeTypes";
 import { estimateRun, type RunEstimate } from "../../lib/tauri";
+import { describePart } from "../../lib/runPart";
+import { lastRunOf } from "../../lib/runs";
 import { useProjectStore } from "../../stores/projectStore";
+import type { How, Part } from "../../types/run";
 import { Play } from "lucide-react";
 import { Button } from "../ui/button";
+import { CheckField } from "../ui/checkbox";
 import { Dialog, DialogBody, DialogFooter } from "../ui/dialog";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
@@ -14,7 +18,9 @@ interface InputPromptProps {
   open: boolean;
   pipeline: Pipeline | null;
   variables: PipelineVariables;
-  onRun: (inputs: Record<string, string>) => void;
+  /** What to run, if it is not the whole pipeline. */
+  part: Part | null;
+  onRun: (inputs: Record<string, string>, how: How) => void;
   onCancel: () => void;
 }
 
@@ -22,6 +28,7 @@ export default function InputPrompt({
   open,
   pipeline,
   variables,
+  part,
   onRun,
   onCancel,
 }: InputPromptProps) {
@@ -69,16 +76,20 @@ export default function InputPrompt({
   const [estimate, setEstimate] = useState<RunEstimate | null>(null);
   const [costLoading, setCostLoading] = useState(true);
 
+  const [samples, setSamples] = useState(false);
+  // To try a part, what was kept for that is what one wants
+  useEffect(() => setSamples(!!part), [open, part]);
+
   useEffect(() => {
     if (!open || !pipeline) return;
     let cancelled = false;
     setCostLoading(true);
-    estimateRun(pipeline, useProjectStore.getState().currentProject?.path ?? "")
+    estimateRun(pipeline, useProjectStore.getState().currentProject?.path ?? "", { part: part ?? undefined, samples })
       .then((est) => { if (!cancelled) setEstimate(est); })
       .catch(() => { if (!cancelled) setEstimate(null); })
       .finally(() => { if (!cancelled) setCostLoading(false); });
     return () => { cancelled = true; };
-  }, [open, pipeline]);
+  }, [open, pipeline, part, samples]);
 
   // Reset values when variables or pipeline change
   useEffect(() => {
@@ -96,6 +107,7 @@ export default function InputPrompt({
   if (!open) return null;
 
   // Use backend estimate for node counts and cost projections
+  const sampleCount = estimate?.sample_count ?? 0;
   const aiCount = estimate?.ai_node_count ?? 0;
   const shellCount = estimate?.shell_node_count ?? 0;
   const subPipelineCount = pipeline
@@ -118,7 +130,11 @@ export default function InputPrompt({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onRun(values);
+    onRun(values, {
+      part: part ?? undefined,
+      after: (part && pipeline && lastRunOf(pipeline)) || undefined,
+      samples: (samples && sampleCount > 0) || undefined,
+    });
   };
 
   const runButtonLabel = (() => {
@@ -156,8 +172,8 @@ export default function InputPrompt({
       onClose={onCancel}
       closeOnOutsideClick={false}
       icon={<Play />}
-      title="Run Pipeline"
-      description={hasFields ? "Provide inputs and variables before starting." : "Ready to run this pipeline."}
+      title={part ? "Run a Part" : "Run Pipeline"}
+      description={part && pipeline ? describePart(pipeline, part) : hasFields ? "Provide inputs and variables before starting." : "Ready to run this pipeline."}
       className="max-w-md"
     >
       <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
@@ -175,6 +191,18 @@ export default function InputPrompt({
               {rootInputKeys.length > 0 && <h3 className="text-xs font-semibold text-foreground">Variables</h3>}
               {varKeys.map((key) => field(key, variables[key] || `Enter ${key}...`))}
             </section>
+          )}
+
+          {part && part.extent !== "until" && (
+            <p className="text-xs text-subtle">The steps before are not run again: their last results are used.</p>
+          )}
+          {sampleCount > 0 && (
+            <CheckField
+              label={`Use the test data of ${sampleCount} ${sampleCount === 1 ? "step" : "steps"}`}
+              hint="They give the result that you kept, without doing their work."
+              checked={samples}
+              onCheckedChange={setSamples}
+            />
           )}
 
           {/* Cost Estimate Section */}

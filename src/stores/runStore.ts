@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   ApprovalRequest,
+  How,
   NodeLogBatchEvent,
   NodeLogEvent,
   RunRow,
@@ -156,6 +157,7 @@ interface RunStoreState {
     inputs: Record<string, string>,
     cliPath: string,
     projectPath: string,
+    how?: How,
   ) => Promise<void>;
   cancelRun: (runId: string) => Promise<void>;
   respondToApproval: (request: ApprovalRequest, approved: boolean, comment?: string) => Promise<void>;
@@ -208,8 +210,8 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   persistedHistory: [],
   historyError: null,
 
-  startRun: async (pipeline, inputs, cliPath, projectPath) => {
-    await api.startRun(pipeline, inputs, cliPath, projectPath);
+  startRun: async (pipeline, inputs, cliPath, projectPath, how) => {
+    await api.startRun(pipeline, inputs, cliPath, projectPath, how);
   },
 
   cancelRun: (runId) => api.cancelRun(runId),

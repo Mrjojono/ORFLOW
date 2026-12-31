@@ -155,6 +155,6 @@ pub async fn get_usage_stats(app: AppHandle, project_path: Option<String>) -> Re
 }
 
 #[tauri::command]
-pub async fn estimate_run(app: AppHandle, pipeline: Pipeline, project_path: String) -> Result<RunEstimate, String> {
-    estimate(&engine(&app)?.pool, &pipeline, &project_path).await
+pub async fn estimate_run(app: AppHandle, pipeline: Pipeline, project_path: String, how: Option<How>) -> Result<RunEstimate, String> {
+    estimate(&engine(&app)?.pool, &pipeline, &how.unwrap_or_default(), &project_path).await
 }

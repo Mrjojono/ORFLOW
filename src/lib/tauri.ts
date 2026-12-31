@@ -4,8 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AgentInfo, AgentContent } from "../types/agent";
 import type { AppSettings } from "../types/settings";
 import type { ProjectInfo, RecentProjects } from "../types/project";
-import type { Pipeline, PipelineInfo } from "../types/pipeline";
-import type { RunView, RunRow, RunStepRow, ApprovalRow, UsageStats } from "../types/run";
+import type { Pipeline, PipelineInfo, Sample } from "../types/pipeline";
+import type { How, RunView, RunRow, RunStepRow, ApprovalRow, TriggerView, UsageStats } from "../types/run";
 import type { Pipeline as RunPipeline } from "../types/pipeline";
 import type { LogInfo } from "../types/errorLog";
 import type { Policy } from "../types/policy";
@@ -147,13 +147,35 @@ export async function startRun(
   inputs: Record<string, string>,
   claudeCliPath: string,
   projectPath: string,
+  how: How = {},
 ): Promise<string> {
   return invoke("start_run", {
     pipeline,
     inputs,
     claudeCliPath,
     projectPath,
+    how,
   });
+}
+
+/** The steps that are running go on to their end, no other one starts. */
+export async function pauseRun(runId: string, paused: boolean): Promise<void> {
+  return invoke("pause_run", { runId, paused });
+}
+
+/** What a step gave in a run, whole. */
+export async function getStepResult(runId: string, nodeId: string): Promise<Sample> {
+  return invoke("get_step_result", { runId, nodeId });
+}
+
+/** Pipelines that may start by themselves, in every project. */
+export async function listTriggers(): Promise<TriggerView[]> {
+  return invoke("list_triggers");
+}
+
+/** It follows what is saved in the file of the pipeline. */
+export async function setTrigger(projectPath: string, pipelineId: string, on: boolean): Promise<void> {
+  return invoke("set_trigger", { projectPath, pipelineId, on });
 }
 
 export async function cancelRun(runId: string): Promise<void> {
@@ -222,10 +244,12 @@ export interface RunEstimate {
   estimated_low: number | null;
   estimated_high: number | null;
   max_cost_usd: number | null;
+  /** Steps that could give their test data instead of doing their work. */
+  sample_count: number;
 }
 
-export async function estimateRun(pipeline: Pipeline, projectPath: string): Promise<RunEstimate> {
-  return invoke("estimate_run", { pipeline, projectPath });
+export async function estimateRun(pipeline: Pipeline, projectPath: string, how: How): Promise<RunEstimate> {
+  return invoke("estimate_run", { pipeline, projectPath, how });
 }
 
 // Settings

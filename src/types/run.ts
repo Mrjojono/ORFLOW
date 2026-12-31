@@ -21,6 +21,38 @@ export interface NodeResult {
   tokens?: { input: number; output: number } | null;
 }
 
+/** How a run was asked for. Mirrors `core/src/how.rs`. */
+export interface How {
+  /** What started it. Absent: the user. */
+  by?: "schedule" | "files";
+  files?: string[];
+  /** Absent: the whole pipeline. */
+  part?: Part;
+  /** The run whose results are used by the steps of that part. */
+  after?: string;
+  /** Steps that have test data give it instead of doing their work. */
+  samples?: boolean;
+}
+
+/** `until`: the step and all it needs. `from`: the step and all that follows. */
+export interface Part {
+  extent: "until" | "from" | "only";
+  step: string;
+}
+
+/** A pipeline that may start by itself. Mirrors `core/src/triggers.rs`. */
+export interface TriggerView {
+  project_path: string;
+  pipeline_id: string;
+  pipeline_name: string | null;
+  /** `null`: it waits for files, or for its problem to be solved. */
+  next_at: string | null;
+  last_run_at: string | null;
+  problem: string | null;
+  /** Why it did not start the last time. */
+  missed: { at: string; why: string } | null;
+}
+
 export interface RunState {
   run_id: string;
   pipeline_name: string;
@@ -28,11 +60,12 @@ export interface RunState {
   project_path?: string | null;
   /** When it was asked for, then when it started. */
   started_at?: string;
-  /** `queued`, `running`, or how it ended. */
+  /** `queued`, `running`, `paused`, or how it ended. */
   status: string;
   node_results: Record<string, NodeResult>;
   current_node: string | null;
   total_cost_usd: number;
+  how?: How;
   seq?: number;
 }
 
@@ -102,6 +135,7 @@ export interface RunRow {
   status: string;
   trigger_input: string | null;
   resumed_from: string | null;
+  how?: How;
   failed_node_id: string | null;
   failed_step: string | null;
   /** Steps that ended, those that failed, and what they cost. */
