@@ -1,6 +1,6 @@
 //! External commands: started, streamed, and stopped with everything they started.
 
-use crate::executor::{parse_cost_from_stderr, NodeStatus};
+use crate::engine::{parse_cost_from_stderr, NodeStatus};
 use crate::text;
 use std::collections::BTreeSet;
 use std::process::Stdio;
@@ -23,6 +23,8 @@ pub struct Outcome {
     pub output: String,
     /// Claude conversation, to continue it in a later step.
     pub session_id: Option<String>,
+    /// Trying again would change nothing.
+    pub is_final: bool,
 }
 
 impl Outcome {
@@ -32,7 +34,7 @@ impl Outcome {
             NodeStatus::Failed => Some(1),
             _ => None,
         };
-        Self { status, exit_code, cost_usd: None, output: output.into(), session_id: None }
+        Self { status, exit_code, cost_usd: None, output: output.into(), session_id: None, is_final: false }
     }
 }
 
@@ -351,5 +353,6 @@ pub async fn run(
         cost_usd: if claude { done.cost_usd.or_else(|| parse_cost_from_stderr(&done.stderr)) } else { None },
         output: done.answer.unwrap_or(done.stdout),
         session_id: done.session_id,
+        is_final: false,
     }
 }

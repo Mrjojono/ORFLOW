@@ -485,7 +485,7 @@ describe("sub-pipeline validation", () => {
     const blockers = errorsBySeverity(errors, "error");
     expect(blockers).toHaveLength(1);
     expect(blockers[0].message).toContain('"SubP"');
-    expect(blockers[0].message).toContain("no pipeline selected");
+    expect(blockers[0].message).toContain('"Pipeline to run" is empty');
   });
 
   it("should not error when sub-pipeline node has a pipeline_ref", () => {

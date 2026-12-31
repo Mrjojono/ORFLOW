@@ -1,7 +1,6 @@
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import type { NodeType } from "../../../types/pipeline";
-import { NODE_TYPE_META } from "../../../types/pipeline";
+import { nodeType as findType } from "../../../lib/nodeTypes";
 import { Bot, Layers, Link2, Repeat } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { Status, StatusIcon } from "../../ui/status";
@@ -9,8 +8,9 @@ import NodeIcon, { NodeIconTile } from "./NodeIcons";
 
 export interface FlowNodeData {
   label: string;
-  nodeType: NodeType;
-  instructions?: string;
+  nodeType: string;
+  /** What it does, in a few words. */
+  summary?: string;
   inputs?: string[];
   outputs?: string[];
   runStatus?: string;
@@ -19,7 +19,8 @@ export interface FlowNodeData {
   costUsd?: number;
   durationStr?: string;
   groupParentName?: string;
-  groupParentType?: NodeType;
+  /** The group runs it once per item. */
+  groupRepeats?: boolean;
   /** Which side the parent-child synthetic edge connects to: "left" (default) or "right" */
   groupParentSide?: "left" | "right";
   hasIncoming?: boolean;
@@ -34,12 +35,12 @@ const row = "flex items-center gap-1.5 border-t border-border-subtle px-3 py-1.5
 const BaseNode = memo(function BaseNode({ data, selected }: NodeProps) {
   const nodeData = data as unknown as FlowNodeData;
   const nodeType = nodeData.nodeType;
-  const meta = NODE_TYPE_META[nodeType];
+  const kind = findType(nodeType);
 
   const runStatus = nodeData.runStatus;
   const compact = nodeData.compact === true;
-  const isComment = nodeType === "comment";
-  const isCode = nodeType === "shell" || nodeType === "git";
+  const isComment = kind.role === "note";
+  const isCode = kind.commands;
   const isGroupChild = !!nodeData.groupParentName;
   const parentSide = nodeData.groupParentSide ?? "left";
   const childOnLeft = isGroupChild && parentSide === "left";
@@ -47,7 +48,7 @@ const BaseNode = memo(function BaseNode({ data, selected }: NodeProps) {
   const hasIncoming = nodeData.hasIncoming === true;
   const hasOutgoing = nodeData.hasOutgoing === true;
   const childHandleClass = isGroupChild
-    ? nodeData.groupParentType === "parallel" ? "af-handle-child-parallel" : "af-handle-child"
+    ? nodeData.groupRepeats ? "af-handle-child" : "af-handle-child-parallel"
     : "";
 
   return (
@@ -102,7 +103,7 @@ const BaseNode = memo(function BaseNode({ data, selected }: NodeProps) {
               <div className="truncate text-xs font-semibold text-foreground">
                 {nodeData.label}
               </div>
-              <div className="text-2xs text-subtle">{meta.label}</div>
+              <div className="text-2xs text-subtle">{kind.label}</div>
             </div>
           </div>
 
@@ -125,22 +126,22 @@ const BaseNode = memo(function BaseNode({ data, selected }: NodeProps) {
           {/* Group this step belongs to (loop or parallel) */}
           {nodeData.groupParentName && (
             <div className={row}>
-              {nodeData.groupParentType === "loop"
+              {nodeData.groupRepeats
                 ? <Repeat className="size-3 shrink-0 text-subtle" />
                 : <Layers className="size-3 shrink-0 text-subtle" />}
               <span className="truncate">
-                {nodeData.groupParentType === "loop"
+                {nodeData.groupRepeats
                   ? `repeats in ${nodeData.groupParentName}`
                   : `runs in ${nodeData.groupParentName}`}
               </span>
             </div>
           )}
 
-          {/* Instructions preview */}
-          {nodeData.instructions && (
+          {/* What it does */}
+          {nodeData.summary && (
             <div className="border-t border-border-subtle px-3 py-1.5">
               <div className={cn("line-clamp-2 text-2xs break-words text-muted", isCode && "font-mono")}>
-                {nodeData.instructions}
+                {nodeData.summary}
               </div>
             </div>
           )}

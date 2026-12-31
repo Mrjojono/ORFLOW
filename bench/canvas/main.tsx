@@ -1,13 +1,14 @@
 // Renders the real <Canvas> with N nodes and times what the user feels.
+import "../../src/testSetup";
 import ReactDOM from "react-dom/client";
 import Canvas from "../../src/components/canvas/Canvas";
 import { computeLayout } from "../../src/lib/autoLayout";
 import { usePipelineStore } from "../../src/stores/pipelineStore";
 import { useRunStore } from "../../src/stores/runStore";
-import type { NodeType, Pipeline } from "../../src/types/pipeline";
+import type { Pipeline } from "../../src/types/pipeline";
 import "../../src/styles/globals.css";
 
-const TYPES: NodeType[] = ["ai-task", "shell", "git", "approval-gate"];
+const TYPES: string[] = ["ai-task", "shell", "git", "approval-gate"];
 
 /** Resolves once the next frame has been produced. */
 const frame = () =>

@@ -1,0 +1,368 @@
+[
+  {
+    "type": "ai-task",
+    "label": "AI Task",
+    "description": "Run a prompt with Claude Code",
+    "friendly_label": "AI Step",
+    "friendly_description": "Ask Claude to do something with your code",
+    "icon": "sparkles",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": true,
+    "commands": false,
+    "retries": true,
+    "asks": false,
+    "fields": [
+      {
+        "key": "instructions",
+        "label": "What should this step do?",
+        "help": "",
+        "placeholder": "e.g., Review the code for bugs and suggest improvements",
+        "input": {
+          "kind": "text"
+        },
+        "required": true,
+        "advanced": false
+      },
+      {
+        "key": "agent",
+        "label": "Agent",
+        "help": "A Claude agent of this project, or none to use the instructions only",
+        "placeholder": "",
+        "input": {
+          "kind": "agent"
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "model",
+        "label": "Model",
+        "help": "Haiku is the fastest, Opus the most capable",
+        "placeholder": "",
+        "input": {
+          "kind": "model"
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "requires_tools",
+        "label": "MCP tools required",
+        "help": "Names of MCP servers. The run does not start if one is missing.",
+        "placeholder": "e.g., mcp-atlassian, github-mcp",
+        "input": {
+          "kind": "list"
+        },
+        "required": false,
+        "advanced": true
+      },
+      {
+        "key": "cache",
+        "label": "Reuse the result if nothing changed",
+        "help": "Skips this step when its instructions are the same as last time",
+        "placeholder": "",
+        "input": {
+          "kind": "switch"
+        },
+        "required": false,
+        "advanced": false
+      }
+    ]
+  },
+  {
+    "type": "shell",
+    "label": "Shell",
+    "description": "Execute a shell command",
+    "friendly_label": "Run Command",
+    "friendly_description": "Run a command on your computer",
+    "icon": "terminal",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "commands": true,
+    "retries": true,
+    "asks": false,
+    "fields": [
+      {
+        "key": "instructions",
+        "label": "Command to run",
+        "help": "",
+        "placeholder": "e.g., npm test",
+        "input": {
+          "kind": "code"
+        },
+        "required": true,
+        "advanced": false
+      }
+    ]
+  },
+  {
+    "type": "git",
+    "label": "Git",
+    "description": "Run a git operation",
+    "friendly_label": "Git Action",
+    "friendly_description": "Run a git operation",
+    "icon": "git",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "commands": true,
+    "retries": true,
+    "asks": false,
+    "fields": [
+      {
+        "key": "instructions",
+        "label": "Git command",
+        "help": "",
+        "placeholder": "e.g., git add -A && git commit",
+        "input": {
+          "kind": "code"
+        },
+        "required": true,
+        "advanced": false
+      }
+    ]
+  },
+  {
+    "type": "parallel",
+    "label": "Parallel",
+    "description": "Run children simultaneously",
+    "friendly_label": "Parallel Group",
+    "friendly_description": "Run multiple steps at the same time",
+    "icon": "layers",
+    "advanced": true,
+    "role": "group",
+    "has_children": true,
+    "repeats": false,
+    "ai": false,
+    "commands": false,
+    "retries": false,
+    "asks": false,
+    "fields": [
+      {
+        "key": "children",
+        "label": "Steps to run together",
+        "help": "They run at the same time",
+        "placeholder": "",
+        "input": {
+          "kind": "steps"
+        },
+        "required": false,
+        "advanced": false
+      }
+    ]
+  },
+  {
+    "type": "loop",
+    "label": "Loop",
+    "description": "Run children for each item of a list",
+    "friendly_label": "Repeat",
+    "friendly_description": "Repeat steps for each item in a list",
+    "icon": "repeat",
+    "advanced": true,
+    "role": "group",
+    "has_children": true,
+    "repeats": true,
+    "ai": false,
+    "commands": false,
+    "retries": false,
+    "asks": false,
+    "fields": [
+      {
+        "key": "instructions",
+        "label": "Items to repeat for",
+        "help": "",
+        "placeholder": "{output.previous-step}, or one item per line",
+        "input": {
+          "kind": "text"
+        },
+        "required": true,
+        "advanced": false
+      },
+      {
+        "key": "children",
+        "label": "Steps to repeat",
+        "help": "They run once per item. The current one is $LOOP_ITEM.",
+        "placeholder": "",
+        "input": {
+          "kind": "steps"
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "loop_separator",
+        "label": "Items are separated by",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "separator"
+        },
+        "required": false,
+        "advanced": true
+      },
+      {
+        "key": "max_iterations",
+        "label": "Maximum items",
+        "help": "100 if empty. The items after that are ignored.",
+        "placeholder": "",
+        "input": {
+          "kind": "number",
+          "min": 1.0,
+          "max": 1000.0
+        },
+        "required": false,
+        "advanced": true
+      },
+      {
+        "key": "loop_timeout",
+        "label": "Time limit for the whole loop (seconds)",
+        "help": "",
+        "placeholder": "No limit",
+        "input": {
+          "kind": "number",
+          "min": 1.0,
+          "max": 86400.0
+        },
+        "required": false,
+        "advanced": true
+      },
+      {
+        "key": "loop_model",
+        "label": "Model for the AI steps inside",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "model"
+        },
+        "required": false,
+        "advanced": true
+      }
+    ]
+  },
+  {
+    "type": "approval-gate",
+    "label": "Approval Gate",
+    "description": "Pause for manual approval",
+    "friendly_label": "Wait for Approval",
+    "friendly_description": "Pause and wait for you to approve before continuing",
+    "icon": "shield",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "commands": false,
+    "retries": false,
+    "asks": true,
+    "fields": [
+      {
+        "key": "instructions",
+        "label": "What to check before approving",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "text"
+        },
+        "required": false,
+        "advanced": false
+      }
+    ]
+  },
+  {
+    "type": "sub-pipeline",
+    "label": "Sub-pipeline",
+    "description": "Call another pipeline",
+    "friendly_label": "Run Another Pipeline",
+    "friendly_description": "Run a different pipeline as a step",
+    "icon": "workflow",
+    "advanced": true,
+    "role": "group",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "commands": false,
+    "retries": false,
+    "asks": false,
+    "fields": [
+      {
+        "key": "pipeline_ref",
+        "label": "Pipeline to run",
+        "help": "All of its steps run, then this one is over",
+        "placeholder": "",
+        "input": {
+          "kind": "pipeline"
+        },
+        "required": true,
+        "advanced": false
+      }
+    ]
+  },
+  {
+    "type": "wait",
+    "label": "Wait",
+    "description": "Wait for a given time",
+    "friendly_label": "Wait",
+    "friendly_description": "Wait a moment before the next step",
+    "icon": "clock",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "commands": false,
+    "retries": false,
+    "asks": false,
+    "fields": [
+      {
+        "key": "config.seconds",
+        "label": "Seconds",
+        "help": "Up to 24 hours",
+        "placeholder": "",
+        "input": {
+          "kind": "number",
+          "min": 0.0,
+          "max": 86400.0
+        },
+        "required": true,
+        "advanced": false
+      }
+    ]
+  },
+  {
+    "type": "comment",
+    "label": "Comment",
+    "description": "Annotation, never executed",
+    "friendly_label": "Note",
+    "friendly_description": "Add a note to the canvas (does not run)",
+    "icon": "note",
+    "advanced": false,
+    "role": "note",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "commands": false,
+    "retries": false,
+    "asks": false,
+    "fields": [
+      {
+        "key": "instructions",
+        "label": "Note",
+        "help": "",
+        "placeholder": "Write your note here...",
+        "input": {
+          "kind": "text"
+        },
+        "required": false,
+        "advanced": false
+      }
+    ]
+  }
+]

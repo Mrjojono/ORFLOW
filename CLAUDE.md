@@ -27,23 +27,25 @@ agent-flow/
 │   ├── types/              # TypeScript type definitions
 │   ├── lib/                # Utilities (tauri.ts, format.ts, errorReporter.ts, autoLayout.ts)
 │   └── hooks/              # Custom React hooks
-├── src-tauri/              # Rust backend (Tauri v2)
-│   └── src/
-│       ├── lib.rs          # Plugin registration, command handlers
-│       ├── main.rs         # Entry point
-│       ├── executor.rs     # Run commands (start, resume, cancel, approvals) and run state
-│       ├── runner.rs       # Runs the steps: scheduling, groups, sub-pipelines, sessions, costs
-│       ├── graph.rs        # Execution order, link conditions, retry links (no I/O)
-│       ├── process.rs      # Child processes: output, timeout, cancel, whole-tree kill
-│       ├── files.rs        # Atomic writes and backups
-│       ├── shell.rs        # Gives data to bash scripts without turning it into code
-│       ├── policy.rs       # Allowed, to confirm, blocked
-│       ├── secrets.rs      # System keychain, hiding values
-│       ├── text.rs         # UTF-8-safe cuts: never slice a string by bytes
-│       ├── pipeline_engine.rs  # Pipeline CRUD, agent markdown generation
-│       ├── db.rs           # SQLite persistence (runs, costs, usage stats)
+├── src-tauri/
+│   ├── core/src/           # `agentflow-core`: the whole engine, without Tauri
+│   │   ├── engine.rs       # Start, resume, cancel, answer; run state; `Events` trait
+│   │   ├── runner.rs       # Scheduling, attempts, history, sessions, costs
+│   │   ├── graph.rs        # Execution order, link conditions, retry links (no I/O)
+│   │   ├── nodes/          # One file per kind of step, and the registry (`mod.rs`)
+│   │   ├── step.rs         # What a kind of step can use: texts, commands, questions, children
+│   │   ├── process.rs      # Child processes: output, timeout, cancel, whole-tree kill
+│   │   ├── shell.rs        # Gives data to bash scripts without turning it into code
+│   │   ├── policy.rs       # Allowed, to confirm, blocked
+│   │   ├── secrets.rs      # System keychain, hiding values
+│   │   ├── projects.rs     # Open projects, trust, limits on paths
+│   │   ├── pipelines.rs    # Pipeline files, conversion of older ones, agent markdown
+│   │   ├── files.rs        # Atomic writes and backups
+│   │   ├── text.rs         # UTF-8-safe cuts: never slice a string by bytes
+│   │   └── db.rs           # SQLite persistence (runs, costs, usage stats)
+│   └── src/                # The app: thin `#[tauri::command]` wrappers around the core
+│       ├── executor.rs, pipeline_engine.rs, project_manager.rs, secrets.rs
 │       ├── agent_manager.rs    # Agent file management
-│       ├── project_manager.rs  # Open projects, trust, limits on paths
 │       ├── git_watcher.rs  # File system watcher for live reload
 │       ├── settings.rs     # App settings, CLI detection
 │       └── error_log.rs    # Log file reading/export commands
@@ -62,10 +64,12 @@ agent-flow/
 - **State management**: Zustand stores with actions that call Tauri commands. No Redux.
 - **Error handling**: Use `logError()` / `logWarning()` from `src/lib/errorReporter.ts` + `addToast()` from `uiStore`. Never use `alert()` or `confirm()`: Tauri makes `confirm()` async, so it is always truthy. Ask with `useUIStore.getState().ask()`.
 - **Saving**: every pipeline write goes through `save_pipeline` (Rust), other files through `files::write_atomic`. Side panels declare unapplied edits with `useDraft`.
+- **Engine**: no Tauri in `core`, and no name of a step type outside `core/src/nodes/`: ask the manifest (`role`, `ai`, `commands`...).
+- **Scheduling**: a step starts as soon as everything it needs is over, including the results it mentions. It only sees results of steps that lead to it.
 - **Links**: no condition means `success`; `failure` and `always` are explicit. A step waits for all its entries. Children of loop/parallel only run through their group.
-- **Data in scripts**: never paste a value into a command. `shell::prepare` turns `{output.x}` into an environment variable; anything new a script can refer to goes through `runner::references`.
+- **Data in scripts**: never paste a value into a command. `shell::prepare` turns `{output.x}` into an environment variable; anything new a script can refer to goes through `step::references`.
 - **Secrets**: `secrets.rs` only. Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
-- **Projects**: a command that takes a path starts with `project_manager::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
+- **Projects**: a command that takes a path starts with `projects::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
 - **Rules**: `policy.rs` decides if a command runs, asks or is blocked. Claude gets the same rules through `claude_args`.
 - **Starting a run**: only through `requestRun()` (`src/lib/requestRun.ts`).
 - **Markdown**: only through `renderMarkdown()` (`src/lib/markdown.ts`).
@@ -83,13 +87,13 @@ npm install              # Install frontend dependencies
 npm run tauri dev        # Start dev server with hot reload
 npm run tauri build      # Production build
 npx tsc --noEmit         # Type-check frontend
-cd src-tauri && cargo check  # Type-check backend
+cd src-tauri && cargo test --workspace  # Backend tests
 npm run test:keychain    # Secrets against a real, temporary keychain (Linux)
 ```
 
 ## Node Types
 
-All node types are defined in `src/types/pipeline.ts` (`NODE_TYPE_META`):
+To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, then run `UPDATE_NODE_TYPES=1 cargo test -p agentflow-core interface` to refresh the list used by the tests of the interface. The palette, the settings panel, the canvas and the checks before a run read it from `list_node_types`:
 
 - **ai-task** — Run a prompt with Claude CLI
 - **shell** — Execute a shell command
@@ -99,6 +103,7 @@ All node types are defined in `src/types/pipeline.ts` (`NODE_TYPE_META`):
 - **approval-gate** — Pause for manual approval
 - **sub-pipeline** — Reference another pipeline
 - **comment** — Annotation node (no execution)
+- **wait** — Wait for a given time (`config.seconds`)
 
 ## Canvas Features
 
@@ -109,7 +114,7 @@ All node types are defined in `src/types/pipeline.ts` (`NODE_TYPE_META`):
 
 ## Conventions
 
-- Node types are defined in `src/types/pipeline.ts` (`NODE_TYPE_META`)
+- No name of a step type in the interface: ask `nodeType(type)` (`src/lib/nodeTypes.ts`). Settings are drawn by `SettingField`, from the fields of the type
 - All Tauri command wrappers live in `src/lib/tauri.ts`
 - Duration formatting uses `formatDuration()` / `formatMs()` from `src/lib/format.ts`
 - Cost formatting: `$X.XX` for >= $0.01, `$X.XXXX` for < $0.01

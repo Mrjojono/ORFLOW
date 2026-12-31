@@ -1,0 +1,17 @@
+//! The engine of AgentFlow: pipelines, their files and their execution. It knows nothing of
+//! windows: an app gives it a database and receives its events.
+
+pub mod db;
+pub mod engine;
+pub mod files;
+pub mod graph;
+pub mod nodes;
+pub mod pipelines;
+pub mod policy;
+pub mod process;
+pub mod projects;
+pub mod runner;
+pub mod secrets;
+pub mod shell;
+pub mod step;
+pub mod text;

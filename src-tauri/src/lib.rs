@@ -1,29 +1,17 @@
-// `run` is compiled out of tests (see `AppHandle` in executor.rs), which leaves its commands unused.
-#![cfg_attr(test, allow(dead_code, unused_imports))]
-
 mod agent_manager;
-mod db;
 mod error_log;
-pub mod executor;
-mod files;
+mod executor;
 mod git_watcher;
-pub mod graph;
-pub mod pipeline_engine;
-mod policy;
-mod process;
+mod pipeline_engine;
 mod project_manager;
-pub mod runner;
 mod secrets;
 mod settings;
-mod shell;
-mod text;
 
-use std::sync::Mutex;
+use agentflow_core::{db, engine::Engine, process};
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri_plugin_log::{Target, TargetKind};
-use tokio::sync::Mutex as TokioMutex;
 
-#[cfg(not(test))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -31,7 +19,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Mutex::new(git_watcher::WatcherState { _watcher: None }))
-        .manage(TokioMutex::new(executor::ExecutorState::new()))
         .invoke_handler(tauri::generate_handler![
             // Agent CRUD
             agent_manager::list_agents,
@@ -40,6 +27,7 @@ pub fn run() {
             agent_manager::delete_agent,
             agent_manager::create_agent,
             // Pipeline CRUD
+            pipeline_engine::list_node_types,
             pipeline_engine::list_pipelines,
             pipeline_engine::read_pipeline,
             pipeline_engine::save_pipeline,
@@ -101,10 +89,11 @@ pub fn run() {
 
             // Initialize SQLite pool
             let handle = app.handle().clone();
+            let data_dir = app.path().app_data_dir()?;
             tauri::async_runtime::block_on(async move {
-                match db::init_pool(&handle).await {
+                match db::open(&data_dir).await {
                     Ok(pool) => {
-                        handle.manage(pool);
+                        handle.manage(Engine::new(pool, Arc::new(executor::Window(handle.clone()))));
                     }
                     Err(e) => {
                         log::error!("Failed to initialize database: {}", e);
@@ -126,7 +115,6 @@ pub fn run() {
 }
 
 /// Logging out or Ctrl+C in a terminal must also stop the commands of a run.
-#[cfg(not(test))]
 fn quit_on_signal(app: tauri::AppHandle) {
     #[cfg(unix)]
     tauri::async_runtime::spawn(async move {

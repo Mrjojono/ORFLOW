@@ -27,6 +27,7 @@ export default defineConfig(async () => ({
   test: {
     globals: true,
     environment: "node",
+    setupFiles: "src/testSetup.ts",
   },
   benchmark: {
     globals: true,

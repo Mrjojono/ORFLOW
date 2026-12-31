@@ -20,6 +20,7 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 | **Parallel** | Runs several steps at the same time |
 | **Loop** | Repeats steps for each item of a list |
 | **Approval Gate** | Waits for you to approve or reject |
+| **Wait** | Waits for a given time before the next step |
 | **Sub-pipeline** | Calls another workflow |
 | **Comment** | A note, never executed |
 
@@ -107,7 +108,7 @@ npx tsc --noEmit                      # frontend types
 npm test                              # frontend tests
 npm run test:keychain                 # secrets, in a temporary keychain (Linux)
 npm run bench:canvas                  # canvas speed at 50 to 500 nodes (needs Chromium)
-cd src-tauri && cargo clippy && cargo test
+cd src-tauri && cargo clippy --workspace && cargo test --workspace
 ```
 
 Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expected = "BUG …")]` (Rust). They pass while the bug exists; fixing it means removing the mark.
@@ -129,6 +130,8 @@ Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expect
 | `$NAME` | A variable of the pipeline |
 | `$LOOP_ITEM`, `$LOOP_INDEX`, `$LOOP_COUNT` | The current item, its position and the number of items |
 | `$secret.NAME` | A secret saved in the Variables panel |
+
+A step waits for the results it mentions, even without a link to them.
 
 In Shell and Git steps, this data is given by the environment and never read as code. Quote it as you would any variable: `git commit -m "{output.plan}"`. To run a variable that holds a whole command, write `eval "$NAME"`.
 

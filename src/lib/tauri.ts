@@ -1,3 +1,4 @@
+import type { NodeType } from "./nodeTypes";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentInfo, AgentContent } from "../types/agent";
 import type { AppSettings } from "../types/settings";
@@ -72,6 +73,8 @@ export async function detectProjectFromCwd(): Promise<string | null> {
 }
 
 // Pipeline CRUD
+export const listNodeTypes = () => invoke<NodeType[]>("list_node_types");
+
 export async function listPipelines(
   projectPath: string,
 ): Promise<PipelineInfo[]> {

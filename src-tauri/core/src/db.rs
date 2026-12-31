@@ -4,7 +4,6 @@ use sqlx::{Row, SqlitePool};
 use std::str::FromStr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
 
 use std::sync::OnceLock;
 
@@ -114,12 +113,9 @@ pub struct PipelineCostEntry {
     pub avg_duration_secs: Option<f64>,
 }
 
-pub async fn init_pool(app: &AppHandle) -> Result<SqlitePool, String> {
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to get app data dir: {}", e))?;
-    std::fs::create_dir_all(&data_dir)
+/// Open the database of the app, created if needed.
+pub async fn open(data_dir: &std::path::Path) -> Result<SqlitePool, String> {
+    std::fs::create_dir_all(data_dir)
         .map_err(|e| format!("Failed to create data dir: {}", e))?;
 
     let db_path = data_dir.join("agentflow.db");

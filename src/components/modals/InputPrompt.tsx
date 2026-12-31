@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import type { PipelineVariables, Pipeline } from "../../types/pipeline";
+import { nodeType } from "../../lib/nodeTypes";
 import { estimateRun, type RunEstimate } from "../../lib/tauri";
 import { Play } from "lucide-react";
 import { Button } from "../ui/button";
@@ -39,7 +40,7 @@ export default function InputPrompt({
     // Collect all child IDs of parallel/loop groups — they're implicitly connected
     const parallelChildIds = new Set<string>();
     for (const node of pipeline.nodes) {
-      if ((node.type === "parallel" || node.type === "loop") && node.children) {
+      if (nodeType(node.type).has_children && node.children) {
         for (const cid of node.children) parallelChildIds.add(cid);
       }
     }
@@ -102,14 +103,14 @@ export default function InputPrompt({
   const aiCount = estimate?.ai_node_count ?? 0;
   const shellCount = estimate?.shell_node_count ?? 0;
   const subPipelineCount = pipeline
-    ? pipeline.nodes.filter((n) => n.type === "sub-pipeline").length
+    ? pipeline.nodes.filter((n) => nodeType(n.type).role === "group" && !nodeType(n.type).has_children).length
     : 0;
   const otherCount = (estimate?.other_node_count ?? 0) - subPipelineCount;
 
   const requiredTools = pipeline
     ? [...new Set(
         pipeline.nodes
-          .filter((n) => n.type === "ai-task" && n.requires_tools?.length)
+          .filter((n) => n.requires_tools?.length)
           .flatMap((n) => n.requires_tools!)
       )]
     : [];

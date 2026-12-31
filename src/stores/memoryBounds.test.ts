@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { usePipelineStore } from "./pipelineStore";
 import { useRunStore } from "./runStore";
-import type { Pipeline, PipelineNode, NodeType } from "../types/pipeline";
+import type { Pipeline, PipelineNode } from "../types/pipeline";
 import type { RunState, NodeResult } from "../types/run";
 
 // Mock localStorage for Node test environment
@@ -26,7 +26,7 @@ function makeNode(name?: string, overrides?: Partial<PipelineNode>): PipelineNod
   return {
     id: uid(),
     name: name ?? "Node",
-    type: "shell" as NodeType,
+    type: "shell" as string,
     instructions: "echo test",
     inputs: [],
     outputs: [],

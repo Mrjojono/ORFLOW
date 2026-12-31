@@ -4,8 +4,9 @@
 //! belong to their group, which runs them itself. A link that touches a child from
 //! outside is therefore seen, at the outer level, as a link with its group.
 
-use crate::executor::NodeStatus;
-use crate::pipeline_engine::Pipeline;
+use crate::engine::{to_env_var_name, NodeStatus};
+use crate::nodes::{self, Role};
+use crate::pipelines::{Pipeline, PipelineNode};
 use std::collections::{HashMap, HashSet};
 
 /// A link between two steps of the same plan.
@@ -25,6 +26,9 @@ pub struct Plan {
     /// Steps that can start together, level after level.
     pub levels: Vec<Vec<String>>,
     pub links: Vec<Link>,
+    /// What must be over before each step is considered: the sources of its links, and the
+    /// steps whose results it mentions.
+    needs: HashMap<String, Vec<String>>,
 }
 
 /// Does this link let its target run? Without a condition, only success does.
@@ -40,7 +44,7 @@ pub fn should_execute_edge(condition: &Option<String>, status: &NodeStatus) -> b
 pub fn group_parents(pipeline: &Pipeline) -> Result<HashMap<String, String>, String> {
     let ids: HashSet<&str> = pipeline.nodes.iter().map(|n| n.id.as_str()).collect();
     let mut parents: HashMap<String, String> = HashMap::new();
-    for group in pipeline.nodes.iter().filter(|n| matches!(n.node_type.as_str(), "parallel" | "loop")) {
+    for group in pipeline.nodes.iter().filter(|n| nodes::find(&n.node_type).is_some_and(|k| k.manifest().has_children)) {
         for child in group.children.iter().flatten() {
             if *child != group.id && ids.contains(child.as_str()) {
                 parents.entry(child.clone()).or_insert_with(|| group.id.clone());
@@ -100,13 +104,21 @@ pub fn plan(pipeline: &Pipeline, members: &[String], parents: &HashMap<String, S
             || pipeline.edges.iter().any(|e| e.from == link.source && e.to == link.target)
     });
 
-    let mut waits: HashMap<&str, usize> = nodes.iter().map(|n| (*n, 0)).collect();
+    let levels = levels(&nodes, links.iter().filter(|l| !l.back).map(|l| (l.source.as_str(), l.target.as_str())));
+    let mut needs: HashMap<String, Vec<String>> = HashMap::new();
     for link in links.iter().filter(|l| !l.back) {
-        *waits.entry(link.target.as_str()).or_default() += 1;
+        needs.entry(link.target.clone()).or_default().push(link.source.clone());
     }
+    Plan { levels, links, needs }
+}
+
+/// Steps grouped by the length of the longest way that leads to them.
+fn levels<'a>(nodes: &[&'a str], before: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<Vec<String>> {
+    let mut waits: HashMap<&str, usize> = nodes.iter().map(|n| (*n, 0)).collect();
     let mut after: HashMap<&str, Vec<&str>> = HashMap::new();
-    for link in links.iter().filter(|l| !l.back) {
-        after.entry(link.source.as_str()).or_default().push(link.target.as_str());
+    for (source, target) in before {
+        *waits.entry(target).or_default() += 1;
+        after.entry(source).or_default().push(target);
     }
     let mut levels = Vec::new();
     let mut level: Vec<&str> = nodes.iter().copied().filter(|n| waits[n] == 0).collect();
@@ -123,7 +135,32 @@ pub fn plan(pipeline: &Pipeline, members: &[String], parents: &HashMap<String, S
         levels.push(level.iter().map(|n| n.to_string()).collect());
         level = next;
     }
-    Plan { levels, links }
+    levels
+}
+
+pub fn slug(name: &str) -> String {
+    name.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect()
+}
+
+/// Names under which the other steps find the results of this one.
+pub fn names_given(node: &PipelineNode) -> Vec<String> {
+    let mut names = vec![node.id.clone(), format!("{}_all", node.id), slug(&node.name)];
+    names.extend(node.outputs.iter().cloned());
+    names
+}
+
+/// Every name the text of this step uses for a result: `{output.name}` and `$NAME`.
+fn names_used(node: &PipelineNode) -> HashSet<String> {
+    let mut names: HashSet<String> = node.inputs.iter().cloned().collect();
+    for text in node.texts() {
+        names.extend(text.split("{output.").skip(1).filter_map(|rest| Some(rest.split_once('}')?.0.to_string())));
+        names.extend(text.split('$').skip(1).filter_map(|rest| {
+            let rest = rest.strip_prefix('{').unwrap_or(rest);
+            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
+            (end > 0).then(|| format!("${}", &rest[..end]))
+        }));
+    }
+    names
 }
 
 /// Links that point back to a step still being explored: removing them leaves no cycle.
@@ -174,6 +211,80 @@ fn closing_edges(nodes: &[&str], links: &[Link]) -> HashSet<(String, String)> {
 }
 
 impl Plan {
+    /// Make each step wait for the results that it, or a step inside it, mentions. Not when
+    /// they come after it: it then sees them if it runs again.
+    pub fn wait_for_mentions(&mut self, pipeline: &Pipeline, parents: &HashMap<String, String>) {
+        let members: Vec<String> = self.levels.iter().flatten().cloned().collect();
+        let known: HashSet<&str> = members.iter().map(String::as_str).collect();
+        let owner = |id: &str| {
+            let mut at = id;
+            while !known.contains(at) {
+                at = parents.get(at)?;
+            }
+            Some(at.to_string())
+        };
+        let inside: Vec<(&PipelineNode, String)> =
+            pipeline.nodes.iter().filter(|n| !nodes::is(n, Role::Note)).filter_map(|n| Some((n, owner(&n.id)?))).collect();
+        let mut givers: HashMap<String, Vec<&String>> = HashMap::new();
+        for (node, source) in &inside {
+            for name in names_given(node) {
+                givers.entry(format!("${}", to_env_var_name(&name))).or_default().push(source);
+                givers.entry(name).or_default().push(source);
+            }
+        }
+        let mut changed = false;
+        for (node, target) in &inside {
+            let mut sources: Vec<&String> = names_used(node).iter().filter_map(|n| givers.get(n)).flatten().copied().collect();
+            sources.sort_unstable();
+            sources.dedup();
+            for source in sources {
+                if source != target && !self.before(target).contains(source) && !self.before(source).contains(target) {
+                    self.needs.entry(target.clone()).or_default().push(source.clone());
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let nodes: Vec<&str> = members.iter().map(String::as_str).collect();
+            let pairs = members.iter().flat_map(|target| self.needs(target).iter().map(move |s| (s.as_str(), target.as_str())));
+            self.levels = levels(&nodes, pairs);
+        }
+    }
+
+    /// Steps that must be over before this one is considered.
+    pub fn needs(&self, id: &str) -> &[String] {
+        self.needs.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every step that must be over before this one, near or far.
+    fn before<'a>(&'a self, id: &str) -> HashSet<&'a String> {
+        let mut seen = HashSet::new();
+        let mut queue: Vec<&String> = self.needs(id).iter().collect();
+        while let Some(id) = queue.pop() {
+            if seen.insert(id) {
+                queue.extend(self.needs(id));
+            }
+        }
+        seen
+    }
+
+    /// Every step whose results this one may see: those that lead to it, links back included.
+    /// The others may or may not be over: what they give would depend on chance.
+    pub fn sees(&self, id: &str) -> HashSet<String> {
+        let back: Vec<&Link> = self.links.iter().filter(|l| l.back).collect();
+        let mut seen = HashSet::new();
+        let mut queue = vec![id];
+        while let Some(at) = queue.pop() {
+            let returning = back.iter().filter(|l| l.target == at).map(|l| &l.source);
+            for source in self.needs(at).iter().chain(returning) {
+                if seen.insert(source.clone()) {
+                    queue.push(source);
+                }
+            }
+        }
+        seen
+    }
+
     /// `starts` and every step after them.
     pub fn reachable<'a>(&self, starts: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
         let mut seen: HashSet<String> = HashSet::new();

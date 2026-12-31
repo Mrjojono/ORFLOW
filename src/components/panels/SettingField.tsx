@@ -1,0 +1,263 @@
+import { useEffect, useMemo, useState } from "react";
+import { Eye, Pencil } from "lucide-react";
+import { usePipelineStore } from "../../stores/pipelineStore";
+import { useAgentStore } from "../../stores/agentStore";
+import type { PipelineNode } from "../../types/pipeline";
+import { nodeType, type NodeField } from "../../lib/nodeTypes";
+import { MODEL_OPTIONS } from "../../data/models";
+import { Button } from "../ui/button";
+import { CheckField, Checkbox } from "../ui/checkbox";
+import { Field, Hint } from "../ui/field";
+import { Input, NumberInput, Textarea } from "../ui/input";
+import { Select } from "../ui/select";
+
+interface ControlProps<T = string> {
+  id: string;
+  value: T;
+  onChange: (value: unknown) => void;
+  field: NodeField;
+}
+
+interface SettingFieldProps {
+  field: NodeField;
+  node: PipelineNode;
+  value: unknown;
+  onChange: (value: unknown) => void;
+  /** The simple mode has no preview. */
+  isSimple: boolean;
+}
+
+/** The control for one setting of a step, chosen from what its type says of it. */
+export default function SettingField({ field, node, value, onChange, isSimple }: SettingFieldProps) {
+  const [preview, setPreview] = useState(false);
+  const { input } = field;
+  const text = value === undefined || value === null ? "" : String(value);
+
+  if (input.kind === "switch") {
+    return (
+      <CheckField
+        id={`setting-${field.key}`}
+        label={field.label}
+        hint={field.help}
+        checked={value === true}
+        onCheckedChange={(checked) => onChange(checked)}
+      />
+    );
+  }
+  if (input.kind === "steps") {
+    return <Steps field={field} node={node} chosen={Array.isArray(value) ? value : []} onChange={onChange} />;
+  }
+
+  const props = { value: text, onChange, field };
+  const canPreview = input.kind === "text" && !isSimple;
+  return (
+    <Field
+      id={`setting-${field.key}`}
+      label={field.label}
+      hint={field.help}
+      action={
+        canPreview && (
+          <Button type="button" variant="ghost" size="xs" onClick={() => setPreview(!preview)}>
+            {preview ? <Pencil /> : <Eye />}
+            {preview ? "Edit" : "Preview"}
+          </Button>
+        )
+      }
+    >
+      {(id) => {
+        switch (input.kind) {
+          case "text":
+            return canPreview && preview ? <Preview text={text} /> : <TextArea id={id} {...props} />;
+          case "code":
+            return <TextArea id={id} {...props} code />;
+          case "number":
+            return <Num id={id} {...props} min={input.min} max={input.max} />;
+          case "separator":
+            return <Separator id={id} {...props} />;
+          case "agent":
+            return <Agent id={id} {...props} />;
+          case "model":
+            return <Model id={id} {...props} />;
+          case "pipeline":
+            return <OtherPipeline id={id} {...props} />;
+          case "list":
+            return <Input id={id} value={text} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} />;
+        }
+      }}
+    </Field>
+  );
+}
+
+function TextArea({ id, value, onChange, field, code }: ControlProps & { code?: boolean }) {
+  return (
+    <Textarea
+      id={id}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      rows={6}
+      className={code ? "font-mono text-xs" : undefined}
+      placeholder={field.placeholder}
+    />
+  );
+}
+
+function Preview({ text }: { text: string }) {
+  // Loaded on first use: most sessions never open the preview
+  const [html, setHtml] = useState("");
+  useEffect(() => {
+    let shown = true;
+    import("../../lib/markdown").then((m) => shown && setHtml(m.renderMarkdown(text)));
+    return () => { shown = false; };
+  }, [text]);
+  return (
+    <div
+      className="markdown-preview min-h-30 w-full overflow-y-auto rounded-md border border-border bg-field px-2.5 py-1.5 text-sm"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
+function Num({ id, value, onChange, field, min, max }: ControlProps & { min: number; max: number }) {
+  // A variable is allowed where the file has one: a number field would erase it.
+  if (value !== "" && Number.isNaN(Number(value))) {
+    return <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} className="font-mono" />;
+  }
+  return (
+    <NumberInput
+      id={id}
+      min={min}
+      max={max}
+      value={value}
+      placeholder={field.placeholder}
+      onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
+      onBlur={(e) => {
+        // What the field holds now, not what it held when it was last drawn
+        const typed = e.target.value;
+        onChange(typed === "" ? undefined : Math.min(max, Math.max(min, Number(typed))));
+      }}
+    />
+  );
+}
+
+const SEPARATORS = [
+  { value: "newline", label: "Newline" },
+  { value: "comma", label: "Comma" },
+  { value: "space", label: "Space" },
+  { value: "tab", label: "Tab" },
+];
+
+function Separator({ id, value, onChange }: ControlProps) {
+  const [custom, setCustom] = useState(false);
+  const known = !custom && (value === "" || SEPARATORS.some((o) => o.value === value));
+  return (
+    <>
+      <Select
+        id={id}
+        value={known ? value || "newline" : "custom"}
+        onValueChange={(v) => {
+          setCustom(v === "custom");
+          onChange(v === "custom" ? "" : v);
+        }}
+        options={[...SEPARATORS, { value: "custom", label: "Custom" }]}
+      />
+      {!known && (
+        <Input
+          aria-label="Custom separator"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="e.g., || or ; or any delimiter"
+          className="font-mono"
+        />
+      )}
+    </>
+  );
+}
+
+function Agent({ id, value, onChange }: ControlProps) {
+  const agents = useAgentStore((s) => s.agents);
+  const path = usePipelineStore((s) => s.currentPipelinePath);
+  // The agent made from this very pipeline would run itself
+  const others = useMemo(() => {
+    const own = path?.split(/[\\/]/).pop()?.replace(".pipeline.json", "").toLowerCase();
+    if (!own) return agents;
+    return agents.filter((a) => {
+      const name = a.name.toLowerCase();
+      const isOwn = name === own || name === `_pipeline--${own}`;
+      return !isOwn && !(a.origin === "pipeline" && a.display_name?.toLowerCase() === own);
+    });
+  }, [agents, path]);
+  return (
+    <Select
+      id={id}
+      value={value}
+      onValueChange={onChange}
+      options={[
+        { value: "", label: "None (use instructions only)" },
+        ...others.map((a) => ({
+          value: a.name,
+          label: a.display_name ?? a.name,
+          hint: a.origin === "pipeline" ? "pipeline" : undefined,
+        })),
+      ]}
+    />
+  );
+}
+
+function Model({ id, value, onChange }: ControlProps) {
+  const inherited = usePipelineStore((s) => s.currentPipeline?.default_model);
+  return (
+    <Select
+      id={id}
+      value={value}
+      onValueChange={onChange}
+      options={[{ value: "", label: inherited ? `Default (${inherited})` : "Default" }, ...MODEL_OPTIONS]}
+    />
+  );
+}
+
+function OtherPipeline({ id, value, onChange }: ControlProps) {
+  const pipelines = usePipelineStore((s) => s.pipelines);
+  const current = usePipelineStore((s) => s.currentPipeline?.name);
+  return (
+    <Select
+      id={id}
+      value={value}
+      onValueChange={onChange}
+      options={[
+        { value: "", label: "Select a pipeline..." },
+        ...pipelines.filter((p) => p.name !== current).map((p) => ({ value: p.name, label: p.name })),
+      ]}
+    />
+  );
+}
+
+interface StepsProps {
+  field: NodeField;
+  node: PipelineNode;
+  chosen: string[];
+  onChange: (value: unknown) => void;
+}
+
+function Steps({ field, node, chosen, onChange }: StepsProps) {
+  const nodes = usePipelineStore((s) => s.currentPipeline?.nodes);
+  const choices = (nodes ?? []).filter((n) => n.id !== node.id && (!nodeType(n.type).has_children || chosen.includes(n.id)));
+  return (
+    <div className="flex flex-col gap-1.5" role="group" aria-label={field.label}>
+      <div className="text-xs font-medium text-muted">{field.label}</div>
+      <div className="max-h-44 overflow-y-auto rounded-md border border-border bg-field p-1">
+        {choices.map((n) => (
+          <label key={n.id} className="flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 hover:bg-hover">
+            <Checkbox
+              checked={chosen.includes(n.id)}
+              onCheckedChange={(on) => onChange(on === true ? [...chosen, n.id] : chosen.filter((c) => c !== n.id))}
+            />
+            <span className="min-w-0 flex-1 truncate text-xs text-secondary">{n.name}</span>
+            <span className="text-2xs text-subtle">{nodeType(n.type).label}</span>
+          </label>
+        ))}
+        {choices.length === 0 && <p className="px-1.5 py-1 text-xs text-subtle">No other nodes in pipeline</p>}
+      </div>
+      {field.help && <Hint>{field.help}</Hint>}
+    </div>
+  );
+}
