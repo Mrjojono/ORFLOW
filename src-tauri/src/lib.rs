@@ -7,7 +7,7 @@ mod project_manager;
 mod secrets;
 mod settings;
 
-use agentflow_core::{db, engine::Engine, process};
+use agentflow_core::{db, engine::Engine, process, triggers::Triggers};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri_plugin_log::{Target, TargetKind};
@@ -39,6 +39,10 @@ pub fn run() {
             // Executor
             executor::start_run,
             executor::cancel_run,
+            executor::pause_run,
+            executor::get_step_result,
+            executor::list_triggers,
+            executor::set_trigger,
             executor::respond_to_approval,
             executor::list_live_runs,
             executor::get_past_run,
@@ -93,15 +97,23 @@ pub fn run() {
             tauri::async_runtime::block_on(async move {
                 match db::open(&data_dir).await {
                     Ok(pool) => {
-                        let engine = Engine::new(pool, Arc::new(executor::Window(handle.clone())), Some(data_dir.join("runs")));
+                        let window = Arc::new(executor::Window(handle.clone()));
+                        let engine = Engine::new(pool, window.clone(), Some(data_dir.join("runs")));
                         if let Err(e) = engine.recover().await {
                             log::error!("{}", e);
                         }
+                        let triggers = Triggers::new(engine.clone(), window, data_dir);
+                        if let Err(e) = triggers.load().await {
+                            log::error!("{}", e);
+                        }
                         handle.manage(engine);
+                        handle.manage(triggers.clone());
                         match settings::get_settings(handle.clone()) {
                             Ok(settings) => executor::apply(&handle, &settings).await,
                             Err(e) => log::error!("{}", e),
                         }
+                        // Once the settings are known: they say where the CLI is
+                        tauri::async_runtime::spawn(triggers.watch_over());
                     }
                     Err(e) => {
                         log::error!("Failed to initialize database: {}", e);

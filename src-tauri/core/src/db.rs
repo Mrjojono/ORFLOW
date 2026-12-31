@@ -1,5 +1,8 @@
+use crate::how::How;
 use crate::migrations;
+use crate::pipelines::Sample;
 use crate::process::Tokens;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::sqlite::{SqliteJournalMode, SqliteSynchronous};
@@ -23,6 +26,7 @@ pub struct RunRow {
     pub steps: i64,
     pub failed_steps: i64,
     pub cost_usd: f64,
+    pub how: How,
 }
 
 /// What a run was started with.
@@ -35,6 +39,7 @@ pub struct NewRun<'a> {
     pub pipeline_hash: &'a str,
     pub pipeline_json: &'a str,
     pub project_path: &'a str,
+    pub how: How,
 }
 
 /// What is needed to start it again.
@@ -42,6 +47,7 @@ pub struct RunSource {
     pub pipeline_json: Option<String>,
     pub project_path: Option<String>,
     pub inputs: Option<String>,
+    pub how: How,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,8 +157,8 @@ async fn record_run(pool: &SqlitePool, run: &NewRun<'_>) -> Result<(), sqlx::Err
             .await?;
     }
     sqlx::query(
-        "INSERT INTO runs (id, pipeline_name, started_at, status, trigger_input, resumed_from, snapshot_hash, project_id)
-         VALUES (?, ?, ?, 'queued', ?, ?, ?, (SELECT id FROM projects WHERE path = ?))",
+        "INSERT INTO runs (id, pipeline_name, started_at, status, trigger_input, resumed_from, snapshot_hash, how_json, project_id)
+         VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, (SELECT id FROM projects WHERE path = ?))",
     )
     .bind(run.id)
     .bind(run.pipeline_name)
@@ -160,6 +166,7 @@ async fn record_run(pool: &SqlitePool, run: &NewRun<'_>) -> Result<(), sqlx::Err
     .bind(&run.inputs)
     .bind(run.resumed_from)
     .bind((!run.pipeline_json.is_empty()).then_some(run.pipeline_hash))
+    .bind((run.how != How::default()).then(|| serde_json::json!(run.how).to_string()))
     .bind(run.project_path)
     .execute(&mut *all)
     .await?;
@@ -176,7 +183,7 @@ pub async fn start_run(pool: &SqlitePool, run_id: &str) -> Result<String, String
 
 pub async fn get_run_source(pool: &SqlitePool, run_id: &str) -> Result<Option<RunSource>, String> {
     let row = sqlx::query(
-        "SELECT s.content_json, p.path, r.trigger_input FROM runs r
+        "SELECT s.content_json, p.path, r.trigger_input, r.how_json FROM runs r
          LEFT JOIN workflow_snapshots s ON s.hash = r.snapshot_hash
          LEFT JOIN projects p ON p.id = r.project_id WHERE r.id = ?",
     )
@@ -188,7 +195,13 @@ pub async fn get_run_source(pool: &SqlitePool, run_id: &str) -> Result<Option<Ru
         pipeline_json: r.get("content_json"),
         project_path: r.get("path"),
         inputs: r.get("trigger_input"),
+        how: read_how(&r),
     }))
+}
+
+fn read_how(row: &sqlx::sqlite::SqliteRow) -> How {
+    let json: Option<String> = row.get("how_json");
+    json.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
 }
 
 /// No run ever has the number 0: a project that never ran anything has an empty history.
@@ -253,7 +266,7 @@ pub async fn update_run_status(
     Ok(())
 }
 
-const RUN_COLUMNS: &str = "id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id,
+const RUN_COLUMNS: &str = "id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id, how_json,
     (SELECT node_name FROM run_steps WHERE run_id = runs.id AND node_id = runs.failed_node_id LIMIT 1) AS failed_step,
     (SELECT COUNT(DISTINCT node_id) FROM run_steps WHERE run_id = runs.id) AS steps,
     (SELECT COUNT(DISTINCT node_id) FROM run_steps WHERE run_id = runs.id AND status = 'Failed') AS failed_steps,
@@ -273,6 +286,7 @@ fn run_row(r: &sqlx::sqlite::SqliteRow) -> RunRow {
         steps: r.get("steps"),
         failed_steps: r.get("failed_steps"),
         cost_usd: r.get("cost_usd"),
+        how: read_how(r),
     }
 }
 
@@ -291,6 +305,84 @@ pub async fn get_run(pool: &SqlitePool, run_id: &str) -> Result<Option<RunRow>, 
     let query = format!("SELECT {} FROM runs WHERE id = ?", RUN_COLUMNS);
     let row = sqlx::query(AssertSqlSafe(query)).bind(run_id).fetch_optional(pool).await;
     Ok(row.map_err(|e| format!("get_run failed: {}", e))?.as_ref().map(run_row))
+}
+
+/// Kept in the file of the pipeline, which git may follow.
+const MAX_SAMPLE: usize = 100_000;
+
+/// The last result a step gave in a run.
+pub async fn get_step_result(pool: &SqlitePool, run_id: &str, node_id: &str) -> Result<Sample, String> {
+    let row = sqlx::query(
+        "SELECT log_output, results_json FROM run_steps
+         WHERE run_id = ? AND node_id = ? AND status = 'Success' AND log_output IS NOT NULL ORDER BY id DESC LIMIT 1",
+    );
+    let row = row.bind(run_id).bind(node_id).fetch_optional(pool).await.map_err(|e| format!("get_step_result failed: {}", e))?;
+    let row = row.ok_or("This step has no result in this run")?;
+    let sample = Sample { output: row.get("log_output"), results: read_results(row.get("results_json")) };
+    if sample.output.len() + sample.results.values().map(String::len).sum::<usize>() > MAX_SAMPLE {
+        return Err("This result is too long to be kept in the file of the pipeline".into());
+    }
+    Ok(sample)
+}
+
+// --- Pipelines that start by themselves ---
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TriggerRow {
+    pub project_path: String,
+    pub pipeline_id: String,
+    /// Times up to this one were dealt with.
+    pub checked_at: DateTime<Utc>,
+    pub last_run_at: Option<DateTime<Utc>>,
+}
+
+pub async fn list_triggers(pool: &SqlitePool) -> Result<Vec<TriggerRow>, String> {
+    let rows = sqlx::query(
+        "SELECT p.path, t.pipeline_id, t.checked_at, t.last_run_at FROM triggers t JOIN projects p ON p.id = t.project_id
+         ORDER BY p.path, t.pipeline_id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("list_triggers failed: {}", e))?;
+    let time = |text: String| DateTime::parse_from_rfc3339(&text).ok().map(|t| t.with_timezone(&Utc));
+    Ok(rows
+        .iter()
+        .map(|r| TriggerRow {
+            project_path: r.get("path"),
+            pipeline_id: r.get("pipeline_id"),
+            checked_at: time(r.get("checked_at")).unwrap_or_else(Utc::now),
+            last_run_at: r.get::<Option<String>, _>("last_run_at").and_then(time),
+        })
+        .collect())
+}
+
+pub async fn save_trigger(pool: &SqlitePool, trigger: &TriggerRow) -> Result<(), String> {
+    let failed = |e| format!("save_trigger failed: {}", e);
+    let project = sqlx::query("INSERT OR IGNORE INTO projects (path, created_at) VALUES (?, ?)");
+    project.bind(&trigger.project_path).bind(Utc::now().to_rfc3339()).execute(pool).await.map_err(failed)?;
+    sqlx::query(
+        "INSERT INTO triggers (project_id, pipeline_id, checked_at, last_run_at)
+         VALUES ((SELECT id FROM projects WHERE path = ?), ?, ?, ?)
+         ON CONFLICT DO UPDATE SET checked_at = excluded.checked_at, last_run_at = excluded.last_run_at",
+    )
+    .bind(&trigger.project_path)
+    .bind(&trigger.pipeline_id)
+    .bind(trigger.checked_at.to_rfc3339())
+    .bind(trigger.last_run_at.map(|t| t.to_rfc3339()))
+    .execute(pool)
+    .await
+    .map_err(failed)?;
+    Ok(())
+}
+
+pub async fn delete_trigger(pool: &SqlitePool, project_path: &str, pipeline_id: &str) -> Result<(), String> {
+    sqlx::query("DELETE FROM triggers WHERE pipeline_id = ? AND project_id = (SELECT id FROM projects WHERE path = ?)")
+        .bind(pipeline_id)
+        .bind(project_path)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("delete_trigger failed: {}", e))?;
+    Ok(())
 }
 
 // --- Step persistence ---

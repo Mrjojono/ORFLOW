@@ -2,12 +2,13 @@
 
 use crate::db::{self, NewStep};
 use crate::engine::{
-    hash_instructions, parse_structured_outputs, ActiveRunHandle, NodeResult, NodeStatus, RunStateDelta,
+    hash_instructions, parse_structured_outputs, to_env_var_name, ActiveRunHandle, NodeResult, NodeStatus, RunStateDelta,
 };
 use crate::graph::{self, Link, Plan};
+use crate::how::{Extent, How, Part};
 use crate::journal::Journal;
 use crate::nodes::{self, Manifest, NodeKind, Role};
-use crate::pipelines::{Pipeline, PipelineNode};
+use crate::pipelines::{Pipeline, PipelineNode, Sample};
 use crate::process::{cancelled, Outcome, Tokens};
 use crate::secrets::Secrets;
 use crate::step::Step;
@@ -32,8 +33,15 @@ pub struct Run {
     pub project_path: String,
     pub active: ActiveRunHandle,
     pub cancel: watch::Receiver<bool>,
+    /// True: no other step starts for now.
+    pub pause: watch::Receiver<bool>,
+    /// Time spent like that, and since when.
+    pub paused: Arc<Mutex<(Duration, Option<Instant>)>>,
+    pub how: How,
     /// Successful steps of the run being resumed, by step key.
     pub prior: HashMap<String, PriorStep>,
+    /// Steps of the run whose results are used by the part that is run.
+    pub recorded: HashMap<String, PriorStep>,
     pub secrets: Secrets,
     /// Commands the user has already agreed to during this run.
     pub confirmed: Mutex<HashSet<String>>,
@@ -42,6 +50,7 @@ pub struct Run {
 }
 
 pub struct PriorStep {
+    pub status: NodeStatus,
     pub hash: String,
     pub output: String,
     pub results: BTreeMap<String, String>,
@@ -59,6 +68,10 @@ pub(crate) struct Scope {
     pub(crate) prefix: String,
     pub(crate) spent: Mutex<f64>,
     pub(crate) parent: Option<Arc<Scope>>,
+    /// What the user asked to run, if it is not everything.
+    pub(crate) part: Option<Part>,
+    /// Steps outside of that part: they give what they gave before.
+    pub(crate) recorded: HashSet<String>,
 }
 
 impl Scope {
@@ -72,12 +85,19 @@ impl Scope {
             prefix: String::new(),
             spent: Mutex::new(0.0),
             parent: None,
+            part: None,
+            recorded: HashSet::new(),
         })
     }
 
     pub(crate) fn children(&self, group: &PipelineNode) -> Vec<String> {
         let ids = group.children.iter().flatten();
         ids.filter(|id| self.parents.get(*id) == Some(&group.id)).cloned().collect()
+    }
+
+    /// Did the user ask for this very step?
+    fn is_asked(&self, id: &str) -> bool {
+        self.part.as_ref().is_some_and(|p| p.step == id)
     }
 
     /// Can a step of this pipeline have a result with this name?
@@ -111,6 +131,8 @@ pub(crate) struct Context {
     pub(crate) deadline: Option<Instant>,
     /// Nothing before this step has changed since the run being resumed.
     pub(crate) reuse: bool,
+    /// Outside of the part to run: give what was given before, or nothing.
+    pub(crate) recorded: bool,
 }
 
 /// A Claude conversation, and the steps whose results it already contains.
@@ -149,8 +171,17 @@ pub async fn run_pipeline(run: Arc<Run>, mut pipeline: Pipeline, inputs: HashMap
             value.clone_from(input);
         }
     }
-    let scope = match Scope::new(pipeline, inputs) {
-        Ok(scope) => Arc::new(scope),
+    let scope = Scope::new(pipeline, inputs).and_then(|mut scope| {
+        let mut members = graph::top_level(&scope.pipeline, &scope.parents);
+        if let Some(part) = &run.how.part {
+            let selection = graph::select(&scope.pipeline, &scope.parents, part)?;
+            (members, scope.recorded) = (selection.members, selection.recorded);
+            scope.part = Some(part.clone());
+        }
+        Ok((scope, members))
+    });
+    let (scope, members) = match scope {
+        Ok((scope, members)) => (Arc::new(scope), members),
         Err(e) => {
             log::error!("Run {}: {}", run.id, e);
             return "failed".into();
@@ -162,11 +193,10 @@ pub async fn run_pipeline(run: Arc<Run>, mut pipeline: Pipeline, inputs: HashMap
         reuse: !run.prior.is_empty(),
         ..Default::default()
     };
-    let members = graph::top_level(&scope.pipeline, &scope.parents);
     let done = run_graph(&run, &scope, &members, context, false).await;
 
     let active = run.active.lock().await;
-    let decided = active.as_ref().map(|a| a.state.status.clone()).filter(|s| s != "running");
+    let decided = active.as_ref().map(|a| a.state.status.clone()).filter(|s| s != "running" && s != "paused");
     if let Some(status) = decided {
         status // budget exceeded, or the app is quitting
     } else if run.is_cancelled() {
@@ -309,7 +339,19 @@ pub(crate) async fn run_graph(
             }
             pending.remove(id);
             let Some(node) = scope.nodes.get(id).cloned() else { continue };
-            if let Err(why) = check_links(&plan, scope, id, &done.results, &skipped) {
+            let is_recorded = scope.recorded.contains(id);
+            // The user asked for it, whatever the steps before it said
+            let is_wanted = scope.is_asked(id) && scope.part.as_ref().is_some_and(|p| p.extent != Extent::Until);
+            let checked = if is_wanted || nodes::is(&node, Role::Note) && is_recorded {
+                Ok(())
+            } else if !is_recorded {
+                check_links(&plan, scope, id, &done.results, &skipped)
+            } else if run.recorded.contains_key(id) || run.sample_of(scope, &node).is_some() {
+                Ok(())
+            } else {
+                Err(Skipped { because: HashSet::new() })
+            };
+            if let Err(why) = checked {
                 let result = NodeResult::new(&node, NodeStatus::Skipped, "Skipped");
                 run.show(scope, &node, &result, false).await;
                 done.results.insert(id.clone(), result);
@@ -327,6 +369,7 @@ pub(crate) async fn run_graph(
             for (_, outputs) in given.iter().filter(|(from, _)| in_sequence || sees.contains(from)) {
                 context.outputs.extend(outputs.clone());
             }
+            context.recorded |= is_recorded;
             context.reuse &= if in_sequence {
                 fresh.is_empty()
             } else {
@@ -376,6 +419,10 @@ pub(crate) async fn run_graph(
                 continue;
             }
             let shown = format!("{}{}", scope.prefix, link.target);
+            if scope.recorded.contains(&link.target) {
+                run.log(&shown, "Not run again: only the steps after it are part of this run");
+                continue;
+            }
             let count = retries.entry(link.target.clone()).or_default();
             if *count == MAX_RETRIES_BY_LINK {
                 run.log(&shown, format!("Already run again {} times: not once more", MAX_RETRIES_BY_LINK));
@@ -434,6 +481,9 @@ fn run_node(
             run.finish(&scope, &node, &context, &result, Details::default()).await;
             return Done::step(&node.id, result);
         };
+        if run.wait_while_paused().await && run.is_cancelled() {
+            return Done::default(); // it never started
+        }
         let step = Step::new(run, scope, node, context, session);
         match kind.manifest().role {
             Role::Note => {
@@ -487,8 +537,30 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
     }
     let hash = hash_instructions(&parts.iter().map(|p| format!("{}:{}", p.len(), p)).collect::<String>());
 
-    let prior = run.prior.get(&format!("{}{}", context.key_prefix, node.id));
-    let known = if let Some(prior) = prior.filter(|p| context.reuse && p.hash == hash) {
+    let key = format!("{}{}", context.key_prefix, node.id);
+    let given = if let Some(sample) = run.sample_of(&scope, &node) {
+        step.log("--- Test data: this step does nothing in this run ---");
+        // Without a fingerprint: nothing must take it for a real result
+        Some((NodeStatus::Success, sample.output.clone(), sample.results.clone(), ""))
+    } else if context.recorded {
+        let Some(before) = run.recorded.get(&key) else {
+            let result = NodeResult::new(&node, NodeStatus::Skipped, "Skipped");
+            run.show(&scope, &node, &result, false).await;
+            return Done { fresh: false, ..Done::step(&node.id, result) };
+        };
+        step.log("--- Result of an earlier run ---");
+        Some((before.status.clone(), before.output.clone(), before.results.clone(), before.hash.as_str()))
+    } else {
+        None
+    };
+    if let Some((status, output, results, hash)) = given {
+        let outputs = if status == NodeStatus::Success || kind.manifest().asks { outputs_of(&node, &output, &results) } else { HashMap::new() };
+        let result = NodeResult::new(&node, status, &output);
+        run.enter(&scope, &node, &context);
+        run.finish(&scope, &node, &context, &result, Details { results, hash, model: None }).await;
+        return Done { fresh: false, outputs, ..Done::step(&node.id, result) };
+    }
+    let known = if let Some(prior) = run.prior.get(&key).filter(|p| context.reuse && p.hash == hash) {
         step.log("--- Reusing previous result (resumed) ---");
         Some(((prior.output.clone(), prior.results.clone()), false))
     } else if node.cache && ai {
@@ -518,6 +590,7 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
     let mut tokens: Option<Tokens> = None;
     let mut attempt = 1;
     let outcome = loop {
+        run.wait_while_paused().await;
         if run.is_cancelled() {
             break Outcome::new(NodeStatus::Cancelled, "Cancelled");
         }
@@ -605,6 +678,32 @@ pub(crate) fn outputs_of(node: &PipelineNode, output: &str, results: &BTreeMap<S
 impl Run {
     pub(crate) fn is_cancelled(&self) -> bool {
         *self.cancel.borrow() || self.cancel.has_changed().is_err()
+    }
+
+    /// True if there was something to wait for.
+    async fn wait_while_paused(&self) -> bool {
+        let mut pause = self.pause.clone();
+        if !*pause.borrow() {
+            return false;
+        }
+        tokio::select! {
+            _ = pause.wait_for(|paused| !paused) => {}
+            _ = cancelled(&self.cancel) => {}
+        }
+        true
+    }
+
+    /// A clock that stops while the run is paused, for the time limits.
+    pub(crate) fn now(&self) -> Instant {
+        let (before, since) = *self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        since.unwrap_or_else(Instant::now) - before
+    }
+
+    pub(crate) fn sample_of<'a>(&self, scope: &Scope, node: &'a PipelineNode) -> Option<&'a Sample> {
+        // Those of a pipeline that this one calls are for its own tests
+        let wanted = self.how.samples && scope.parent.is_none() && !scope.is_asked(&node.id);
+        let can = nodes::find(&node.node_type).is_some_and(|k| k.manifest().takes_sample());
+        node.sample.as_ref().filter(|_| wanted && can)
     }
 
     pub(crate) fn log(&self, shown_id: &str, line: impl AsRef<str>) {
@@ -767,9 +866,53 @@ pub fn prior_steps(steps: Vec<db::RunStepRow>) -> HashMap<String, PriorStep> {
         let (Some(key), Some(hash)) = (step.step_key, step.instructions_hash) else { continue };
         // Without its output, cleaned since, it must run again.
         match step.log_output.filter(|_| step.status == "Success" && !hash.is_empty()) {
-            Some(output) => drop(prior.insert(key, PriorStep { hash, output, results: step.results })),
+            Some(output) => drop(prior.insert(key, PriorStep { status: NodeStatus::Success, hash, output, results: step.results })),
             None => drop(prior.remove(&key)),
         }
     }
     prior
+}
+
+/// How every step ended, to use it in place of running it.
+pub fn recorded_steps(steps: Vec<db::RunStepRow>) -> HashMap<String, PriorStep> {
+    let recorded = steps.into_iter().filter_map(|step| {
+        let status = serde_json::from_value(step.status.into()).ok().filter(|s| *s != NodeStatus::Cancelled)?;
+        let hash = step.instructions_hash.unwrap_or_default();
+        Some((step.step_key?, PriorStep { status, hash, output: step.log_output?, results: step.results }))
+    });
+    recorded.collect()
+}
+
+/// The steps of a part need the results they mention: without them they would act on nothing.
+pub(crate) fn check_part(pipeline: &Pipeline, how: &How, recorded: &HashMap<String, PriorStep>) -> Result<(), String> {
+    let Some(part) = &how.part else { return Ok(()) };
+    let parents = graph::group_parents(pipeline)?;
+    let selection = graph::select(pipeline, &parents, part)?;
+    let find = |id: &str| pipeline.nodes.iter().find(|n| n.id == id);
+    let top = |id: &str| {
+        let mut at = id.to_string();
+        while let Some(parent) = parents.get(&at) {
+            at.clone_from(parent);
+        }
+        at
+    };
+    let gives = |id: &String| recorded.contains_key(id) || how.samples && find(id).is_some_and(|n| n.sample.is_some());
+    let missing: Vec<&PipelineNode> = pipeline
+        .nodes
+        .iter()
+        .filter(|n| selection.recorded.contains(&top(&n.id)) && !gives(&top(&n.id)))
+        .collect();
+    for node in pipeline.nodes.iter().filter(|n| selection.members.contains(&top(&n.id)) && !selection.recorded.contains(&top(&n.id))) {
+        let used = graph::names_used(node);
+        let is_used = |giver: &&&PipelineNode| {
+            graph::names_given(giver).iter().any(|name| used.contains(name) || used.contains(&format!("${}", to_env_var_name(name))))
+        };
+        if let Some(giver) = missing.iter().find(is_used) {
+            return Err(format!(
+                "\"{}\" uses the result of \"{}\", which has none yet. Run the pipeline up to this step first",
+                node.name, giver.name
+            ));
+        }
+    }
+    Ok(())
 }

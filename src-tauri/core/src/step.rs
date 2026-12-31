@@ -3,6 +3,7 @@
 use crate::db;
 use crate::engine::{to_env_var_name, Answer, NodeStatus, Question};
 use crate::graph;
+use crate::how::How;
 use crate::nodes;
 use crate::pipelines::PipelineNode;
 use crate::policy::Action;
@@ -14,7 +15,7 @@ use crate::shell::{self, Place, Reference};
 use crate::text;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::process::Command;
 
 /// Share of each previous result given to an AI step.
@@ -77,6 +78,11 @@ impl Step {
         &self.run.project_path
     }
 
+    /// How the run was asked for.
+    pub fn how(&self) -> &How {
+        &self.run.how
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.run.is_cancelled()
     }
@@ -88,7 +94,7 @@ impl Step {
 
     /// Time left, given the limits of the step and of what contains it.
     pub fn limit(&self) -> Option<Duration> {
-        let remaining = self.context.deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        let remaining = self.context.deadline.map(|d| d.saturating_duration_since(self.run.now()));
         [self.node.timeout.map(Duration::from_secs), remaining].into_iter().flatten().min()
     }
 
@@ -265,7 +271,7 @@ impl Step {
         if run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).contains(&asked) {
             return Ok(());
         }
-        let remaining = self.context.deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        let remaining = self.context.deadline.map(|d| d.saturating_duration_since(self.run.now()));
         let preview = text::head(&asked, MAX_PREVIEW);
         let cut = if preview.len() < asked.len() { "\n[…] The end is not shown" } else { "" };
         let command = Some(format!("{}{}", preview, cut));

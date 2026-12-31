@@ -68,6 +68,17 @@ const MIGRATIONS: &[Migration] = &[
         DROP INDEX IF EXISTS idx_run_steps_run;
         CREATE INDEX idx_run_steps_run ON run_steps(run_id, cost_usd, input_tokens, output_tokens);",
     ),
+    // 5: how a run was asked for, and the pipelines that the user lets start by themselves.
+    Migration::Sql(
+        "ALTER TABLE runs ADD COLUMN how_json TEXT;
+        CREATE TABLE triggers (
+            project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            pipeline_id TEXT NOT NULL,
+            checked_at TEXT NOT NULL,
+            last_run_at TEXT,
+            PRIMARY KEY (project_id, pipeline_id)
+        );",
+    ),
 ];
 
 /// The shape this version knows.

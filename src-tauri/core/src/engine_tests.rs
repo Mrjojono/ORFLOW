@@ -5,7 +5,9 @@
 //! failing once it is fixed. Fixing a bug therefore means deleting that attribute.
 
 use super::*;
+use crate::how::{Cause, Extent, Part};
 use crate::pipelines::{save_pipeline, Pipeline, PipelineEdge, PipelineNode, Position};
+use crate::triggers::Triggers;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -14,7 +16,7 @@ fn node(id: &str, ty: &str, ins: &str) -> PipelineNode {
         id: id.into(), name: id.into(), node_type: ty.into(), instructions: ins.into(),
         agent: None, inputs: vec![], outputs: vec![], retry: None, timeout: None,
         children: None, pipeline_ref: None, requires_tools: vec![], model: None, cache: false,
-        loop_separator: None, max_iterations: None, loop_timeout: None, loop_model: None, config: Default::default(),
+        loop_separator: None, max_iterations: None, loop_timeout: None, loop_model: None, config: Default::default(), sample: None,
         position: Position { x: 0.0, y: 0.0 },
     }
 }
@@ -73,12 +75,13 @@ async fn go_with(
         None => HashMap::new(),
     };
     let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
+    let (pause_tx, pause) = tokio::sync::watch::channel(false);
     *e.run.lock().await = Some(ActiveRun {
         state: RunState { run_id: id.into(), pipeline_name: "main".into(), status: "running".into(),
-            pipeline_id: None, project_path: None, started_at: String::new(), node_results: HashMap::new(), current_node: None, total_cost_usd: 0.0 },
-        questions: HashMap::new(), cancel_tx });
+            pipeline_id: None, project_path: None, started_at: String::new(), node_results: HashMap::new(), current_node: None, total_cost_usd: 0.0, how: Default::default() },
+        questions: HashMap::new(), cancel_tx, pause_tx, paused: Default::default() });
     let run = Arc::new(Run { journal: Arc::new(Journal::new(Arc::new(Silent), None)), pool: e.pool.clone(), id: id.into(), cli_path: cli.into(),
-        project_path: e.dir.to_str().unwrap().into(), active: e.run.clone(), cancel, prior,
+        project_path: e.dir.to_str().unwrap().into(), active: e.run.clone(), cancel, pause, paused: Default::default(), how: Default::default(), prior, recorded: HashMap::new(),
         secrets: secrets::Secrets::new(secrets.iter().map(|(k, v)| (k.to_string(), Ok(v.to_string()))).collect()),
         confirmed: Default::default(), lanes: Default::default() });
     runner::run_pipeline(run, p.clone(), inputs).await
@@ -853,7 +856,7 @@ async fn nothing_runs_in_a_project_that_is_not_trusted() {
     let dir = e.dir.to_str().unwrap().to_string();
     crate::projects::open_for_tests(&dir, false, Default::default());
     let p = pipe(vec![node("a", "shell", "touch made")], vec![]);
-    let started = e.engine().start(Request { pipeline: p, inputs: HashMap::new(), cli_path: "no-cli".into(), project_path: dir.clone() }).await;
+    let started = e.engine().start(Request { pipeline: p, inputs: HashMap::new(), cli_path: "no-cli".into(), project_path: dir.clone(), how: Default::default() }).await;
     assert!(started.unwrap_err().contains("Trust it"));
     let generated = crate::pipelines::generate_pipeline("x".into(), "no-cli".into(), dir).await;
     assert!(generated.unwrap_err().contains("Trust it"));
@@ -865,7 +868,7 @@ async fn a_pipeline_from_a_newer_version_is_not_run() {
     let e = env("newer").await;
     let mut p = pipe(vec![node("a", "shell", "echo a >> out")], vec![]);
     p.format = 99;
-    let started = e.engine().start(Request { pipeline: p, inputs: HashMap::new(), cli_path: "no-cli".into(), project_path: e.dir.to_string_lossy().into() }).await;
+    let started = e.engine().start(Request { pipeline: p, inputs: HashMap::new(), cli_path: "no-cli".into(), project_path: e.dir.to_string_lossy().into(), how: Default::default() }).await;
     assert!(started.unwrap_err().contains("newer version"));
     assert!(!e.dir.join("out").exists());
 }
@@ -1016,7 +1019,7 @@ fn a_pipeline_that_cannot_run_says_everything_that_is_missing() {
 // --- Several runs at once ---
 
 fn request(e: &Env, p: &Pipeline) -> Request {
-    Request { pipeline: p.clone(), inputs: HashMap::new(), cli_path: "no-cli".into(), project_path: e.dir.to_string_lossy().into() }
+    Request { pipeline: p.clone(), inputs: HashMap::new(), cli_path: "no-cli".into(), project_path: e.dir.to_string_lossy().into(), how: Default::default() }
 }
 async fn launch(engine: &Engine, e: &Env, p: &Pipeline) -> String {
     engine.start(request(e, p)).await.unwrap()
@@ -1664,4 +1667,364 @@ async fn a_branch_is_never_an_option() {
     let by_hand = pipe(vec![node("a", "git", "git tag v1 && git tag")], vec![]);
     assert_eq!(go(&e, "r9", &by_hand, "no-cli", None).await, "success");
     assert_eq!(output(&e, "a").await, "v1");
+}
+
+// --- Pause ---
+
+async fn node_status(engine: &Engine, run: &str, id: &str) -> Option<NodeStatus> {
+    let view = engine.live().await.into_iter().find(|v| v.state.run_id == run)?;
+    view.state.node_results.get(id).map(|r| r.status.clone())
+}
+
+#[tokio::test]
+async fn a_paused_run_ends_its_steps_and_starts_no_other() {
+    let e = env("pause").await;
+    let engine = e.engine();
+    let mut p = waits("p");
+    p.nodes.extend([group("g", "loop", "1\n2", &["c"]), says("c")]);
+    p.edges.push(edge("a", "g", None));
+    let id = launch(&engine, &e, &p).await;
+    until(|| e.dir.join("began").exists()).await;
+    engine.pause(&id, true).await.unwrap();
+    engine.pause(&id, true).await.unwrap();
+    assert_eq!(statuses(&engine).await, ["paused"]);
+    std::fs::write(e.dir.join("go"), "").unwrap();
+    within(5, async {
+        while node_status(&engine, &id, "a").await != Some(NodeStatus::Success) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!((statuses(&engine).await, read(&e, "out")), (vec!["paused".to_string()], String::new()));
+    engine.pause(&id, false).await.unwrap();
+    ended(&engine, &id).await;
+    assert_eq!((state_of(&e, &id).await.as_str(), read(&e, "out").as_str()), ("success", "c\nc\n"));
+    assert!(engine.pause(&id, true).await.is_err());
+}
+
+#[tokio::test]
+async fn time_limits_stop_during_a_pause() {
+    let e = env("pause-limit").await;
+    let engine = e.engine();
+    let turns = PipelineNode { loop_timeout: Some(1), ..group("g", "loop", "1\n2", &["c"]) };
+    let p = pipe(vec![turns, node("c", "shell", "echo x >> began; sleep 0.2; echo c >> out")], vec![]);
+    let id = launch(&engine, &e, &p).await;
+    until(|| e.dir.join("began").exists()).await;
+    engine.pause(&id, true).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(read(&e, "out"), "c\n");
+    engine.pause(&id, false).await.unwrap();
+    ended(&engine, &id).await;
+    assert_eq!((state_of(&e, &id).await.as_str(), read(&e, "out").as_str()), ("success", "c\nc\n"));
+}
+
+#[tokio::test]
+async fn a_paused_run_can_be_cancelled() {
+    let e = env("pause-cancel").await;
+    let engine = e.engine();
+    let mut p = waits("p");
+    p.nodes.push(says("b"));
+    p.edges.push(edge("a", "b", None));
+    let id = launch(&engine, &e, &p).await;
+    until(|| e.dir.join("began").exists()).await;
+    engine.pause(&id, true).await.unwrap();
+    std::fs::write(e.dir.join("go"), "").unwrap();
+    until(|| e.dir.join("ended").exists()).await;
+    engine.cancel(&id).await.unwrap();
+    ended(&engine, &id).await;
+    assert_eq!((state_of(&e, &id).await.as_str(), read(&e, "out").as_str()), ("cancelled", ""));
+}
+
+// --- A part of a pipeline, test data ---
+
+fn part(extent: Extent, step: &str, after: Option<&str>) -> How {
+    How { part: Some(Part { extent, step: step.into() }), after: after.map(String::from), ..Default::default() }
+}
+async fn runs(engine: &Engine, e: &Env, p: &Pipeline, how: How) -> (String, String) {
+    let id = engine.start(Request { how, ..request(e, p) }).await.unwrap();
+    ended(engine, &id).await;
+    let status = state_of(e, &id).await;
+    (id, status)
+}
+/// a → b → c, each one writing what it received. `side` is apart.
+fn chain() -> Pipeline {
+    let writes = |id: &str, from: &str| node(id, "shell", &format!("echo \"{id}<{from}\" >> out; echo {id}$RANDOM"));
+    pipe(
+        vec![writes("a", ""), writes("b", "{output.a}"), writes("c", "{output.b}"), writes("side", "")],
+        vec![edge("a", "b", None), edge("b", "c", None)],
+    )
+}
+fn letters(e: &Env) -> String {
+    let out = read(e, "out");
+    std::fs::remove_file(e.dir.join("out")).ok();
+    let mut letters: Vec<_> = out.lines().filter_map(|l| l.split('<').next()).collect();
+    letters.sort_unstable();
+    letters.concat()
+}
+
+#[tokio::test]
+async fn a_part_runs_with_the_results_of_an_earlier_run() {
+    let e = env("part").await;
+    let (engine, p) = (e.engine(), chain());
+    let refused = engine.start(Request { how: part(Extent::From, "b", None), ..request(&e, &p) }).await.unwrap_err();
+    assert!(refused.contains("\"b\" uses the result of \"a\""), "{refused}");
+    assert!(crate::db::list_runs(&e.pool, e.dir.to_str(), 9).await.unwrap().is_empty());
+
+    let (until_b, status) = runs(&engine, &e, &p, part(Extent::Until, "b", None)).await;
+    assert_eq!((status.as_str(), letters(&e).as_str()), ("success", "ab"));
+    let before = engine.past(&until_b).await.unwrap().state.node_results;
+    assert_eq!(before.len(), 2);
+
+    let id = engine.start(Request { how: part(Extent::Only, "b", Some(&until_b)), ..request(&e, &p) }).await.unwrap();
+    ended(&engine, &id).await;
+    assert_eq!(read(&e, "out"), format!("b<{}\n", before["a"].output.trim()));
+    assert_eq!(letters(&e), "b");
+    // The results it used are its own too
+    let seen = engine.past(&id).await.unwrap().state;
+    assert_eq!((seen.node_results["a"].output.clone(), seen.node_results.len()), (before["a"].output.clone(), 2));
+    assert_eq!(seen.how, part(Extent::Only, "b", Some(&until_b)));
+
+    runs(&engine, &e, &p, part(Extent::From, "b", Some(&id))).await;
+    assert_eq!(letters(&e), "bc");
+}
+
+#[tokio::test]
+async fn a_part_follows_what_an_earlier_run_decided() {
+    let e = env("part-branches").await;
+    let engine = e.engine();
+    let mut p = pipe(
+        vec![node("a", "shell", "echo a >> out; exit 1"), says("ok"), says("ko"), group("g", "loop", "1\n2", &["in"]), node("in", "shell", "echo in >> out; echo $LOOP_ITEM"),
+            node("end", "shell", "echo \"end<{output.in_all}\" >> out")],
+        vec![edge("a", "ok", None), edge("a", "ko", Some("failure")), edge("ko", "g", None), edge("g", "end", None)],
+    );
+    let (all, _) = runs(&engine, &e, &p, How::default()).await;
+    assert_eq!(read(&e, "out"), "a\nko\nin\nin\nend<1\n2\n");
+    std::fs::remove_file(e.dir.join("out")).unwrap();
+    // Everything before is there again, without having run
+    runs(&engine, &e, &p, part(Extent::Only, "end", Some(&all))).await;
+    assert_eq!(read(&e, "out"), "end<1\n2\n");
+    std::fs::remove_file(e.dir.join("out")).unwrap();
+    // Asked for: it runs, though the pipeline did not go that way
+    let (_, status) = runs(&engine, &e, &p, part(Extent::Only, "ok", Some(&all))).await;
+    assert_eq!((read(&e, "out").as_str(), status.as_str()), ("ok\n", "failed"));
+    // A step inside a group has no life of its own
+    let refused = engine.start(Request { how: part(Extent::Only, "in", Some(&all)), ..request(&e, &p) }).await.unwrap_err();
+    assert!(refused.contains("group"), "{refused}");
+    p.edges.push(edge("end", "a", Some("always")));
+    std::fs::remove_file(e.dir.join("out")).unwrap();
+    // A link back does not run again what is not part of it
+    runs(&engine, &e, &p, part(Extent::Only, "end", Some(&all))).await;
+    assert_eq!(read(&e, "out"), "end<1\n2\n");
+}
+
+#[tokio::test]
+async fn a_part_that_failed_goes_on_as_a_part() {
+    let e = env("part-resumed").await;
+    let engine = e.engine();
+    let mut p = chain();
+    let (all, _) = runs(&engine, &e, &p, How::default()).await;
+    letters(&e);
+    p.nodes[2].instructions = "echo \"c<\" >> out; [ -e fixed ]".into();
+    let (id, status) = runs(&engine, &e, &p, part(Extent::From, "b", Some(&all))).await;
+    assert_eq!((letters(&e).as_str(), status.as_str()), ("bc", "failed"));
+    std::fs::write(e.dir.join("fixed"), "").unwrap();
+    let again = engine.resume(&id, None, "no-cli".into(), e.dir.to_string_lossy().into()).await.unwrap();
+    ended(&engine, &again).await;
+    assert_eq!((letters(&e).as_str(), state_of(&e, &again).await.as_str()), ("c", "success"));
+}
+
+#[tokio::test]
+async fn test_data_replaces_the_work_only_when_asked() {
+    let e = env("samples").await;
+    let engine = e.engine();
+    let mut p = chain();
+    let sample = |output: &str| Some(crate::pipelines::Sample { output: output.into(), results: [("size".to_string(), "3".to_string())].into() });
+    p.nodes[0].sample = sample("KEPT");
+    p.nodes[1].instructions = "echo \"b<{output.a} {output.a.size}\" >> out".into();
+    let gate = PipelineNode { sample: sample("yes"), timeout: Some(1), ..node("gate", "approval-gate", "") };
+    let samples = || How { samples: true, ..Default::default() };
+    let (tested, _) = runs(&engine, &e, &p, samples()).await;
+    assert_eq!(read(&e, "out").lines().find(|l| l.starts_with('b')), Some("b<KEPT 3"));
+    assert_eq!(letters(&e), "bcside");
+    // It counts as an earlier result for a part, unless that very step is asked for
+    runs(&engine, &e, &p, How { samples: true, ..part(Extent::Only, "b", None) }).await;
+    assert_eq!(letters(&e), "b");
+    runs(&engine, &e, &p, How { samples: true, ..part(Extent::Only, "a", None) }).await;
+    assert_eq!(letters(&e), "a");
+    runs(&engine, &e, &p, How::default()).await;
+    assert_eq!(letters(&e), "abcside");
+    // Never taken for the real result later
+    sqlx::query("UPDATE runs SET status = 'failed', how_json = NULL WHERE id = ?").bind(&tested).execute(&e.pool).await.unwrap();
+    let again = engine.resume(&tested, None, "no-cli".into(), e.dir.to_string_lossy().into()).await.unwrap();
+    ended(&engine, &again).await;
+    assert!(letters(&e).starts_with("ab"));
+    // Nobody agreed to anything
+    let (_, status) = runs(&engine, &e, &pipe(vec![gate], vec![]), samples()).await;
+    assert_eq!(status, "failed");
+}
+
+// --- Starting without the user ---
+
+struct Shown(std::sync::Mutex<Vec<serde_json::Value>>);
+impl Events for Shown {
+    fn send(&self, name: &str, payload: serde_json::Value) {
+        if name == "triggers-changed" {
+            self.0.lock().unwrap().push(payload);
+        }
+    }
+}
+fn trigger(config: serde_json::Value) -> PipelineNode {
+    configured("start", "trigger", config)
+}
+/// Saved in the project of `e`, as the app does.
+fn saved(e: &Env, start: PipelineNode, script: &str) -> crate::pipelines::SavedPipeline {
+    let p = Pipeline { id: None, ..pipe(vec![start, node("work", "shell", script)], vec![edge("start", "work", None)]) };
+    save_pipeline(e.dir.to_string_lossy().into(), p, None).unwrap()
+}
+fn triggers(e: &Env, engine: &Engine) -> (Triggers, Arc<Shown>) {
+    let shown = Arc::new(Shown(Default::default()));
+    (Triggers::new(engine.clone(), shown.clone(), e.dir.clone()), shown)
+}
+/// Waits for the end of everything that was started. Returns how many runs the history has.
+async fn all_ended(engine: &Engine, e: &Env) -> usize {
+    within(10, async {
+        while !engine.live().await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    crate::db::list_runs(&e.pool, e.dir.to_str(), 50).await.unwrap().len()
+}
+
+#[tokio::test]
+async fn a_pipeline_starts_at_its_times_once_the_user_allows_it() {
+    let e = env("schedule").await;
+    let engine = e.engine();
+    let (triggers, shown) = triggers(&e, &engine);
+    let project = e.dir.to_string_lossy().to_string();
+    let p = saved(&e, trigger(serde_json::json!({"when": "minutes", "count": 10})), "echo '{output.start.started_by}' >> out");
+    let id = p.pipeline.id.clone().unwrap();
+    let after = |minutes: i64| chrono::Utc::now() + chrono::Duration::minutes(minutes);
+    triggers.tick(after(60)).await;
+    assert_eq!(all_ended(&engine, &e).await, 0, "nobody allowed it");
+
+    triggers.set(&project, &id, true).await.unwrap();
+    assert_eq!(triggers.list()[0].pipeline_name.as_deref(), Some("main"));
+    triggers.tick(after(9)).await;
+    assert_eq!(all_ended(&engine, &e).await, 0);
+    triggers.tick(after(10)).await;
+    assert_eq!((all_ended(&engine, &e).await, read(&e, "out").as_str()), (1, "schedule\n"));
+    let run = &crate::db::list_runs(&e.pool, Some(&project), 1).await.unwrap()[0];
+    assert_eq!(run.how.by, Some(Cause::Schedule));
+    triggers.tick(after(11)).await;
+    triggers.tick(after(20)).await;
+    assert_eq!(all_ended(&engine, &e).await, 2);
+
+    // Another start of the app finds it again. The times missed since do not count.
+    let (reopened, _) = self::triggers(&e, &engine);
+    reopened.load().await.unwrap();
+    reopened.tick(after(75)).await;
+    assert_eq!(all_ended(&engine, &e).await, 2);
+    reopened.tick(after(85)).await;
+    assert_eq!(all_ended(&engine, &e).await, 3);
+
+    reopened.set(&project, &id, false).await.unwrap();
+    reopened.tick(after(200)).await;
+    assert_eq!((all_ended(&engine, &e).await, reopened.list().len()), (3, 0));
+    assert!(crate::db::list_triggers(&e.pool).await.unwrap().is_empty());
+    assert!(shown.0.lock().unwrap().len() >= 3);
+}
+
+#[tokio::test]
+async fn what_prevents_a_start_is_said() {
+    let e = env("schedule-problems").await;
+    let engine = e.engine();
+    let (triggers, _) = triggers(&e, &engine);
+    let project = e.dir.to_string_lossy().to_string();
+    let after = |minutes: i64| chrono::Utc::now() + chrono::Duration::minutes(minutes);
+    let by_hand = saved(&e, trigger(serde_json::json!({})), "echo by hand");
+    assert!(triggers.set(&project, &by_hand.pipeline.id.unwrap(), true).await.is_err());
+    let mut p = saved(&e, trigger(serde_json::json!({"when": "hours", "count": 1, "missed": "run"})), "while [ ! -e go ]; do sleep 0.02; done; echo x >> out");
+    let id = p.pipeline.id.clone().unwrap();
+    triggers.set(&project, &id, true).await.unwrap();
+
+    // Late, and the user wants it anyway: once
+    triggers.tick(after(500)).await;
+    assert_eq!(statuses(&engine).await, ["running"]);
+    triggers.tick(after(560)).await;
+    assert_eq!(statuses(&engine).await, ["running"]);
+    assert!(triggers.list()[0].missed.as_ref().unwrap().why.contains("not over"));
+    std::fs::write(e.dir.join("go"), "").unwrap();
+    assert_eq!(all_ended(&engine, &e).await, 1);
+
+    // Changed in the app: the time that counts is the new one
+    p.pipeline.nodes[0].config.insert("count".into(), 3.into());
+    std::thread::sleep(Duration::from_millis(20));
+    save_pipeline(project.clone(), p.pipeline.clone(), Some(p.path.clone())).unwrap();
+    triggers.tick(after(620)).await;
+    assert_eq!(all_ended(&engine, &e).await, 1);
+    let next = triggers.list()[0].next_at.unwrap() - after(620);
+    assert!((next.num_minutes() - 180).abs() <= 1, "{next}");
+
+    crate::projects::open_for_tests(&project, false, Default::default());
+    triggers.tick(after(900)).await;
+    assert!(triggers.list()[0].missed.as_ref().unwrap().why.contains("reading only"));
+    crate::projects::open_for_tests(&project, true, Default::default());
+    std::fs::remove_file(&p.path).unwrap();
+    triggers.tick(after(2000)).await;
+    let view = triggers.list().remove(0);
+    assert_eq!((view.problem.as_deref(), view.next_at), (Some("This pipeline no longer exists"), None));
+    assert_eq!(all_ended(&engine, &e).await, 1);
+}
+
+#[tokio::test]
+async fn a_change_in_the_files_starts_a_run_that_does_not_start_itself_again() {
+    let e = env("files").await;
+    let engine = e.engine();
+    let (triggers, _) = triggers(&e, &engine);
+    let project = e.dir.to_string_lossy().to_string();
+    std::fs::create_dir(e.dir.join("src")).unwrap();
+    // It changes what it watches
+    let script = "echo \"[{output.start.files}]\" >> out; date +%N > src/made.txt";
+    let p = saved(&e, trigger(serde_json::json!({"when": "files", "paths": "src/*.txt"})), script);
+    triggers.set(&project, &p.pipeline.id.unwrap(), true).await.unwrap();
+    let look = |ms: u64| {
+        let triggers = triggers.clone();
+        async move {
+            for _ in 0..ms / 50 {
+                triggers.tick(chrono::Utc::now()).await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    };
+    look(300).await;
+    std::fs::write(e.dir.join("src/new.txt"), "1").unwrap();
+    look(3500).await;
+    assert_eq!((all_ended(&engine, &e).await, read(&e, "out").as_str()), (1, "[src/new.txt]\n"));
+    std::fs::write(e.dir.join("src/new.txt"), "22").unwrap();
+    std::fs::write(e.dir.join("src/other.md"), "").unwrap();
+    look(3500).await;
+    assert_eq!((all_ended(&engine, &e).await, read(&e, "out").as_str()), (2, "[src/new.txt]\n[src/new.txt]\n"));
+}
+
+#[test]
+fn a_trigger_says_what_it_lacks() {
+    let why = |config| nodes::check(&pipe(vec![trigger(config)], vec![]), "").err().unwrap_or_default();
+    assert_eq!(why(serde_json::json!({})), "");
+    assert_eq!(why(serde_json::json!({"when": "day", "at": "9:05", "days": ["mon", "sun"]})), "");
+    for (config, expected) in [
+        (serde_json::json!({"when": "day", "at": "25:00"}), "'25:00' is not a time"),
+        (serde_json::json!({"when": "day", "at": "09:00", "days": ["someday"]}), "'someday' is not a day"),
+        (serde_json::json!({"when": "hours"}), "how often"),
+        (serde_json::json!({"when": "minutes", "count": 0}), "how often"),
+        (serde_json::json!({"when": "files", "paths": " \n"}), "files to watch"),
+        (serde_json::json!({"when": "files", "paths": "../*"}), "out of the project"),
+        (serde_json::json!({"when": "full-moon"}), "full-moon"),
+    ] {
+        let why = why(config);
+        assert!(why.contains(expected), "{expected}: {why}");
+    }
+    let two = pipe(vec![trigger(serde_json::json!({})), PipelineNode { id: "b".into(), ..trigger(serde_json::json!({})) }], vec![]);
+    assert!(nodes::check(&two, "").unwrap_err().contains("another step already says"));
 }

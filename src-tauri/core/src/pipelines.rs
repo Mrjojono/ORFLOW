@@ -61,7 +61,18 @@ pub struct PipelineNode {
     /// Settings of the kinds of nodes that have their own. See `nodes::Field`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub config: BTreeMap<String, serde_json::Value>,
+    /// Given instead of doing the work, in the runs that ask for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<Sample>,
     pub position: Position,
+}
+
+/// A result kept to try the rest of a pipeline.
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq)]
+pub struct Sample {
+    pub output: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub results: BTreeMap<String, String>,
 }
 
 impl PipelineNode {
@@ -428,6 +439,19 @@ fn find_called<'a>(files: &'a [File], reference: &str) -> Result<&'a File, Strin
         let what = if uuid::Uuid::parse_str(reference).is_ok() { "".into() } else { format!(" ('{}')", reference) };
         format!("The pipeline it calls{} no longer exists in this project", what)
     })
+}
+
+/// The pipeline that has this identity, with its file, as it is when opened in the app.
+pub fn load_by_id(project_path: &str, id: &str) -> Result<(PathBuf, Pipeline), String> {
+    projects::check(project_path)?;
+    let files = pipeline_files(project_path)?;
+    let (path, _) = files.iter().find(|(_, v)| v["id"].as_str() == Some(id)).ok_or("This pipeline no longer exists")?;
+    let pipeline = read_pipeline(path.to_string_lossy().to_string())?;
+    formats::check(&pipeline)?;
+    if formats::upgrade(pipeline.clone(), None).question.is_some() {
+        return Err("It was made with an older version: open it once in the app to check it".into());
+    }
+    Ok((path.clone(), pipeline))
 }
 
 /// The pipeline that a step calls.

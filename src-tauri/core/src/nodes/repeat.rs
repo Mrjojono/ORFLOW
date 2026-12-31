@@ -11,7 +11,7 @@ use crate::rules::{Rules, TESTS};
 use crate::runner::{run_graph, Context, Done};
 use crate::step::{resolve, Step};
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::task::JoinSet;
 
 const DEFAULT_ITEMS: u32 = 100;
@@ -70,7 +70,7 @@ async fn run(step: &Step) -> Outcome {
         Turns::While(_) => 1,
     };
 
-    let after = |secs: Option<u64>| secs.map(|s| Instant::now() + Duration::from_secs(s));
+    let after = |secs: Option<u64>| secs.map(|s| step.run.now() + Duration::from_secs(s));
     let loop_deadline = after(node.loop_timeout);
     let children = step.children();
     step.run.forget_lanes(&step.scope, &node.id);

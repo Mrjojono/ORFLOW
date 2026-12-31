@@ -3,7 +3,9 @@
 use agentflow_core::db;
 use agentflow_core::engine::{estimate_run as estimate, Answer, Engine, Events, Request, RunEstimate, RunView};
 use crate::settings::AppSettings;
-use agentflow_core::pipelines::Pipeline;
+use agentflow_core::how::How;
+use agentflow_core::pipelines::{Pipeline, Sample};
+use agentflow_core::triggers::{TriggerView, Triggers};
 use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -32,8 +34,10 @@ pub async fn start_run(
     inputs: HashMap<String, String>,
     claude_cli_path: String,
     project_path: String,
+    how: Option<How>,
 ) -> Result<String, String> {
-    engine(&app)?.start(Request { pipeline, inputs, cli_path: claude_cli_path, project_path }).await
+    let how = how.unwrap_or_default();
+    engine(&app)?.start(Request { pipeline, inputs, cli_path: claude_cli_path, project_path, how }).await
 }
 
 #[tauri::command]
@@ -52,10 +56,40 @@ pub async fn cancel_run(app: AppHandle, run_id: String) -> Result<(), String> {
     engine(&app)?.cancel(&run_id).await
 }
 
+#[tauri::command]
+pub async fn pause_run(app: AppHandle, run_id: String, paused: bool) -> Result<(), String> {
+    engine(&app)?.pause(&run_id, paused).await
+}
+
+/// What a step gave in a run, to keep it as test data.
+#[tauri::command]
+pub async fn get_step_result(app: AppHandle, run_id: String, node_id: String) -> Result<Sample, String> {
+    db::get_step_result(&engine(&app)?.pool, &run_id, &node_id).await
+}
+
+fn triggers(app: &AppHandle) -> Result<State<'_, Triggers>, String> {
+    engine(app)?; // says why there is none
+    app.try_state::<Triggers>().ok_or_else(|| "The app is still starting".into())
+}
+
+/// Pipelines that may start by themselves, in every project.
+#[tauri::command]
+pub fn list_triggers(app: AppHandle) -> Result<Vec<TriggerView>, String> {
+    Ok(triggers(&app)?.list())
+}
+
+#[tauri::command]
+pub async fn set_trigger(app: AppHandle, project_path: String, pipeline_id: String, on: bool) -> Result<(), String> {
+    triggers(&app)?.set(&project_path, &pipeline_id, on).await
+}
+
 /// What the settings change here. Results are cleaned aside: it can take a while.
 pub async fn apply(app: &AppHandle, settings: &AppSettings) {
     let Ok(engine) = engine(app) else { return };
     engine.set_limit(settings.max_runs).await;
+    if let Some(triggers) = app.try_state::<Triggers>() {
+        triggers.set_cli_path(settings.claude_cli_path.as_deref());
+    }
     if let Some(days) = settings.keep_days {
         let engine = Engine::clone(&engine);
         tauri::async_runtime::spawn(async move {

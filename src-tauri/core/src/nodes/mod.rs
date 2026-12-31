@@ -15,6 +15,7 @@ mod parallel;
 mod repeat;
 mod shell;
 mod sub_pipeline;
+mod trigger;
 mod wait;
 
 pub use repeat::split_items;
@@ -23,6 +24,7 @@ use crate::formats;
 use crate::pipelines::{Pipeline, PipelineNode};
 use crate::process::Outcome;
 use crate::rules::Test;
+use crate::schedule::Start;
 use crate::step::Step;
 use serde::Serialize;
 use std::future::Future;
@@ -42,6 +44,11 @@ pub trait NodeKind: Send + Sync {
     /// Ways out of this node, when its result decides which one is taken. None: a single one.
     fn exits(&self, _node: &PipelineNode) -> Vec<Exit> {
         Vec::new()
+    }
+
+    /// What starts the pipeline without the user, if this node is there to say it.
+    fn start(&self, _node: &PipelineNode) -> Result<Option<Start>, String> {
+        Ok(None)
     }
 
     /// What the step has to do. If it is the same as in a previous run, its result is too.
@@ -98,6 +105,8 @@ pub struct Manifest {
     pub retries: bool,
     /// Its result is the answer of the user.
     pub asks: bool,
+    /// Says when the pipeline starts. One is enough.
+    pub starts: bool,
     /// Links can arrive at it.
     pub entry: bool,
     /// Links can start from it.
@@ -128,12 +137,18 @@ impl Manifest {
             commands: false,
             retries: false,
             asks: false,
+            starts: false,
             entry: true,
             exit: true,
             results: &[],
             fields: Vec::new(),
             how_to_use: "",
         }
+    }
+
+    /// Can a result be given in its place? Not an agreement, which only the user gives.
+    pub fn takes_sample(&self) -> bool {
+        self.role == Role::Step && !self.asks
     }
 
     /// Can it give results that have a name?
@@ -190,6 +205,8 @@ pub enum Input {
     Steps,
     /// One of these. The first is the usual one, with an empty value.
     Choice { options: Vec<Choice> },
+    /// Any number of these.
+    Several { options: Vec<Choice> },
     /// A condition.
     Rules { tests: &'static [Test] },
     /// The ways out of the node, each with its condition.
@@ -218,6 +235,7 @@ pub fn all() -> &'static [Box<dyn NodeKind>] {
     static ALL: OnceLock<Vec<Box<dyn NodeKind>>> = OnceLock::new();
     ALL.get_or_init(|| {
         vec![
+            Box::new(trigger::trigger()),
             Box::new(ai_task::ai_task()),
             Box::new(llm::llm()),
             Box::new(shell::shell()),
@@ -271,6 +289,16 @@ pub fn exit_name(node: &PipelineNode, id: &str) -> Option<String> {
     find(&node.node_type)?.exits(node).into_iter().find(|e| e.id == id).map(|e| e.name)
 }
 
+fn starts(node: &PipelineNode) -> bool {
+    find(&node.node_type).is_some_and(|k| k.manifest().starts)
+}
+
+/// What starts this pipeline without the user.
+pub fn start_of(pipeline: &Pipeline) -> Result<Option<Start>, String> {
+    let node = pipeline.nodes.iter().find(|n| starts(n));
+    node.and_then(|n| Some(find(&n.node_type)?.start(n))).unwrap_or(Ok(None))
+}
+
 /// Can this pipeline run? Every problem at once.
 pub fn check(pipeline: &Pipeline, project_path: &str) -> Result<(), String> {
     formats::check(pipeline)?;
@@ -282,6 +310,9 @@ pub fn check(pipeline: &Pipeline, project_path: &str) -> Result<(), String> {
         checked.err().map(|why| format!("  \"{}\": {}", node.name, why))
     };
     let mut problems: Vec<String> = pipeline.nodes.iter().filter_map(problem).collect();
+    for extra in pipeline.nodes.iter().filter(|n| starts(n)).skip(1) {
+        problems.push(format!("  \"{}\": another step already says when the pipeline starts", extra.name));
+    }
     // Such a link would never be followed, and nothing would say why.
     for link in &pipeline.edges {
         let (Some(output), Some(node)) = (&link.output, pipeline.nodes.iter().find(|n| n.id == link.from)) else { continue };
