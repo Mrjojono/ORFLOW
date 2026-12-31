@@ -53,7 +53,8 @@ function Approval({ request, where }: { request: ApprovalRequest; where?: string
           className="mt-2 text-xs"
         />
       )}
-      <div className="mt-3 flex items-center justify-end gap-2">
+      {/* Always in sight, however long what is above */}
+      <div className="sticky bottom-0 -mx-3 -mb-3 flex items-center justify-end gap-2 rounded-b-lg bg-elevated p-3">
         {request.until && (
           <span className="mr-auto min-w-0 text-xs text-subtle">
             Without an answer by {clock(request.until)}, it is {request.silence_approves ? "approved" : "rejected"}.

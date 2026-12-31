@@ -60,6 +60,14 @@ const MIGRATIONS: &[Migration] = &[
     ),
     // 3: what the user wrote with an answer.
     Migration::Sql("ALTER TABLE approvals ADD COLUMN comment TEXT;"),
+    // 4: what a model read and wrote, and the results of a step that have a name.
+    Migration::Sql(
+        "ALTER TABLE run_steps ADD COLUMN input_tokens INTEGER;
+        ALTER TABLE run_steps ADD COLUMN output_tokens INTEGER;
+        ALTER TABLE run_steps ADD COLUMN results_json TEXT;
+        DROP INDEX IF EXISTS idx_run_steps_run;
+        CREATE INDEX idx_run_steps_run ON run_steps(run_id, cost_usd, input_tokens, output_tokens);",
+    ),
 ];
 
 /// The shape this version knows.

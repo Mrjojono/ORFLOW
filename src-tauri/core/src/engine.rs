@@ -4,6 +4,7 @@ use crate::pipelines::{read_project_pipelines, Pipeline, PipelineNode};
 use crate::runner::{self, PriorStep, Run};
 use crate::nodes::{self, Role};
 use crate::journal::{self, Journal};
+use crate::process::Tokens;
 use crate::{db, graph, projects, secrets};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -40,6 +41,9 @@ pub struct NodeResult {
     pub attempt: u32,
     /// Every attempt included. For a group: everything it contains.
     pub cost_usd: Option<f64>,
+    /// The same for what a model read and wrote.
+    #[serde(default)]
+    pub tokens: Option<Tokens>,
 }
 
 impl NodeResult {
@@ -59,6 +63,7 @@ impl NodeResult {
             finished_at: Some(now),
             attempt: 1,
             cost_usd: None,
+            tokens: None,
         }
     }
 }
@@ -568,6 +573,7 @@ impl Engine {
                 finished_at: step.finished_at,
                 attempt: step.attempt.max(1) as u32,
                 cost_usd: step.cost_usd,
+                tokens: step.tokens,
                 node_id: step.node_id.clone(),
             };
             node_results.insert(step.node_id, result);
@@ -577,7 +583,7 @@ impl Engine {
             let output = "Interrupted when the app stopped".to_string();
             let result = NodeResult {
                 node_id: node_id.clone(), node_name, status: NodeStatus::Cancelled, exit_code: None, output,
-                started_at, finished_at: None, attempt: 1, cost_usd: None,
+                started_at, finished_at: None, attempt: 1, cost_usd: None, tokens: None,
             };
             node_results.insert(node_id, result);
         }

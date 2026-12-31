@@ -17,6 +17,8 @@ export interface NodeResult {
   finished_at: string | null;
   attempt: number;
   cost_usd: number | null;
+  /** What a model read and wrote. */
+  tokens?: { input: number; output: number } | null;
 }
 
 export interface RunState {

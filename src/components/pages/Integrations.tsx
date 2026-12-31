@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Check, Sparkles } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Check, Globe, MessageCircleQuestionMark, Sparkles } from "lucide-react";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { addToast, logWarning } from "../../lib/errorReporter";
 import { detectClaudeCliDetailed } from "../../lib/tauri";
@@ -74,10 +74,33 @@ function ClaudeCode() {
   );
 }
 
+function Service({ icon, title, used, children }: { icon: ReactNode; title: string; used: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-3 px-4 py-4">
+      <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-hover text-muted">{icon}</div>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+        <p className="mt-0.5 text-xs text-subtle">{children}</p>
+      </div>
+      <span className="shrink-0 text-xs text-muted">With the step {used}</span>
+    </div>
+  );
+}
+
 export default function Integrations() {
   return (
-    <Page title="Integrations" description="What AgentFlow works with. Claude Code is the only one for now.">
+    <Page title="Integrations" description="What AgentFlow works with.">
       <Block><ClaudeCode /></Block>
+      <Block>
+        <Service icon={<MessageCircleQuestionMark className="size-4" />} title="Claude API" used="LLM">
+          Save a key in the secrets of a project, in the settings of one of its pipelines, then choose it in the step. Without
+          one, the step uses the key or the sign-in of this computer. It is billed apart from a claude.ai plan.
+        </Service>
+        <Service icon={<Globe className="size-4" />} title="Any service with an API or a webhook" used="HTTP Request">
+          Its keys stay in the secrets of the project. A project can block an address, or have it confirmed, with a rule
+          such as <span className="font-mono">POST https://example.com/*</span>.
+        </Service>
+      </Block>
     </Page>
   );
 }

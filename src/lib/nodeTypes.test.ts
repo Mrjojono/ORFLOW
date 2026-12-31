@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { exitY, heightOf, NODE_H } from "./autoLayout";
 import { buildEdges, buildNodes, outputOf } from "./canvasGraph";
-import { exitsOf, getSetting, initialSettings, missingFields, nodeType, summary, withSettings } from "./nodeTypes";
+import { exitsOf, getSetting, initialSettings, missingFields, nodeType, resultNames, summary, withSettings } from "./nodeTypes";
 import { resultsFor } from "./results";
 import { validatePipeline } from "./validatePipeline";
 import type { PipelineNode } from "../types/pipeline";
@@ -100,5 +100,30 @@ describe("results a step can use", () => {
     expect(labels("l")).toEqual(["A", "Call", "Call › text", "Call › size", "In", "In2"]);
     expect(labels("in")).toEqual(["A", "Call", "Call › text", "Call › size", "In2"]);
     expect(resultsFor(p, steps[2], called)[2].ref).toBe("{output.call.text}");
+  });
+});
+
+describe("steps that act outside", () => {
+  const git = (config: Record<string, unknown>) => node({ type: "git", config });
+  it("only ask for what their operation needs", () => {
+    expect(missingFields(git({ operation: "status" }))).toEqual([]);
+    expect(missingFields(git({ operation: "commit" })).map((f) => f.key)).toEqual(["config.message"]);
+    expect(missingFields(git({ operation: "switch" })).map((f) => f.key)).toEqual(["config.branch"]);
+    // A file made before the operations
+    expect(missingFields(node({ type: "git", instructions: "git tag" }))).toEqual([]);
+    expect(missingFields(node({ type: "http", config: { url: "https://x", auth: "bearer" } })).map((f) => f.key)).toEqual(["config.token"]);
+  });
+
+  it("name the results they give", () => {
+    expect(resultNames(node({ type: "http", config: { pick: { id: "items.0.id" }, headers: { "X-Name": "a" } } }))).toEqual(["id", "status"]);
+    expect(resultNames(node({ type: "llm", config: { answer: [{ name: "kind" }, { name: "" }, { name: "urgent", type: "boolean" }] } }))).toEqual(["kind", "urgent"]);
+    expect(resultNames(git({ operation: "commit" }))).toEqual(["branch", "commit"]);
+    expect(resultNames(node({}))).toEqual([]);
+  });
+
+  it("say on the canvas what they do, never a secret", () => {
+    const http = node({ type: "http", config: { method: "POST", url: "https://x/notes", auth: "bearer", token: "MY_KEY" } });
+    expect(summary(http)).toContain("POST");
+    expect(summary(http)).not.toContain("MY_KEY");
   });
 });

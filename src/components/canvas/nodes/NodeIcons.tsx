@@ -1,5 +1,5 @@
 import {
-  CircleHelp, Clock, GitBranch, Layers, Merge, MessageSquareText, Repeat, ShieldCheck, Sparkles, Split, SquareTerminal, Workflow,
+  CircleHelp, Clock, GitBranch, Globe, Layers, Merge, MessageCircleQuestionMark, MessageSquareText, Repeat, ShieldCheck, Sparkles, Split, SquareTerminal, Workflow,
   type LucideIcon,
 } from "lucide-react";
 import { nodeType } from "../../../lib/nodeTypes";
@@ -8,7 +8,9 @@ import { cn } from "../../../lib/utils";
 /** The icons a type can ask for, and their tint (a token of globals.css, so that it follows the theme). */
 const ICONS: Record<string, [LucideIcon, string]> = {
   sparkles: [Sparkles, "var(--node-ai)"],
+  message: [MessageCircleQuestionMark, "var(--node-ai)"],
   terminal: [SquareTerminal, "var(--node-shell)"],
+  globe: [Globe, "var(--node-sub)"],
   git: [GitBranch, "var(--node-git)"],
   split: [Split, "var(--node-approval)"],
   merge: [Merge, "var(--node-parallel)"],

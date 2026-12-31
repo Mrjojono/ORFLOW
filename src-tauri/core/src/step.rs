@@ -139,6 +139,40 @@ impl Step {
         }
     }
 
+    /// Put in place everything a text of the author mentions, each thing once: what is brought
+    /// in is not read again. `put` receives what was found and the text before it.
+    ///
+    /// Unlike `fill`, the text may use secrets: never show the result.
+    pub(crate) fn place(&self, source: &str, mut put: impl FnMut(&Reference, &str) -> Result<String, String>) -> Result<String, String> {
+        const RESULT: &str = "{output.";
+        let mut references = references(&self.run, &self.scope, source, &self.context)?;
+        references.sort_by_key(|r| std::cmp::Reverse(r.text.len()));
+        let mut text = String::new();
+        let mut rest = source;
+        while let Some(c) = rest.chars().next() {
+            if matches!(c, '$' | '{') {
+                if let Some(found) = references.iter().find(|r| rest.starts_with(&r.text)) {
+                    text.push_str(&put(found, &text)?);
+                    rest = &rest[found.text.len()..];
+                    continue;
+                }
+                if let Some((name, end)) = rest.strip_prefix(RESULT).and_then(|r| r.split_once('}')) {
+                    if !self.scope.gives(name) {
+                        return Err(format!("{}{}}} is not the result of any step", RESULT, name));
+                    }
+                    // That step did not run
+                    let nothing = Reference { text: String::new(), var: String::new(), value: String::new(), is_data: true };
+                    text.push_str(&put(&nothing, &text)?);
+                    rest = end;
+                    continue;
+                }
+            }
+            text.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+        Ok(text)
+    }
+
     /// Results of the steps linked to this one, in the order of the links. Those that gave
     /// nothing are left out, and so are those that only choose a way.
     pub fn sources(&self) -> Vec<String> {
@@ -154,8 +188,10 @@ impl Step {
 
     /// All of them, to tell if the step changed since a previous run.
     pub(crate) fn settings(&self) -> String {
-        let pairs = self.node.config.keys().filter_map(|k| Some(format!("{}={}\n", k, self.setting(k)?)));
-        pairs.collect()
+        // In the same order whatever the one of the file.
+        let mut keys: Vec<_> = self.node.config.keys().collect();
+        keys.sort();
+        keys.into_iter().filter_map(|k| Some(format!("{}={}\n", k, self.setting(k)?))).collect()
     }
 
     /// The text given to an AI, everything included.
@@ -188,7 +224,7 @@ impl Step {
     async fn allowed_script(&self) -> Result<Script, Outcome> {
         let Self { run, scope, node, context, .. } = self;
         let fail = |message: String| self.refuse(message);
-        let references = references(run, scope, node, context).map_err(fail)?;
+        let references = references(run, scope, &node.instructions, context).map_err(fail)?;
         let script = prepare_script(scope, node, context, &references).map_err(fail)?;
 
         let policy = projects::policy(&run.project_path).map_err(fail)?;
@@ -212,25 +248,33 @@ impl Step {
                 why = "runs text that comes from a previous step or an input".into();
             }
         }
-        if action == Action::Block {
-            return Err(fail(format!("Blocked by the rules of this project: {}", why)));
-        }
-        if action == Action::Ask {
-            let asked = run.secrets.hide(&substitute(&node.instructions, scope, context));
-            let known = |command: &str| run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).contains(command);
-            if !known(&asked) {
-                let remaining = context.deadline.map(|d| d.saturating_duration_since(Instant::now()));
-                let preview = text::head(&asked, MAX_PREVIEW);
-                let cut = if preview.len() < asked.len() { "\n[…] The end is not shown" } else { "" };
-                let command = Some(format!("{}{}", preview, cut));
-                let outcome = self.ask(Ask { limit: remaining, reason: Some(why), command, ..Default::default() }).await;
-                if outcome.status != NodeStatus::Success {
-                    return Err(Outcome { is_final: true, ..outcome });
-                }
-                run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).insert(asked);
-            }
-        }
+        self.permit(action, why, &substitute(&node.instructions, scope, context)).await?;
         Ok(script)
+    }
+
+    /// Go on, stop, or ask the user, who sees `what` is about to be done. Once is enough for the
+    /// same thing in a run.
+    pub(crate) async fn permit(&self, action: Action, why: String, what: &str) -> Result<(), Outcome> {
+        match action {
+            Action::Allow => return Ok(()),
+            Action::Block => return Err(self.refuse(format!("Blocked by the rules of this project: {}", why))),
+            Action::Ask => {}
+        }
+        let run = &self.run;
+        let asked = run.secrets.hide(what);
+        if run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).contains(&asked) {
+            return Ok(());
+        }
+        let remaining = self.context.deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        let preview = text::head(&asked, MAX_PREVIEW);
+        let cut = if preview.len() < asked.len() { "\n[…] The end is not shown" } else { "" };
+        let command = Some(format!("{}{}", preview, cut));
+        let outcome = self.ask(Ask { limit: remaining, reason: Some(why), command, ..Default::default() }).await;
+        if outcome.status != NodeStatus::Success {
+            return Err(Outcome { is_final: true, ..outcome });
+        }
+        run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).insert(asked);
+        Ok(())
     }
 
     /// Wait, unless the run is cancelled or the time is up.
@@ -437,8 +481,8 @@ fn prompt(scope: &Scope, node: &PipelineNode, context: &Context, session: Option
     result
 }
 
-/// Everything a script can refer to.
-fn references(run: &Run, scope: &Scope, node: &PipelineNode, context: &Context) -> Result<Vec<Reference>, String> {
+/// Everything a text of the author can refer to.
+fn references(run: &Run, scope: &Scope, source: &str, context: &Context) -> Result<Vec<Reference>, String> {
     let is_name = |s: &str| {
         !s.starts_with(|c: char| c.is_ascii_digit()) && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     };
@@ -471,7 +515,7 @@ fn references(run: &Run, scope: &Scope, node: &PipelineNode, context: &Context) 
     for (key, value) in by_length(&context.outputs) {
         add(vec![format!("{{output.{}}}", key)], var_for("OUTPUT", key), value, true);
     }
-    for name in secrets::used_in(&node.instructions) {
+    for name in secrets::used_in(source) {
         let value = run.secrets.get(&name)?;
         add(vec![format!("$secret.{}", name), format!("${{secret.{}}}", name)], secrets::var_of(&name), value, false);
     }

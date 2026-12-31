@@ -1,4 +1,4 @@
-//! Runs a command: `shell`, and `git` which only differs by its name.
+//! Runs a command.
 
 use super::{Boxed, Field, Input, Manifest, NodeKind};
 use crate::process::Outcome;
@@ -37,20 +37,5 @@ pub fn shell() -> Shell {
         fields: vec![command_field("Command to run", "e.g., npm test")],
         how_to_use: "Run a shell command. Put the command in \"instructions\".",
         ..Manifest::new("shell")
-    })
-}
-
-pub fn git() -> Shell {
-    Shell(Manifest {
-        label: "Git",
-        friendly_label: "Git Action",
-        description: "Run a git operation",
-        friendly_description: "Run a git operation",
-        icon: "git",
-        commands: true,
-        retries: true,
-        fields: vec![command_field("Git command", "e.g., git add -A && git commit")],
-        how_to_use: "Run a git command. Put the command in \"instructions\" (e.g., \"git add . && git commit -m 'message'\").",
-        ..Manifest::new("git")
     })
 }

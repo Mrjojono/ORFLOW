@@ -2,7 +2,8 @@
 
 use crate::engine::{parse_cost_from_stderr, NodeStatus};
 use crate::text;
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -20,11 +21,28 @@ pub struct Outcome {
     pub status: NodeStatus,
     pub exit_code: Option<i32>,
     pub cost_usd: Option<f64>,
+    pub tokens: Option<Tokens>,
+    /// What it gives besides its output, as `{output.step.name}`.
+    pub results: BTreeMap<String, String>,
     pub output: String,
     /// Claude conversation, to continue it in a later step.
     pub session_id: Option<String>,
     /// Trying again would change nothing.
     pub is_final: bool,
+}
+
+/// What a model read and wrote.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Tokens {
+    pub input: i64,
+    pub output: i64,
+}
+
+impl std::ops::AddAssign for Tokens {
+    fn add_assign(&mut self, other: Self) {
+        self.input += other.input;
+        self.output += other.output;
+    }
 }
 
 impl Outcome {
@@ -34,7 +52,16 @@ impl Outcome {
             NodeStatus::Failed => Some(1),
             _ => None,
         };
-        Self { status, exit_code, cost_usd: None, output: output.into(), session_id: None, is_final: false }
+        Self {
+            status,
+            exit_code,
+            cost_usd: None,
+            tokens: None,
+            results: BTreeMap::new(),
+            output: output.into(),
+            session_id: None,
+            is_final: false,
+        }
     }
 }
 
@@ -198,6 +225,7 @@ struct Capture {
     /// Claude's final answer, better than the text gathered along the way.
     answer: Option<String>,
     cost_usd: Option<f64>,
+    tokens: Option<Tokens>,
     session_id: Option<String>,
     reported_error: bool,
     cut: bool,
@@ -247,6 +275,11 @@ impl Capture {
             Some("result") => {
                 self.answer = event["result"].as_str().map(str::to_string);
                 self.cost_usd = event["total_cost_usd"].as_f64();
+                let count = |name: &str| event["usage"][name].as_i64();
+                self.tokens = count("output_tokens").map(|output| {
+                    let read = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
+                    Tokens { input: read.iter().filter_map(|name| count(name)).sum(), output }
+                });
                 self.session_id = event["session_id"].as_str().map(str::to_string);
                 self.reported_error = event["is_error"].as_bool().unwrap_or(false);
                 if self.reported_error {
@@ -395,9 +428,9 @@ pub async fn run(
         status,
         exit_code: code,
         cost_usd: if claude { done.cost_usd.or_else(|| parse_cost_from_stderr(&done.stderr)) } else { None },
-        output: done.answer.unwrap_or(done.stdout),
+        tokens: done.tokens,
         session_id: done.session_id,
-        is_final: false,
+        ..Outcome::new(NodeStatus::Success, done.answer.unwrap_or(done.stdout))
     }
 }
 

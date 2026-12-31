@@ -27,14 +27,15 @@
 |---|---|---|
 | AI Agent | `ai-task` | Fonctionnelle avec le CLI Claude seulement ; non testée avec le vrai CLI |
 | Shell | `shell` | **Fonctionnelle**, S2 corrigé au sprint 3 |
-| Git | `git` | Partielle : simple alias de Shell |
+| Git | `git` | Fonctionnelle : opérations explicites avec aperçu et confirmation (7.2) |
 | Parallel | `parallel` | **Fonctionnelle**, M1 corrigé au sprint 2 |
 | Loop | `loop` | **Fonctionnelle** : liste ou « tant que », limite, tours simultanés (sprint 7) |
 | Approval | `approval-gate` | **Fonctionnelle** : message, commentaire et délai (sprint 7) |
 | Sub-workflow | `sub-pipeline` | **Fonctionnelle**, avec entrées et sorties (sprint 7) |
 | Condition | `condition`, et conditions sur les liens | **Fonctionnelle** : plusieurs branches et règles (sprint 7) |
 | Fusion | `merge` | **Fonctionnelle** (sprint 7) |
-| LLM, HTTP Request, Webhook, Trigger | — | Absente |
+| LLM, HTTP Request | `llm`, `http` | Fonctionnelle (7.2) ; l'API Claude réelle n'a pas été essayée |
+| Webhook entrant, Trigger | — | Absente |
 | — | `comment` | Fonctionnelle |
 
 ## Exécution et supervision
@@ -48,7 +49,7 @@
 | Nouvel essai, délai par nœud | ✓ | **Fonctionnelle** | Attente annulable depuis le sprint 2 |
 | Cache des résultats | ✓ | Partielle | Partagé entre projets (D5) |
 | Coûts et budget | ✓ | **Fonctionnelle** | M8 corrigé au sprint 2 |
-| Tokens | — | Absente | |
+| Tokens | `llm`, `ai-task` | Fonctionnelle : par étape, dans l'historique (7.2) | |
 | Historique | ✓ | Partielle | 50 entrées, sans purge ni export |
 | Pause | — | Absente | |
 | Plusieurs exécutions | — | **Fonctionnelle** | M10 corrigé au sprint 6 : file d'attente, limite réglable, plusieurs projets |

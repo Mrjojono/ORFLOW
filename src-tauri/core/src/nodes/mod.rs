@@ -7,6 +7,9 @@ mod ai_task;
 mod approval;
 mod comment;
 mod condition;
+mod git;
+mod http;
+mod llm;
 mod merge;
 mod parallel;
 mod repeat;
@@ -85,8 +88,10 @@ pub struct Manifest {
     pub has_children: bool,
     /// Runs its children several times.
     pub repeats: bool,
-    /// Uses a model: it has a cost, a conversation, and its result can be kept.
+    /// Uses a model: it has a cost, and its result can be kept.
     pub ai: bool,
+    /// Continues the Claude conversation of the step before.
+    pub talks: bool,
     /// Its instructions are a command.
     pub commands: bool,
     /// Trying again after a failure makes sense.
@@ -97,6 +102,8 @@ pub struct Manifest {
     pub entry: bool,
     /// Links can start from it.
     pub exit: bool,
+    /// Results it always gives besides its output, as `{output.step.name}`. Some fields add others.
+    pub results: &'static [&'static str],
     pub fields: Vec<Field>,
     /// For the AI that writes pipelines. Empty: it does not use this kind.
     #[serde(skip)]
@@ -117,14 +124,22 @@ impl Manifest {
             has_children: false,
             repeats: false,
             ai: false,
+            talks: false,
             commands: false,
             retries: false,
             asks: false,
             entry: true,
             exit: true,
+            results: &[],
             fields: Vec::new(),
             how_to_use: "",
         }
+    }
+
+    /// Can it give results that have a name?
+    pub fn names_results(&self) -> bool {
+        let names = |f: &Field| matches!(f.input, Input::Pairs { gives: true } | Input::Shape { .. });
+        !self.results.is_empty() || self.fields.iter().any(names)
     }
 }
 
@@ -142,14 +157,17 @@ pub struct Field {
     /// What a new node starts with.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub initial: serde_json::Value,
-    /// Only makes sense when this other setting has this value.
+    /// Only makes sense when this other setting has one of these values.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub only: Option<(&'static str, &'static str)>,
+    pub only: Option<(&'static str, &'static [&'static str])>,
+    /// Its value says enough on the canvas, without its label.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plain: bool,
 }
 
 impl Field {
     fn new(key: &'static str, label: &'static str, input: Input) -> Self {
-        Self { key, label, help: "", placeholder: "", input, required: false, advanced: false, initial: serde_json::Value::Null, only: None }
+        Self { key, label, help: "", placeholder: "", input, required: false, advanced: false, initial: serde_json::Value::Null, only: None, plain: false }
     }
 }
 
@@ -158,6 +176,8 @@ impl Field {
 pub enum Input {
     Text,
     Code,
+    /// A short text.
+    Line,
     Number { min: f64, max: f64 },
     Switch,
     /// Several short texts.
@@ -176,6 +196,12 @@ pub enum Input {
     Branches { tests: &'static [Test], otherwise: Choice },
     /// A value for each variable of the pipeline to call.
     Arguments,
+    /// Texts that have a name. `gives`: they are results of the step.
+    Pairs { gives: bool },
+    /// The parts of an answer: a name, what it holds, and its type.
+    Shape { types: Vec<Choice> },
+    /// The name of a secret of the project.
+    Secret,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -193,8 +219,10 @@ pub fn all() -> &'static [Box<dyn NodeKind>] {
     ALL.get_or_init(|| {
         vec![
             Box::new(ai_task::ai_task()),
+            Box::new(llm::llm()),
             Box::new(shell::shell()),
-            Box::new(shell::git()),
+            Box::new(http::http()),
+            Box::new(git::git_step()),
             Box::new(condition::condition()),
             Box::new(merge::merge()),
             Box::new(parallel::parallel()),
@@ -219,6 +247,23 @@ pub fn is(node: &PipelineNode, role: Role) -> bool {
 
 pub fn unknown(kind: &str) -> String {
     format!("this version of AgentFlow does not know the step type '{}'", kind)
+}
+
+/// Texts that have a name, in a setting.
+fn pairs(node: &PipelineNode, key: &str) -> Result<Vec<(String, String)>, String> {
+    let entries = match node.config.get(key) {
+        None | Some(serde_json::Value::Null) => return Ok(Vec::new()),
+        Some(serde_json::Value::Object(entries)) => entries,
+        Some(_) => return Err(format!("its '{}' cannot be read", key)),
+    };
+    let text = |value: &serde_json::Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
+    Ok(entries.iter().map(|(name, value)| (name.clone(), text(value))).collect())
+}
+
+/// Can other steps write `{output.step.name}`?
+fn check_result_name(name: &str) -> Result<(), String> {
+    let valid = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+    valid.then_some(()).ok_or_else(|| format!("'{}' cannot be the name of a result: use letters, digits, - and _", name))
 }
 
 /// The name of a way out of this node.

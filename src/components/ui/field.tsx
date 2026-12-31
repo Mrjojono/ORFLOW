@@ -32,7 +32,7 @@ export function Field({ id, label, help, action, hint, className, children }: Fi
       <div className="flex min-h-5 items-center gap-1.5">
         <Label htmlFor={controlId}>{label}</Label>
         {help}
-        {action && <div className="ml-auto">{action}</div>}
+        {action && <div className="ml-auto flex">{action}</div>}
       </div>
       {children(controlId)}
       {hint && <Hint>{hint}</Hint>}

@@ -8,11 +8,11 @@ use crate::graph::{self, Link, Plan};
 use crate::journal::Journal;
 use crate::nodes::{self, Manifest, NodeKind, Role};
 use crate::pipelines::{Pipeline, PipelineNode};
-use crate::process::{cancelled, Outcome};
+use crate::process::{cancelled, Outcome, Tokens};
 use crate::secrets::Secrets;
 use crate::step::Step;
 use sqlx::SqlitePool;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -44,6 +44,7 @@ pub struct Run {
 pub struct PriorStep {
     pub hash: String,
     pub output: String,
+    pub results: BTreeMap<String, String>,
 }
 
 /// A pipeline being executed: the main one, or one called by a `sub-pipeline` step.
@@ -232,8 +233,9 @@ fn nothing_from(scope: &Scope, id: &str) -> HashMap<String, String> {
     let mut names = Vec::new();
     for node in scope.nodes.values().filter(|n| is_inside(scope, &n.id, id)) {
         names.extend(graph::names_given(node));
-        if node.pipeline_ref.is_some() {
-            // Only its texts tell which results of the called pipeline are expected
+        let named = nodes::find(&node.node_type).is_some_and(|k| k.manifest().names_results());
+        if node.pipeline_ref.is_some() || named {
+            // Only the texts of the others tell which ones are expected
             let start = format!("{}.", node.id);
             names.extend(scope.nodes.values().flat_map(graph::names_used).filter(|n| n.starts_with(&start)));
         }
@@ -429,7 +431,7 @@ fn run_node(
             run.log(&scope.shown_id(&node), &message);
             let result = NodeResult::new(&node, NodeStatus::Failed, &message);
             run.enter(&scope, &node, &context);
-            run.finish(&scope, &node, &context, &result, "", None).await;
+            run.finish(&scope, &node, &context, &result, Details::default()).await;
             return Done::step(&node.id, result);
         };
         let step = Step::new(run, scope, node, context, session);
@@ -462,7 +464,7 @@ async fn run_group(kind: &dyn NodeKind, step: Step) -> Done {
         cost_usd: Some(done.cost).filter(|c| *c > 0.0),
         ..NodeResult::new(&node, status, output)
     };
-    run.finish(&scope, &node, &context, &result, "", None).await;
+    run.finish(&scope, &node, &context, &result, Details::default()).await;
     done.results.insert(node.id.clone(), result);
     done.session = session;
     done
@@ -470,7 +472,7 @@ async fn run_group(kind: &dyn NodeKind, step: Step) -> Done {
 
 /// Run a step that does something by itself: a command, an AI task, an approval…
 async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
-    let Manifest { ai, retries, .. } = *kind.manifest();
+    let Manifest { ai, talks, retries, .. } = *kind.manifest();
     let (run, scope, node) = (step.run.clone(), step.scope.clone(), step.node.clone());
     let context = step.context.clone();
     let shown = scope.shown_id(&node);
@@ -488,31 +490,32 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
     let prior = run.prior.get(&format!("{}{}", context.key_prefix, node.id));
     let known = if let Some(prior) = prior.filter(|p| context.reuse && p.hash == hash) {
         step.log("--- Reusing previous result (resumed) ---");
-        Some((prior.output.clone(), false))
+        Some(((prior.output.clone(), prior.results.clone()), false))
     } else if node.cache && ai {
         let cached = db::find_cached_step(&run.pool, &hash).await.ok().flatten();
-        cached.map(|output| {
+        cached.map(|given| {
             step.log("--- Using cached result ---");
-            (output, true)
+            (given, true)
         })
     } else {
         None
     };
-    if let Some((output, fresh)) = known {
+    if let Some(((output, results), fresh)) = known {
         // Paid when it was first run: it costs nothing here.
         let result = NodeResult::new(&node, NodeStatus::Success, &output);
         run.enter(&scope, &node, &context);
-        run.finish(&scope, &node, &context, &result, &hash, None).await;
-        return Done { fresh, outputs: outputs_of(&node, &output), ..Done::step(&node.id, result) };
+        run.finish(&scope, &node, &context, &result, Details { results: results.clone(), hash: &hash, model: None }).await;
+        return Done { fresh, outputs: outputs_of(&node, &output, &results), ..Done::step(&node.id, result) };
     }
 
     let started = run.start(&scope, &node, &context).await;
-    let continues = |s: &&Session| ai && scope.pipeline.shared_session && !node.cache && s.agent == node.agent;
+    let continues = |s: &&Session| talks && scope.pipeline.shared_session && !node.cache && s.agent == node.agent;
     step.session = session.as_ref().filter(continues).cloned();
     let attempts = node.retry.as_ref().filter(|_| retries).map_or(1, |r| r.max.max(1));
     let delay = Duration::from_secs(node.retry.as_ref().map_or(0, |r| r.delay as u64));
 
     let mut cost: Option<f64> = None;
+    let mut tokens: Option<Tokens> = None;
     let mut attempt = 1;
     let outcome = loop {
         if run.is_cancelled() {
@@ -529,6 +532,9 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
             cost = Some(cost.unwrap_or(0.0) + spent);
             run.spend(&scope, &shown, spent).await;
         }
+        if let Some(used) = outcome.tokens {
+            *tokens.get_or_insert_default() += used;
+        }
         if outcome.status != NodeStatus::Failed || outcome.is_final || attempt == attempts {
             break outcome;
         }
@@ -543,29 +549,31 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
     };
 
     let output = run.secrets.hide(&outcome.output);
+    let results = outcome.results.into_iter().map(|(name, value)| (name, run.secrets.hide(&value))).collect::<BTreeMap<_, _>>();
     let result = NodeResult {
         exit_code: outcome.exit_code,
         started_at: started,
         attempt,
         cost_usd: cost,
+        tokens,
         ..NodeResult::new(&node, outcome.status, &output)
     };
     let model = ai.then(|| model.as_deref().unwrap_or("claude"));
-    run.finish(&scope, &node, &context, &result, &hash, model).await;
+    run.finish(&scope, &node, &context, &result, Details { results: results.clone(), hash: &hash, model }).await;
 
     let succeeded = result.status == NodeStatus::Success;
-    let next_session = match outcome.session_id.filter(|_| ai && succeeded) {
+    let next_session = match outcome.session_id.filter(|_| talks && succeeded) {
         Some(id) => {
             let mut steps = step.session.map(|s| s.steps).unwrap_or_default();
             steps.push(node.id.clone());
             Some(Session { id, agent: node.agent.clone(), steps })
         }
-        None if ai => None,
+        None if talks => None,
         None => session,
     };
     Done {
         // The reason of a rejection is what the next attempt needs.
-        outputs: if succeeded || kind.manifest().asks { outputs_of(&node, &result.output) } else { HashMap::new() },
+        outputs: if succeeded || kind.manifest().asks { outputs_of(&node, &result.output, &results) } else { HashMap::new() },
         session: next_session,
         cost: cost.unwrap_or(0.0),
         ..Done::step(&node.id, result)
@@ -573,11 +581,21 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
 }
 
 /// Names under which the next steps find this output.
-fn outputs_of(node: &PipelineNode, output: &str) -> HashMap<String, String> {
-    let mut outputs = HashMap::from([
-        (graph::slug(&node.name), output.to_string()),
-        (node.id.clone(), output.to_string()),
-    ]);
+/// What the history keeps of a step, and nothing else needs.
+#[derive(Default)]
+struct Details<'a> {
+    results: BTreeMap<String, String>,
+    hash: &'a str,
+    model: Option<&'a str>,
+}
+
+/// What a step gives to the others: its output, and `step.name` for each result that has a name.
+pub(crate) fn outputs_of(node: &PipelineNode, output: &str, results: &BTreeMap<String, String>) -> HashMap<String, String> {
+    let mut outputs = HashMap::new();
+    for step in [graph::slug(&node.name), node.id.clone()] {
+        outputs.extend(results.iter().map(|(name, value)| (format!("{}.{}", step, name), value.clone())));
+        outputs.insert(step, output.to_string());
+    }
     outputs.extend(parse_structured_outputs(output).unwrap_or_default());
     outputs
 }
@@ -673,8 +691,7 @@ impl Run {
         node: &PipelineNode,
         context: &Context,
         result: &NodeResult,
-        hash: &str,
-        model: Option<&str>,
+        Details { results, hash, model }: Details<'_>,
     ) {
         let kind = nodes::find(&node.node_type).map(|k| k.manifest());
         let is_group = kind.is_some_and(|k| k.role == Role::Group);
@@ -691,6 +708,8 @@ impl Run {
             exit_code: result.exit_code,
             output: &result.output,
             cost_usd: result.cost_usd.filter(|_| !is_group),
+            tokens: result.tokens,
+            results: Some(&results),
             model,
             approval_state: kind.is_some_and(|k| k.asks).then_some(match result.status {
                 NodeStatus::Success => "approved",
@@ -714,7 +733,7 @@ impl Run {
         let message = "Internal error in AgentFlow: this step was stopped. See the error log.";
         self.log(&scope.shown_id(node), message);
         let result = NodeResult::new(node, NodeStatus::Failed, message);
-        self.finish(scope, node, context, &result, "", None).await;
+        self.finish(scope, node, context, &result, Details::default()).await;
         Done::step(id, result)
     }
 
@@ -748,7 +767,7 @@ pub fn prior_steps(steps: Vec<db::RunStepRow>) -> HashMap<String, PriorStep> {
         let (Some(key), Some(hash)) = (step.step_key, step.instructions_hash) else { continue };
         // Without its output, cleaned since, it must run again.
         match step.log_output.filter(|_| step.status == "Success" && !hash.is_empty()) {
-            Some(output) => drop(prior.insert(key, PriorStep { hash, output })),
+            Some(output) => drop(prior.insert(key, PriorStep { hash, output, results: step.results })),
             None => drop(prior.remove(&key)),
         }
     }

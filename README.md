@@ -16,7 +16,9 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 |---|---|
 | **AI Task** | Gives instructions to Claude Code, with the agent and model of your choice |
 | **Shell** | Runs a bash command |
-| **Git** | Runs a Git command |
+| **LLM** | Asks a Claude model one question, without access to your files: sort, summarise, extract. Its answer can be split into named parts |
+| **HTTP Request** | Calls an API or a webhook, and takes what you need from the answer |
+| **Git** | Commits, creates a branch, pulls, pushes... after showing you what will change. Or runs any Git command |
 | **Parallel** | Runs several steps at the same time |
 | **Condition** | Compares results and takes one of several branches |
 | **Merge** | Brings branches back together, with their results |
@@ -32,7 +34,7 @@ Links say what happens next: on success (the default), on failure, or always. St
 
 ### Run it and stay in control
 
-- Follow the state, logs, duration and cost of each step live.
+- Follow the state, logs, duration, tokens and cost of each step live.
 - Answer approvals, several at once if needed.
 - Cancel at any time: everything the run started is stopped.
 - Resume a run that failed, was cancelled or was cut short, even by a crash. Finished steps are not run again.
@@ -49,7 +51,7 @@ The monitor shows what runs in all your projects, the questions that wait for yo
 
 ### Keep track of costs
 
-Each run is recorded on your machine, with its results and what it cost according to Claude Code. The history and the costs are those of the project that is open; costs can also be seen for all projects together. Any past run can be shown again on its canvas, with its logs. They stay on your disk until you choose, in the settings, to delete the old ones.
+Each run is recorded on your machine, with its results and what it cost, according to Claude Code or to the public prices of the API. The history and the costs are those of the project that is open; costs can also be seen for all projects together. Any past run can be shown again on its canvas, with its logs. They stay on your disk until you choose, in the settings, to delete the old ones.
 
 ![Cost per workflow, per step and per run](docs/images/usage.png)
 
@@ -68,7 +70,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 4 | New interface, inspired by n8n | Done |
 | 5 | An engine that is easy to extend | Done |
 | 6 | Several projects and runs at once | Done |
-| 7 | New steps: logic, HTTP and LLM calls, triggers | Logic done |
+| 7 | New steps: logic, HTTP and LLM calls, triggers | Logic and actions done |
 | 8 to 11 | Agent monitor, project hub, integrations, release | Planned |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.
@@ -141,17 +143,20 @@ Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expect
 | `{input.name}` | An input asked before the run |
 | `$NAME` | A variable of the pipeline |
 | `$LOOP_ITEM`, `$LOOP_INDEX`, `$LOOP_COUNT` | The current item, its position and the number of items |
+| `{output.step-id.name}` | One named part of a result: of an LLM or HTTP step, for instance |
 | `$secret.NAME` | A secret saved in the Variables panel |
 
 A step waits for the results it mentions, even without a link to them.
 
 In Shell and Git steps, this data is given by the environment and never read as code. Quote it as you would any variable: `git commit -m "{output.plan}"`. To run a variable that holds a whole command, write `eval "$NAME"`.
 
+In an HTTP step, a result cannot leave its place in the address or in the JSON that is sent. If a result chooses the server itself, you are asked first.
+
 ## Security
 
 - **Trust.** A project you open for the first time can be read, but nothing runs in it until you say that you trust it.
 - **Confirmations.** `git push`, recursive deletions, deployments and a few others show you the command and wait for your answer. Change the rules of each project in the settings: allowed, ask me, blocked. Claude Code gets the same rules, and is refused what would need an answer.
-- **Secrets** are kept in the keychain of your system. Only the steps that name a secret receive it, and its value is hidden in the logs and in the history.
+- **Secrets** are kept in the keychain of your system. Only the steps that name a secret receive it, it is never sent to a model by an LLM step nor to another server than the one you wrote, and its value is hidden in the logs and in the history.
 
 The rules prevent accidents. They do not stop a script written to get around them, and a step that runs has all your rights: only trust projects whose author you trust.
 
@@ -220,7 +225,7 @@ your-project/
                              (child process)
 ```
 
-AgentFlow never calls the Anthropic API itself. Claude Code does, with your own settings, MCP servers and skills.
+AI Task steps go through Claude Code, with your own settings, MCP servers and skills. LLM steps call the Claude API directly, with a key saved in the secrets of the project, or the key or sign-in of your computer. The API is billed apart from a claude.ai plan.
 
 ## Tech Stack
 

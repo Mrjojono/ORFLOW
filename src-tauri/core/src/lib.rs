@@ -8,6 +8,7 @@ pub mod formats;
 pub mod graph;
 pub mod journal;
 pub mod migrations;
+pub mod models;
 pub mod nodes;
 pub mod pipelines;
 pub mod policy;

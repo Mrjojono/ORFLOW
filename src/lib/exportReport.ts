@@ -65,6 +65,9 @@ export function generateRunReport(
     if (result.cost_usd != null && result.cost_usd > 0) {
       lines.push(`- **Cost**: ${formatCostForReport(result.cost_usd)}`);
     }
+    if (result.tokens) {
+      lines.push(`- **Tokens**: ${result.tokens.input} read, ${result.tokens.output} written`);
+    }
 
     const nodeLogs = logs[nodeId];
     if (nodeLogs && nodeLogs.length > 0) {

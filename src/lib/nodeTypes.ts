@@ -3,12 +3,14 @@ import { listNodeTypes } from "./tauri";
 
 /** How a setting is edited. Mirrors `Input` in `core/src/nodes/mod.rs`. */
 export type NodeInput =
-  | { kind: "text" | "code" | "switch" | "list" | "separator" | "agent" | "model" | "pipeline" | "steps" }
+  | { kind: "text" | "code" | "line" | "switch" | "list" | "separator" | "agent" | "model" | "pipeline" | "steps" | "secret" }
   | { kind: "number"; min: number; max: number }
   | { kind: "choice"; options: Option[] }
   | { kind: "rules"; tests: Test[] }
   | { kind: "branches"; tests: Test[]; otherwise: Option }
-  | { kind: "arguments" };
+  | { kind: "arguments" }
+  | { kind: "pairs"; gives: boolean }
+  | { kind: "shape"; types: Option[] };
 
 interface Option { value: string; label: string }
 
@@ -21,6 +23,9 @@ export interface Rule { value: string; test: string; with?: string }
 export interface Rules { any?: boolean; rules: Rule[] }
 
 export interface Branch extends Rules { id: string; name: string }
+
+/** Something the answer of a model has to hold. */
+export interface AnswerPart { name: string; type?: string; about?: string }
 
 /** A way out of a step. Links refer to its id. */
 export interface Exit { id: string; name: string }
@@ -36,8 +41,10 @@ export interface NodeField {
   advanced: boolean;
   /** What a new step starts with. */
   initial?: unknown;
-  /** Only makes sense when this other setting has this value. */
-  only?: [key: string, value: string];
+  /** Only makes sense when this other setting has one of these values. */
+  only?: [key: string, values: string[]];
+  /** Its value says enough: no need for its label. */
+  plain?: boolean;
 }
 
 /** A kind of step, as described by the engine. The interface knows none of them by name. */
@@ -60,6 +67,8 @@ export interface NodeType {
   /** Links can arrive at it, and start from it. */
   entry: boolean;
   exit: boolean;
+  /** Results it always gives besides its output. */
+  results: string[];
   fields: NodeField[];
 }
 
@@ -83,7 +92,7 @@ export function nodeType(type: string): NodeType {
   return types.get(type) ?? {
     type, label: type, description: "", friendly_label: type, friendly_description: "", icon: "unknown",
     advanced: true, role: "step", has_children: false, repeats: false, ai: false, commands: false,
-    retries: false, asks: false, entry: true, exit: true, fields: [],
+    retries: false, asks: false, entry: true, exit: true, results: [], fields: [],
   };
 }
 
@@ -96,7 +105,7 @@ export function getSetting(node: PipelineNode, key: string): unknown {
 }
 
 /** Does this setting make sense, given the others? */
-export const isShown = (field: NodeField, get: (key: string) => unknown) => !field.only || (get(field.only[0]) ?? "") === field.only[1];
+export const isShown = (field: NodeField, get: (key: string) => unknown) => !field.only || field.only[1].includes(String(get(field.only[0]) ?? ""));
 
 /** The settings of a step that make sense now. */
 const shownFields = (node: PipelineNode) => nodeType(node.type).fields.filter((f) => isShown(f, (key) => getSetting(node, key)));
@@ -119,6 +128,18 @@ export function exitsOf(node: PipelineNode): Exit[] {
 }
 const NO_EXITS: Exit[] = [];
 
+/** Results of a step that have a name, written `{output.step.name}`. */
+export function resultNames(node: PipelineNode): string[] {
+  const { results, fields } = nodeType(node.type);
+  const named = fields.flatMap(({ key, input }) => {
+    const value = getSetting(node, key);
+    if (input.kind === "pairs" && input.gives) return Object.keys(value ?? {});
+    if (input.kind === "shape" && Array.isArray(value)) return (value as AnswerPart[]).map((p) => p.name).filter(Boolean);
+    return [];
+  });
+  return [...named, ...results];
+}
+
 /** Settings of a new step. */
 export function initialSettings(type: string): Partial<PipelineNode> {
   const given = nodeType(type).fields.filter((f) => f.initial !== undefined);
@@ -126,7 +147,7 @@ export function initialSettings(type: string): Partial<PipelineNode> {
 }
 
 const isEmpty = (value: unknown) =>
-  value === undefined || value === null || value === false || value === "" || (Array.isArray(value) && value.length === 0);
+  value === undefined || value === null || value === false || value === "" || (typeof value === "object" && Object.keys(value).length === 0);
 
 /** Nothing useful was given: a text made of spaces does not count. */
 export const isUnset = (value: unknown) => isEmpty(typeof value === "string" ? value.trim() : value);
@@ -151,12 +172,18 @@ export function withSettings(node: PipelineNode, settings: Record<string, unknow
 }
 
 /** A setting in a few words. Null: there is no short way to say it. */
-function describe({ label, input }: NodeField, value: unknown): string | null {
+function describe({ label, input, plain }: NodeField, value: unknown): string | null {
+  if (plain) return input.kind === "choice" ? input.options.find((o) => o.value === value)?.label ?? String(value) : String(value);
   switch (input.kind) {
     case "rules":
+    case "secret":
+    case "switch":
       return null;
     case "branches":
       return branchesOf(value).map((b) => b.name).join(" / ");
+    case "shape":
+      return `${label}: ${(value as AnswerPart[]).map((p) => p.name).join(", ")}`;
+    case "pairs":
     case "arguments":
       return `${label}: ${Object.keys(value as object).join(", ")}`;
     case "choice":

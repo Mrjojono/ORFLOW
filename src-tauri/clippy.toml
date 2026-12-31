@@ -1,0 +1,2 @@
+# An `Outcome` is moved a few times per step: its size does not matter.
+large-error-threshold = 256

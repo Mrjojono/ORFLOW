@@ -20,7 +20,7 @@ const DEFAULT_TURNS: u32 = 10;
 const MAX_ITEMS: u32 = 1000;
 const MAX_AT_ONCE: u32 = 10;
 
-const LIST: (&str, &str) = ("config.mode", "");
+const LIST: (&str, &[&str]) = ("config.mode", &[""]);
 
 pub struct Loop(Manifest);
 
@@ -239,7 +239,7 @@ pub fn repeat() -> Loop {
             Field { required: true, only: Some(LIST), placeholder: "{output.previous-step}, or one item per line", ..Field::new("instructions", "Items to repeat for", Input::Text) },
             Field {
                 required: true,
-                only: Some(("config.mode", "while")),
+                only: Some(("config.mode", &["while"])),
                 help: "Checked before each turn. A step that has not run yet has an empty result.",
                 ..Field::new("config.while", "Repeat as long as", Input::Rules { tests: TESTS })
             },

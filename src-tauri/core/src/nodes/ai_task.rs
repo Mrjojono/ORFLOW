@@ -112,6 +112,7 @@ pub fn ai_task() -> AiTask {
         friendly_description: "Ask Claude to do something with your code",
         icon: "sparkles",
         ai: true,
+        talks: true,
         retries: true,
         fields: vec![
             Field { required: true, placeholder: "e.g., Review the code for bugs and suggest improvements", ..Field::new("instructions", "What should this step do?", Input::Text) },

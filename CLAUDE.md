@@ -35,6 +35,7 @@ agent-flow/
 │   │   ├── journal.rs      # Everything that happens in a run, in `runs/<id>.jsonl`
 │   │   ├── runner.rs       # Scheduling, attempts, history, sessions, costs
 │   │   ├── graph.rs        # Execution order, link conditions, retry links (no I/O)
+│   │   ├── models.rs       # Prices and full names of the models asked directly
 │   │   ├── nodes/          # One file per kind of step, and the registry (`mod.rs`)
 │   │   ├── rules.rs        # Comparisons used by conditions and loops
 │   │   ├── step.rs         # What a kind of step can use: texts, commands, questions, children
@@ -81,6 +82,9 @@ agent-flow/
 - **Results in settings**: `step.setting()` fills them. A step that did not run gives an empty result; a name that does not exist is an error.
 - **Turns at the same time**: each has its own `lane`, so that results and logs are not mixed (`Run.lanes`).
 - **Data in scripts**: never paste a value into a command. `shell::prepare` turns `{output.x}` into an environment variable; anything new a script can refer to goes through `step::references`.
+- **Data outside of scripts**: `step.place()` puts references in a text one by one, so that each is encoded for its place (address, JSON). Anything that acts outside asks `step.permit()` first.
+- **Named results**: `Outcome.results` gives `{output.step.name}`. Fixed names are in the `results` of the manifest, the others come from `Pairs { gives }` and `Shape` fields; the interface lists them with `resultNames()`.
+- **Models**: a price or a new model goes in both `core/src/models.rs` and `src/data/models.ts`. A cost that is not known stays unknown, never zero. Tests use the mock client of the SDK, never the real API.
 - **Secrets**: `secrets.rs` only. Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
 - **Projects**: a command that takes a path starts with `projects::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
 - **Rules**: `policy.rs` decides if a command runs, asks or is blocked. Claude gets the same rules through `claude_args`.
@@ -116,8 +120,10 @@ npm run test:keychain    # Secrets against a real, temporary keychain (Linux)
 To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, then run `UPDATE_NODE_TYPES=1 cargo test -p agentflow-core interface` to refresh the list used by the tests of the interface. The palette, the settings panel, the canvas and the checks before a run read it from `list_node_types`:
 
 - **ai-task** — Run a prompt with Claude CLI
+- **llm** — Ask a model through the Claude API (`anthropic` crate), without tools or files: `config.answer` lists the parts of a structured answer, each one a result
 - **shell** — Execute a shell command
-- **git** — Git operations
+- **http** — Call an address: `config.pick` takes parts of a JSON answer as results
+- **git** — `config.operation` (status, diff, log, commit, branch, switch, pull, push), or a hand-written command without one. Those that change something ask, unless `config.unattended`
 - **parallel** — Run children simultaneously
 - **condition** — Take the first branch whose rules are true, or `else` (`config.branches`)
 - **merge** — Go on after branches, with the list of their results or the first one (`config.gather`)

@@ -4,8 +4,10 @@ import { usePipelineStore } from "../../stores/pipelineStore";
 import { useAgentStore } from "../../stores/agentStore";
 import type { PipelineNode } from "../../types/pipeline";
 import { calledPipeline, MISSING_PIPELINE } from "../../lib/calledPipeline";
-import { branchesOf, nodeType, type NodeField, type Rules } from "../../lib/nodeTypes";
+import { branchesOf, nodeType, type AnswerPart, type NodeField, type Rules } from "../../lib/nodeTypes";
 import { MODEL_OPTIONS } from "../../data/models";
+import type { Result } from "../../lib/results";
+import { InsertResult, PairsField, SecretField, ShapeField } from "./ListFields";
 import { BranchesField, RulesField } from "./RulesField";
 import ValueField, { useResults } from "./ValueField";
 import { Button } from "../ui/button";
@@ -34,6 +36,7 @@ interface SettingFieldProps {
 export default function SettingField({ field, node, value, onChange, isSimple }: SettingFieldProps) {
   const [preview, setPreview] = useState(false);
   const { input } = field;
+  const results = useResults(node);
   const text = value === undefined || value === null ? "" : String(value);
 
   if (input.kind === "switch") {
@@ -51,23 +54,30 @@ export default function SettingField({ field, node, value, onChange, isSimple }:
     return <Steps field={field} node={node} chosen={Array.isArray(value) ? value : []} onChange={onChange} />;
   }
 
-  if (input.kind === "rules" || input.kind === "branches" || input.kind === "arguments") {
-    return <Conditions field={field} node={node} value={value} onChange={onChange} />;
+  if (["rules", "branches", "arguments", "pairs", "shape"].includes(input.kind)) {
+    return <Conditions field={field} node={node} value={value} onChange={onChange} results={results} />;
   }
 
   const props = { value: text, onChange, field };
   const canPreview = input.kind === "text" && !isSimple;
+  // The simple mode has its own buttons for that
+  const takesResults = ["text", "code", "line"].includes(input.kind) && !isSimple && !preview;
   return (
     <Field
       id={`setting-${field.key}`}
       label={field.label}
       hint={field.help}
       action={
-        canPreview && (
-          <Button type="button" variant="ghost" size="xs" onClick={() => setPreview(!preview)}>
-            {preview ? <Pencil /> : <Eye />}
-            {preview ? "Edit" : "Preview"}
-          </Button>
+        (canPreview || takesResults) && (
+          <>
+            {takesResults && <InsertResult target={`setting-${field.key}`} value={text} onChange={onChange} results={results} />}
+            {canPreview && (
+              <Button type="button" variant="ghost" size="xs" onClick={() => setPreview(!preview)}>
+                {preview ? <Pencil /> : <Eye />}
+                {preview ? "Edit" : "Preview"}
+              </Button>
+            )}
+          </>
         )
       }
     >
@@ -89,6 +99,10 @@ export default function SettingField({ field, node, value, onChange, isSimple }:
             return <Model id={id} {...props} />;
           case "pipeline":
             return <OtherPipeline id={id} {...props} />;
+          case "secret":
+            return <SecretField id={id} value={text} onChange={onChange} required={field.required} />;
+          case "line":
+            return <Input id={id} value={text} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} className="font-mono text-xs" />;
           case "list":
             return <Input id={id} value={text} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} />;
         }
@@ -243,8 +257,7 @@ function OtherPipeline({ id, value, onChange }: ControlProps) {
 }
 
 /** Settings made of several controls, which can use the results of the steps before. */
-function Conditions({ field: { label, help, input }, node, value, onChange }: Pick<SettingFieldProps, "field" | "node" | "value" | "onChange">) {
-  const results = useResults(node);
+function Conditions({ field: { label, help, input }, node, value, onChange, results }: Pick<SettingFieldProps, "field" | "node" | "value" | "onChange"> & { results: Result[] }) {
   return (
     <div className="flex flex-col gap-1.5" role="group" aria-label={label}>
       <div className="text-xs font-medium text-muted">{label}</div>
@@ -254,6 +267,8 @@ function Conditions({ field: { label, help, input }, node, value, onChange }: Pi
       {input.kind === "branches" && (
         <BranchesField value={branchesOf(value)} onChange={onChange} tests={input.tests} otherwise={input.otherwise.label} results={results} />
       )}
+      {input.kind === "pairs" && <PairsField name={label} value={(value as Record<string, unknown> | undefined) ?? {}} onChange={onChange} gives={input.gives} />}
+      {input.kind === "shape" && <ShapeField value={Array.isArray(value) ? (value as AnswerPart[]) : []} onChange={onChange} types={input.types} />}
       {input.kind === "arguments" && <Arguments node={node} value={(value as Record<string, unknown> | undefined) ?? {}} onChange={onChange} />}
       {help && <Hint>{help}</Hint>}
     </div>

@@ -4,6 +4,7 @@
 //! prompt, a log or the database.
 
 use crate::projects;
+use crate::text;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -118,6 +119,8 @@ impl Secrets {
         let mut hidden: Vec<String> = Vec::new();
         for value in values.values().flatten() {
             hidden.push(value.clone());
+            // As it is written in an address, which a server may repeat.
+            hidden.push(text::percent_encode(value));
             // Logs are cut in lines: a private key has to be recognised line by line.
             hidden.extend(value.lines().map(str::trim).filter(|l| l.len() >= MIN_LENGTH).map(str::to_string));
         }
