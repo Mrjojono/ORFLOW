@@ -8,6 +8,8 @@ export type NodeStatus =
 
 export interface NodeResult {
   node_id: string;
+  /** Readable name, useful for steps of a sub-pipeline. */
+  node_name?: string;
   status: NodeStatus;
   exit_code: number | null;
   output: string;
@@ -48,9 +50,16 @@ export interface NodeLogBatchEvent {
 
 export interface ApprovalRequest {
   run_id: string;
+  request_id: string;
   node_id: string;
   name: string;
 }
+
+const FINISHED = ["success", "failed", "cancelled", "budget_exceeded", "interrupted"];
+
+export const isFinished = (status: string) => FINISHED.includes(status);
+/** Everything that stopped before its end can continue from there. */
+export const canResume = (status: string) => isFinished(status) && status !== "success";
 
 // Persisted DB types
 export interface RunRow {

@@ -31,9 +31,12 @@ tauri-plugin-notification = "2"
 notify = "7"
 keyring = "3"
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "signal"] }
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tauri = { version = "2.10.0", features = ["test"] }

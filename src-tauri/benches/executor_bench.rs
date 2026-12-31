@@ -1,9 +1,10 @@
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
 use std::collections::HashMap;
 
+use app_lib::graph::{build_execution_order, find_back_edges, should_execute_edge};
+use app_lib::runner::split_items;
 use app_lib::executor::{
-    build_execution_order, find_back_edges, hash_instructions, hash_pipeline,
-    parse_cost_from_stderr, parse_structured_outputs, should_execute_edge, split_loop_items,
+    hash_instructions, hash_pipeline, parse_cost_from_stderr, parse_structured_outputs,
     NodeStatus,
 };
 use app_lib::pipeline_engine::{Pipeline, PipelineEdge, PipelineNode, Position};
@@ -52,6 +53,7 @@ fn gen_linear_pipeline(n: usize) -> Pipeline {
         .collect();
     Pipeline {
         id: None,
+        format: 1,
         name: "bench".into(),
         description: "".into(),
         version: "1.0".into(),
@@ -80,6 +82,7 @@ fn gen_diamond_pipeline() -> Pipeline {
     nodes.push(make_node("sink", "Sink"));
     Pipeline {
         id: None,
+        format: 1,
         name: "diamond".into(),
         description: "".into(),
         version: "1.0".into(),
@@ -241,8 +244,8 @@ fn bench_edge_conditions(c: &mut Criterion) {
     group.finish();
 }
 
-fn bench_split_loop_items(c: &mut Criterion) {
-    let mut group = c.benchmark_group("split_loop_items");
+fn bench_split_items(c: &mut Criterion) {
+    let mut group = c.benchmark_group("split_items");
 
     for count in [10, 100, 1000, 10000] {
         let source: String = (0..count)
@@ -253,7 +256,7 @@ fn bench_split_loop_items(c: &mut Criterion) {
             BenchmarkId::new("newline", count),
             &source,
             |b, src| {
-                b.iter(|| split_loop_items(black_box(src), None, None));
+                b.iter(|| split_items(black_box(src), None));
             },
         );
     }
@@ -264,7 +267,7 @@ fn bench_split_loop_items(c: &mut Criterion) {
         .collect::<Vec<_>>()
         .join(",");
     group.bench_function("comma/1000", |b| {
-        b.iter(|| split_loop_items(black_box(&comma_source), Some("comma"), None));
+        b.iter(|| split_items(black_box(&comma_source), Some("comma")));
     });
 
     group.finish();
@@ -286,6 +289,7 @@ fn bench_topology_with_loop(c: &mut Criterion) {
 
         let pipeline = Pipeline {
             id: None,
+        format: 1,
             name: "loop_bench".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -342,7 +346,7 @@ criterion_group!(
     bench_topology,
     bench_structured_outputs,
     bench_edge_conditions,
-    bench_split_loop_items,
+    bench_split_items,
     bench_topology_with_loop,
     bench_loop_variable_clone,
 );

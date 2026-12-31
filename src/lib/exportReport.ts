@@ -41,12 +41,13 @@ export function generateRunReport(
   lines.push(`## Node Results`);
   lines.push("");
 
-  const nodeOrder = pipeline?.nodes.map((n) => n.id) ?? Object.keys(runState.node_results);
+  // Steps of the pipeline first, then those of the sub-pipelines it called.
+  const nodeOrder = new Set([...(pipeline?.nodes.map((n) => n.id) ?? []), ...Object.keys(runState.node_results)]);
   for (const nodeId of nodeOrder) {
     const result = runState.node_results[nodeId];
     if (!result) continue;
 
-    const nodeName = pipeline?.nodes.find((n) => n.id === nodeId)?.name ?? nodeId;
+    const nodeName = pipeline?.nodes.find((n) => n.id === nodeId)?.name ?? result.node_name ?? nodeId;
     lines.push(`### ${nodeName}`);
     lines.push("");
     lines.push(`- **Status**: ${result.status}`);

@@ -28,11 +28,11 @@
 | AI Agent | `ai-task` | Fonctionnelle avec le CLI Claude seulement ; non testée avec le vrai CLI |
 | Shell | `shell` | Fonctionnelle, dangereuse (S2) |
 | Git | `git` | Partielle : simple alias de Shell |
-| Parallel | `parallel` | **Incorrecte** : double exécution (M1) |
-| Loop | `loop` | **Incorrecte** : exécution supplémentaire (M1) |
-| Approval | `approval-gate` | Partielle (M4, M5) |
-| Sub-workflow | `sub-pipeline` | Partielle : coût doublé (M8), secrets absents |
-| Condition | conditions sur arêtes | Partielle : succès ou échec, pas d'expression |
+| Parallel | `parallel` | **Fonctionnelle**, M1 corrigé au sprint 2 |
+| Loop | `loop` | **Fonctionnelle**, M1 corrigé au sprint 2 |
+| Approval | `approval-gate` | **Fonctionnelle**, M4 et M5 corrigés au sprint 2 |
+| Sub-workflow | `sub-pipeline` | Partielle : secrets absents (coût corrigé au sprint 2) |
+| Condition | conditions sur arêtes | Partielle : succès, échec ou toujours, pas d'expression |
 | LLM, HTTP Request, Webhook, Trigger | — | Absente |
 | — | `comment` | Fonctionnelle |
 
@@ -40,15 +40,15 @@
 
 | Fonction | Annoncé | État | Remarque |
 |---|:-:|---|---|
-| Exécution avec états en direct | ✓ | Partielle | Voir M1–M3 |
+| Exécution avec états en direct | ✓ | **Fonctionnelle** | M1 à M3 corrigés au sprint 2 |
 | Logs en direct | ✓ | **Fonctionnelle** | 2 000 lignes par nœud |
-| Annulation « à tout moment » | ✓ | Partielle | Pas pendant une approbation ; processus restants |
-| Reprise après échec | ✓ | Partielle | **Données perdues** (M7) |
-| Nouvel essai, délai par nœud | ✓ | **Fonctionnelle** | Attente non annulable |
+| Annulation « à tout moment » | ✓ | **Fonctionnelle** | M4 et M6 corrigés au sprint 2 ; Windows non essayé |
+| Reprise après échec | ✓ | **Fonctionnelle** | M7 corrigé au sprint 2 ; aussi après une fermeture |
+| Nouvel essai, délai par nœud | ✓ | **Fonctionnelle** | Attente annulable depuis le sprint 2 |
 | Cache des résultats | ✓ | Partielle | Partagé entre projets (D5) |
-| Coûts et budget | ✓ | Partielle | Doublés avec sous-pipelines (M8) |
+| Coûts et budget | ✓ | **Fonctionnelle** | M8 corrigé au sprint 2 |
 | Tokens | — | Absente | |
-| Historique | ✓ | Partielle | Durées d'étapes nulles, 50 entrées |
+| Historique | ✓ | Partielle | 50 entrées, sans purge ni export |
 | Pause | — | Absente | |
 | Plusieurs exécutions | — | Absente | Une dans toute l'application (M10) |
 | Tableau de suivi des agents | — | Absente | Un panneau de logs seulement |
@@ -58,10 +58,10 @@
 | Fonction | Annoncé | État | Remarque |
 |---|:-:|---|---|
 | Changement de projet | ✓ | **Fonctionnelle** | D3 corrigé au sprint 1 |
-| Bibliothèque et éditeur d'agents | ✓ | Partielle | Peut planter sur une description accentuée (M3) |
+| Bibliothèque et éditeur d'agents | ✓ | Partielle | Plantage sur accents (M3) corrigé au sprint 2 |
 | Surveillance des fichiers | ✓ | **Fonctionnelle** | Conflits gérés depuis le sprint 1 (D9) |
 | Variables secrètes dans le trousseau | ✓ | **Non fonctionnelle** | S1 |
-| Journal d'erreurs dans l'application | ✓ | **Non fonctionnelle sous Linux** | U1 |
+| Journal d'erreurs dans l'application | ✓ | **Fonctionnelle** | U1 corrigé au sprint 2 |
 | Thème clair | ✓ en 0.2.0, retiré en 0.2.2 | Absente | CSS resté dans le code |
 | Mise à jour automatique | ✓ | À vérifier | Pointe vers l'amont (S4) |
 | Notifications | ✓ | À vérifier | Code présent, non testé |

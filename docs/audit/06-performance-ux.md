@@ -20,7 +20,7 @@ L'ouverture d'un workflow de 100 nœuds prend environ 0,2 s, et 0,85 s pour 500,
 
 ## Problèmes
 
-### U1 — Le journal d'erreurs est toujours vide sous Linux (élevée) [Exécuté + Lu]
+### U1 — Le journal d'erreurs est toujours vide sous Linux (élevée) [Exécuté + Lu] — corrigé au sprint 2
 L'application lit `agentflow.log` (`error_log.rs:25`), alors que le module de journalisation écrit dans un fichier au nom du produit, `AgentFlow.log`. Linux distingue les majuscules.
 Confirmé au lancement : seul `logs/AgentFlow.log` est créé.
 

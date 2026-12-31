@@ -49,7 +49,8 @@ export interface PipelineEdge {
   id: string;
   from: string;
   to: string;
-  condition?: "success" | "failure" | string;
+  /** Absent means "success". */
+  condition?: "success" | "failure" | "always" | string;
 }
 
 export interface PipelineVariables {
@@ -59,12 +60,15 @@ export interface PipelineVariables {
 export interface Pipeline {
   /** Stable identity, set by the backend on first save. */
   id?: string;
+  /** Rules the file follows, set by the backend on save. Before 1, a link without a condition meant "always". */
+  format?: number;
   name: string;
   description: string;
   version: string;
   variables: PipelineVariables;
   nodes: PipelineNode[];
   edges: PipelineEdge[];
+  /** Consecutive AI steps continue the same Claude conversation. Off by default. */
   shared_session?: boolean;
   default_model?: string;
   max_cost_usd?: number;

@@ -7,13 +7,18 @@ mod error_log;
 pub mod executor;
 mod files;
 mod git_watcher;
+pub mod graph;
 pub mod pipeline_engine;
+mod process;
 mod project_manager;
+pub mod runner;
 mod secrets;
 mod settings;
+mod text;
 
 use std::sync::Mutex;
 use tauri::Manager;
+use tauri_plugin_log::{Target, TargetKind};
 use tokio::sync::Mutex as TokioMutex;
 
 #[cfg(not(test))]
@@ -80,6 +85,10 @@ pub fn run() {
             app.handle().plugin(
                 tauri_plugin_log::Builder::default()
                     .level(log::LevelFilter::Info)
+                    .targets([
+                        Target::new(TargetKind::Stdout),
+                        Target::new(TargetKind::LogDir { file_name: Some(error_log::LOG_FILE.into()) }),
+                    ])
                     .build(),
             )?;
 
@@ -96,8 +105,34 @@ pub fn run() {
                 }
             });
 
+            quit_on_signal(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(executor::interrupt(app));
+                process::stop_all();
+            }
+        });
+}
+
+/// Logging out or Ctrl+C in a terminal must also stop the commands of a run.
+#[cfg(not(test))]
+fn quit_on_signal(app: tauri::AppHandle) {
+    #[cfg(unix)]
+    tauri::async_runtime::spawn(async move {
+        use tokio::signal::unix::{signal, SignalKind};
+        let kinds = [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()];
+        let [Ok(mut int), Ok(mut term), Ok(mut hup)] = kinds.map(signal) else { return };
+        tokio::select! {
+            _ = int.recv() => {}
+            _ = term.recv() => {}
+            _ = hup.recv() => {}
+        }
+        app.exit(0);
+    });
+    #[cfg(not(unix))]
+    let _ = app;
 }

@@ -8,6 +8,7 @@ import type {
   ApprovalRequest,
   RunRow,
 } from "../types/run";
+import { isFinished } from "../types/run";
 import * as api from "../lib/tauri";
 import { clearDurationCache } from "../lib/format";
 import type { Pipeline } from "../types/pipeline";
@@ -82,9 +83,9 @@ interface RunStoreState {
   runState: RunState | null;
   running: boolean;
   logs: Record<string, string[]>;
-  approvalRequest: ApprovalRequest | null;
+  /** Questions waiting for an answer, oldest first. */
+  approvalRequests: ApprovalRequest[];
   approvalResponse: "approved" | "rejected" | null;
-  lastRunInputs: Record<string, string>;
   runHistory: RunState[];
   persistedHistory: RunRow[];
   focusedNodeId: string | null;
@@ -97,11 +98,11 @@ interface RunStoreState {
     projectPath: string,
   ) => Promise<void>;
   cancelRun: () => Promise<void>;
-  respondToApproval: (approved: boolean) => Promise<void>;
+  respondToApproval: (request: ApprovalRequest, approved: boolean) => Promise<void>;
+  /** The backend uses `onScreen` only if it is the pipeline that ran. */
   resumeRun: (
     originalRunId: string,
-    pipeline: Pipeline,
-    inputs: Record<string, string>,
+    onScreen: Pipeline | null,
     cliPath: string,
     projectPath: string,
   ) => Promise<void>;
@@ -119,9 +120,8 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   runState: null,
   running: false,
   logs: {},
-  approvalRequest: null,
+  approvalRequests: [],
   approvalResponse: null,
-  lastRunInputs: {},
   runHistory: [],
   persistedHistory: [],
 
@@ -131,7 +131,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   startRun: async (pipeline, inputs, cliPath, projectPath) => {
     logBuffer = {};
     if (logFlushTimer) { clearTimeout(logFlushTimer); logFlushTimer = null; }
-    set({ running: true, logs: {}, approvalRequest: null, approvalResponse: null, lastRunInputs: inputs, focusedNodeId: null, loopCostSnapshot: {} });
+    set({ running: true, logs: {}, approvalRequests: [], approvalResponse: null, focusedNodeId: null, loopCostSnapshot: {} });
     try {
       await api.startRun(pipeline, inputs, cliPath, projectPath);
     } catch (e) {
@@ -144,9 +144,15 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     await api.cancelRun();
   },
 
-  respondToApproval: async (approved) => {
-    await api.respondToApproval(approved);
-    set({ approvalRequest: null, approvalResponse: approved ? "approved" : "rejected" });
+  respondToApproval: async (request, approved) => {
+    const others = () => get().approvalRequests.filter((r) => r !== request);
+    try {
+      await api.respondToApproval(request.run_id, request.request_id, approved);
+    } catch (e) {
+      set({ approvalRequests: others() });
+      throw e;
+    }
+    set({ approvalRequests: others(), approvalResponse: approved ? "approved" : "rejected" });
     // Auto-clear after 3 seconds (cancel any previous timer)
     if (approvalTimer) clearTimeout(approvalTimer);
     approvalTimer = setTimeout(() => {
@@ -155,15 +161,14 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     }, 3000);
   },
 
-  resumeRun: async (originalRunId, pipeline, inputs, cliPath, projectPath) => {
+  resumeRun: async (originalRunId, onScreen, cliPath, projectPath) => {
     logBuffer = {};
     if (logFlushTimer) { clearTimeout(logFlushTimer); logFlushTimer = null; }
-    set({ running: true, logs: {}, approvalRequest: null, approvalResponse: null, lastRunInputs: inputs, loopCostSnapshot: {} });
+    set({ running: true, logs: {}, approvalRequests: [], approvalResponse: null, focusedNodeId: null, loopCostSnapshot: {} });
     try {
       await api.resumeRun(
         originalRunId,
-        pipeline,
-        inputs,
+        onScreen,
         cliPath,
         projectPath,
       );
@@ -174,28 +179,24 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   },
 
   handleRunUpdate: (state: RunState) => {
-    const isFinished = ["success", "failed", "cancelled", "budget_exceeded"].includes(
-      state.status,
-    );
-    if (isFinished) flushLogBuffer();
+    const finished = isFinished(state.status);
+    if (finished) flushLogBuffer();
     set((s) => ({
       runState: state,
-      running: !isFinished,
-      runHistory: isFinished
+      running: !finished,
+      ...(finished ? { approvalRequests: [] } : {}),
+      runHistory: finished
         ? [stripForHistory(state), ...s.runHistory].slice(0, 10)
         : s.runHistory,
     }));
     // Refresh persisted history when a run finishes (debounced)
-    if (isFinished) {
+    if (finished) {
       if (historyDebounce) clearTimeout(historyDebounce);
       historyDebounce = setTimeout(() => { historyDebounce = null; get().loadHistory(); }, 500);
     }
   },
 
   handleRunDelta: (delta: RunStateDelta) => {
-    if (delta.status && ["success", "failed", "cancelled", "budget_exceeded"].includes(delta.status)) {
-      flushLogBuffer();
-    }
     set((s) => {
       if (!s.runState || s.runState.run_id !== delta.run_id) return {};
       // Mutate node_results in-place to avoid O(N) spread per delta.
@@ -211,18 +212,13 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         current_node: delta.current_node !== undefined ? delta.current_node : s.runState.current_node,
         total_cost_usd: delta.total_cost_usd ?? s.runState.total_cost_usd,
       };
-      const isFinished = ["success", "failed", "cancelled", "budget_exceeded"].includes(updated.status);
+      const settled = delta.node_result && delta.node_result.status !== "Running" ? delta.node_result.node_id : null;
+      const waiting = s.approvalRequests.filter((r) => r.node_id !== settled);
       return {
         runState: updated,
-        running: !isFinished,
-        runHistory: isFinished ? [stripForHistory(updated), ...s.runHistory].slice(0, 10) : s.runHistory,
+        ...(waiting.length < s.approvalRequests.length ? { approvalRequests: waiting } : {}),
       };
     });
-    const current = get().runState;
-    if (current && ["success", "failed", "cancelled", "budget_exceeded"].includes(current.status)) {
-      if (historyDebounce) clearTimeout(historyDebounce);
-      historyDebounce = setTimeout(() => { historyDebounce = null; get().loadHistory(); }, 500);
-    }
   },
 
   handleNodeLog: (event: NodeLogEvent) => {
@@ -247,12 +243,12 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   },
 
   handleApprovalRequest: (req: ApprovalRequest) => {
-    set({ approvalRequest: req });
+    set((s) => ({ approvalRequests: [...s.approvalRequests, req] }));
   },
 
   clearRun: () => {
     clearDurationCache();
-    set({ runState: null, logs: {}, approvalRequest: null });
+    set({ runState: null, logs: {}, approvalRequests: [] });
   },
 
   getNodeLogs: (nodeId: string) => {

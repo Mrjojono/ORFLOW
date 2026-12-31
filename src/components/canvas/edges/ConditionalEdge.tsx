@@ -224,7 +224,7 @@ function ConditionalEdge({
               }`}
             >
               {isSimple
-                ? condition === "success" ? "If successful" : condition === "failure" ? "If failed" : condition
+                ? condition === "success" ? "If successful" : condition === "failure" ? "If failed" : condition === "always" ? "Always" : condition
                 : condition}
             </span>
           ) : (
