@@ -1,3 +1,4 @@
+import { useProjectStore } from "../stores/projectStore";
 import { useEffect } from "react";
 import { flushDraft, usePipelineStore } from "../stores/pipelineStore";
 import { useUIStore } from "../stores/uiStore";
@@ -86,8 +87,9 @@ export function useKeyboardShortcuts() {
         e.preventDefault();
         flushDraft();
         const { currentPipeline } = usePipelineStore.getState();
-        if (currentPipeline) {
-          exportPipelineFile(currentPipeline).catch((e) => addToast(`Export failed: ${e}`));
+        const project = useProjectStore.getState().currentProject;
+        if (currentPipeline && project) {
+          exportPipelineFile(project.path, currentPipeline).catch((e) => addToast(`Export failed: ${e}`));
         }
         return;
       }

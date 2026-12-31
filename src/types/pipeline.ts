@@ -28,6 +28,7 @@ export interface PipelineNode {
   loop_separator?: string;
   max_iterations?: number;
   loop_timeout?: number;
+  /** Identity of the pipeline to call. Its name in older or imported files. */
   pipeline_ref?: string;
   requires_tools?: string[];
   model?: string;
@@ -68,6 +69,8 @@ export interface Pipeline {
 }
 
 export interface PipelineInfo {
+  /** What other pipelines call it by. `null`: an older file, not saved since. */
+  id: string | null;
   name: string;
   path: string;
   description: string;

@@ -201,7 +201,8 @@ export default function PipelineSelector() {
                   try {
                     flushDraft();
                     const { currentPipeline } = usePipelineStore.getState();
-                    if (!currentPipeline || !(await exportPipelineFile(currentPipeline))) return;
+                    const project = useProjectStore.getState().currentProject;
+                    if (!currentPipeline || !project || !(await exportPipelineFile(project.path, currentPipeline))) return;
                     show(false);
                     addToast("Pipeline exported successfully", "info");
                   } catch (err) {

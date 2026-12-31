@@ -6,6 +6,7 @@ pub mod engine;
 pub mod files;
 pub mod formats;
 pub mod graph;
+pub mod migrations;
 pub mod nodes;
 pub mod pipelines;
 pub mod policy;

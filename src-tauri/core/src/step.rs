@@ -1,5 +1,6 @@
 //! What a kind of node can use to do its work: its texts, commands, questions, children.
 
+use crate::db;
 use crate::engine::{to_env_var_name, NodeStatus};
 use crate::graph;
 use crate::pipelines::PipelineNode;
@@ -215,6 +216,9 @@ impl Step {
         if let Some(active) = run.active.lock().await.as_mut() {
             active.approvals.insert(request.clone(), answer);
         }
+        // A question that cannot be recorded is still asked: the answer is what matters.
+        let text = |key: &str| question[key].as_str();
+        let recorded = db::open_approval(&run.pool, &run.id, (&shown, &node.name), text("reason"), text("command")).await;
         question["run_id"] = run.id.clone().into();
         question["request_id"] = request.clone().into();
         question["node_id"] = shown.clone().into();
@@ -226,14 +230,21 @@ impl Step {
                 None => std::future::pending().await,
             }
         };
-        let outcome = tokio::select! {
+        let (outcome, decision) = tokio::select! {
             answer = answered => match answer {
-                Ok(true) => Outcome::new(NodeStatus::Success, "Approved"),
-                _ => Outcome::new(NodeStatus::Failed, "Rejected"),
+                Ok(true) => (Outcome::new(NodeStatus::Success, "Approved"), Some("approved")),
+                _ => (Outcome::new(NodeStatus::Failed, "Rejected"), Some("rejected")),
             },
-            _ = time_is_up => Outcome::new(NodeStatus::Failed, "No answer in time"),
-            _ = cancelled(&run.cancel) => Outcome::new(NodeStatus::Cancelled, "Cancelled"),
+            _ = time_is_up => (Outcome::new(NodeStatus::Failed, "No answer in time"), Some("no answer")),
+            _ = cancelled(&run.cancel) => (Outcome::new(NodeStatus::Cancelled, "Cancelled"), None),
         };
+        let closed = match (recorded, decision) {
+            (Ok(id), Some(decision)) => db::close_approval(&run.pool, id, decision).await,
+            (recorded, _) => recorded.map(drop),
+        };
+        if let Err(e) = closed {
+            log::error!("A question is missing from the history: {}", e);
+        }
         if let Some(active) = run.active.lock().await.as_mut() {
             active.approvals.remove(&request);
         }

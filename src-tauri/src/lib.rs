@@ -44,9 +44,7 @@ pub fn run() {
             executor::list_run_history,
             executor::get_run_details,
             executor::resume_run,
-            executor::get_cost_summary,
             executor::get_usage_stats,
-            executor::get_avg_ai_cost,
             executor::estimate_run,
             // Project management
             project_manager::open_project,
@@ -97,6 +95,7 @@ pub fn run() {
                     }
                     Err(e) => {
                         log::error!("Failed to initialize database: {}", e);
+                        handle.manage(executor::NoEngine(e));
                     }
                 }
             });

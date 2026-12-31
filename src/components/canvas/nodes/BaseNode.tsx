@@ -3,9 +3,11 @@ import { Handle, Position, useStore, type Node, type NodeProps } from "@xyflow/r
 import { Bot, Layers, Repeat } from "lucide-react";
 import { useNodeResult } from "../../../hooks/useNodeResult";
 import type { StepData } from "../../../lib/canvasGraph";
+import { calledPipeline, MISSING_PIPELINE } from "../../../lib/calledPipeline";
 import { formatCost, formatDuration } from "../../../lib/format";
 import { nodeType } from "../../../lib/nodeTypes";
 import { cn } from "../../../lib/utils";
+import { usePipelineStore } from "../../../stores/pipelineStore";
 import { StatusIcon } from "../../ui/status";
 import NodeIcon, { NodeIconTile } from "./NodeIcons";
 
@@ -17,6 +19,10 @@ export default memo(function BaseNode({ id, data, selected }: NodeProps<Node<Ste
   const { step, summary, group, groupSide, linkedIn, linkedOut } = data;
   const far = useStore((s) => s.transform[2] < FAR);
   const result = useNodeResult(id);
+  // A name, not the list: it changes each time a file does
+  const called = usePipelineStore((s) =>
+    step.pipeline_ref && s.pipelines.length ? calledPipeline(s.pipelines, step.pipeline_ref)?.name ?? MISSING_PIPELINE : "",
+  );
   const kind = nodeType(step.type);
   const status = result?.status;
   const isNote = kind.role === "note";
@@ -86,8 +92,8 @@ export default memo(function BaseNode({ id, data, selected }: NodeProps<Node<Ste
                 <span className="truncate">{step.agent}</span>
               </span>
             )}
-            <span className={cn("min-w-0 flex-1 truncate", kind.commands && summary && "font-mono")}>
-              {step.pipeline_ref || summary || kind.label}
+            <span className={cn("min-w-0 flex-1 truncate", kind.commands && summary && "font-mono", called === MISSING_PIPELINE && "text-danger")}>
+              {called || summary || kind.label}
             </span>
             {(duration || cost) && <span className="shrink-0 text-subtle tabular-nums">{[duration, cost].filter(Boolean).join(" · ")}</span>}
           </div>

@@ -1,11 +1,6 @@
 # Accepted advisories. Each needs a reason and a planned end.
 [advisories]
 ignore = [
-    # rsa is only listed in Cargo.lock through sqlx's MySQL driver, which we do not compile.
-    "RUSTSEC-2023-0071",
-    # Needs a major sqlx upgrade, planned with the new schema (sprint 6.1). The database is
-    # created by the app and never opened from an untrusted source.
-    "RUSTSEC-2026-0459",
     # zbus 4 and zvariant 4 are only listed in Cargo.lock: keyring's "crypto-rust" names an optional
     # library that we do not enable. `cargo tree --target all -i zbus@4.4.0` prints nothing.
     # Remove these with keyring 4 or later.

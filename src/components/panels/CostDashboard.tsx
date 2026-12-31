@@ -53,13 +53,13 @@ function CostRow({ name, cost, max, details, className }: {
   );
 }
 
-export default memo(function CostDashboard() {
+export default memo(function CostDashboard({ projectPath }: { projectPath: string | null }) {
   const [stats, setStats] = useState<UsageStats | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let mounted = true;
-    getUsageStats()
+    getUsageStats(projectPath)
       .then((s) => {
         if (mounted) setStats(s);
       })
@@ -70,7 +70,7 @@ export default memo(function CostDashboard() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [projectPath]);
 
   if (loading) {
     return <EmptyState title="Loading usage data..." />;

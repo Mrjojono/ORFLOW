@@ -46,7 +46,7 @@ The monitor shows what runs, the questions that wait for your answer, and the wo
 
 ### Keep track of costs
 
-Each run is recorded on your machine, with its results and what it cost according to Claude Code. The history shows the project that is open.
+Each run is recorded on your machine, with its results and what it cost according to Claude Code. The history and the costs are those of the project that is open; costs can also be seen for all projects together.
 
 ![Cost per workflow, per step and per run](docs/images/usage.png)
 
@@ -64,7 +64,8 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 3 | Security: secrets, permissions, commands | Done |
 | 4 | New interface, inspired by n8n | Done |
 | 5 | An engine that is easy to extend | Done |
-| 6 to 11 | Several runs at once, agent monitor, project hub, integrations, release | Planned |
+| 6 | Several projects and runs at once | In progress: history and costs by project are done |
+| 7 to 11 | New steps, agent monitor, project hub, integrations, release | Planned |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.
 

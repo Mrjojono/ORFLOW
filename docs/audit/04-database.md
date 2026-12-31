@@ -103,6 +103,15 @@ Les panneaux gardaient un brouillon jusqu'au clic sur « Apply Changes ». Ctrl+
 ### État après le sprint 2
 Corrigés : **D1, D2, D3, D4, D9, D10, D11**, et D7 pour les fichiers. D8 en partie : durées réelles, workflow exécuté et projet conservés en base. Restent D5, D6, la suite de D8 (pagination, purge, export, tokens) et la partie SQLite de D7 (sprint 6).
 
+### État après l'itération 6.1
+- **D5 corrigé** : chaque exécution appartient à un projet ; historique et coûts sont séparés. Le cache l'était déjà depuis le sprint 2, un test le garantit maintenant. Les exécutions sans projet connu sont à part (« Unsorted »).
+- **D6 corrigé** (`core/src/migrations.rs`) : changements numérotés dans `user_version`, appliqués entièrement ou pas du tout. Avant, la base est copiée dans `agentflow.v<numéro>.db`. Une base plus récente que l'application n'est ni lue ni modifiée.
+- **D8 en partie** : chaque question posée (approbation, commande sensible) est enregistrée avec sa réponse. Le workflow exécuté n'est gardé qu'une fois par version. Restent la purge et les logs complets (6.2.4), la pagination, les tokens.
+- **Sous-workflows** : une étape garde l'identité du workflow appelé (format de fichier 3). Le renommer met à jour ceux qui l'appellent encore par son nom. L'export remet les noms.
+- **SQLite** : version à jour, sans l'alerte RUSTSEC-2026-0459.
+
+Tables actuelles : `projects`, `workflow_snapshots`, `runs`, `run_steps`, `approvals`.
+
 ## Schéma cible proposé
 
 Les pipelines **restent des fichiers JSON** (KEEP : c'est un atout). SQLite gère les projets, l'exécution et l'historique.

@@ -53,7 +53,8 @@ pub async fn import_pipeline_file(app: tauri::AppHandle) -> Result<Option<serde_
 
 /// Returns false if the user changed their mind.
 #[tauri::command]
-pub async fn export_pipeline_file(app: tauri::AppHandle, pipeline: Pipeline) -> Result<bool, String> {
+pub async fn export_pipeline_file(app: tauri::AppHandle, project_path: String, pipeline: Pipeline) -> Result<bool, String> {
+    let pipeline = pipelines::for_export(&project_path, pipeline)?;
     let dialog = app.dialog().file().add_filter("Pipeline JSON", &["json"]);
     let Some(file) = dialog.set_file_name(pipelines::file_name_for(&pipeline)).blocking_save_file() else {
         return Ok(false);

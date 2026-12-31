@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import type { PipelineVariables, Pipeline } from "../../types/pipeline";
 import { nodeType } from "../../lib/nodeTypes";
 import { estimateRun, type RunEstimate } from "../../lib/tauri";
+import { useProjectStore } from "../../stores/projectStore";
 import { Play } from "lucide-react";
 import { Button } from "../ui/button";
 import { Dialog, DialogBody, DialogFooter } from "../ui/dialog";
@@ -72,7 +73,7 @@ export default function InputPrompt({
     if (!open || !pipeline) return;
     let cancelled = false;
     setCostLoading(true);
-    estimateRun(pipeline)
+    estimateRun(pipeline, useProjectStore.getState().currentProject?.path ?? "")
       .then((est) => { if (!cancelled) setEstimate(est); })
       .catch(() => { if (!cancelled) setEstimate(null); })
       .finally(() => { if (!cancelled) setCostLoading(false); });

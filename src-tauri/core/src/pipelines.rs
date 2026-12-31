@@ -41,6 +41,7 @@ pub struct PipelineNode {
     pub timeout: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Vec<String>>,
+    /// Identity of the pipeline to call. Its name in older or imported files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pipeline_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -116,6 +117,8 @@ fn default_version() -> String {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PipelineInfo {
+    /// What other pipelines call it by. None: an older file, not saved since.
+    pub id: Option<String>,
     pub name: String,
     pub path: String,
     pub description: String,
@@ -204,6 +207,7 @@ pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String>
     let mut pipelines: Vec<PipelineInfo> = pipeline_files(&project_path)?
         .into_iter()
         .map(|(path, val)| PipelineInfo {
+            id: val["id"].as_str().map(str::to_string),
             name: val["name"].as_str().unwrap_or("").to_string(),
             path: path.to_string_lossy().to_string(),
             description: val["description"].as_str().unwrap_or("").to_string(),
@@ -255,6 +259,13 @@ pub fn save_pipeline(
         existing.iter().any(|(p, v)| Some(p) != current.as_ref() && v["name"].as_str() == Some(name))
     };
 
+    let is_other = |p: &PathBuf| Some(p) != current.as_ref();
+    let old_name = existing.iter().find(|(p, _)| !is_other(p)).and_then(|(_, v)| v["name"].as_str());
+    // A file copied by hand has the identity of the first one: this one gets its own.
+    if pipeline.id.is_some() && existing.iter().any(|(p, v)| is_other(p) && v["id"].as_str() == pipeline.id.as_deref()) {
+        pipeline.id = None;
+    }
+
     let target = match &current {
         None => {
             let base = pipeline.name.clone();
@@ -267,9 +278,7 @@ pub fn save_pipeline(
             free_path(&project_path, &pipeline.name)
         }
         Some(current) => {
-            let old_name =
-                existing.iter().find(|(p, _)| p == current).and_then(|(_, v)| v["name"].as_str());
-            if old_name.map_or(true, |old| old == pipeline.name) {
+            if old_name.is_none_or(|old| old == pipeline.name) {
                 current.clone()
             } else if taken(&pipeline.name) {
                 return Err(format!("Another pipeline is already named '{}'", pipeline.name));
@@ -289,7 +298,13 @@ pub fn save_pipeline(
     }
     // As long as a question about an older file has no answer, it must be asked again.
     let mut pipeline = formats::upgrade(pipeline, None).pipeline;
-    pipeline.id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
+    let id = pipeline.id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone();
+    for node in &mut pipeline.nodes {
+        let called = node.pipeline_ref.as_deref().and_then(|r| find_called(&existing, r).ok());
+        if let Some(id) = called.and_then(|(_, v)| v["id"].as_str()) {
+            node.pipeline_ref = Some(id.to_string());
+        }
+    }
 
     let json = serde_json::to_string_pretty(&pipeline)
         .map_err(|e| format!("Failed to serialize pipeline: {}", e))?;
@@ -298,6 +313,10 @@ pub fn save_pipeline(
     }
     files::write_atomic(&target, &json)
         .map_err(|e| format!("Failed to write pipeline file: {}", e))?;
+
+    if let Some(old) = old_name.filter(|old| *old != pipeline.name) {
+        call_by_id(&project_path, &existing, current.as_deref(), old, &id);
+    }
 
     // The new file is safely written: the old name can go.
     if let Some(current) = current.filter(|c| *c != target) {
@@ -308,7 +327,7 @@ pub fn save_pipeline(
 
     fs::create_dir_all(&agents).ok();
     migrate_legacy_agent_md(&agents, stem(&target).unwrap_or_default());
-    if let Err(e) = files::write_atomic(&md_path, generate_agent_markdown(&pipeline)) {
+    if let Err(e) = files::write_atomic(&md_path, generate_agent_markdown(&with_names(&existing, pipeline.clone()))) {
         log::warn!("Failed to write {}: {}", md_path.display(), e);
     }
 
@@ -359,16 +378,81 @@ fn find_by_name(project_path: &str, name: &str) -> Option<PathBuf> {
     files.into_iter().find(|(_, v)| v["name"].as_str() == Some(name)).map(|(p, _)| p)
 }
 
-/// Load a pipeline by name from a project path.
-pub fn load_pipeline_by_name(project_path: &str, name: &str) -> Result<Pipeline, String> {
-    // Older references may hold the file name instead of the pipeline name.
-    let path = find_by_name(project_path, name).unwrap_or_else(|| {
-        pipelines_dir(project_path).join(format!("{}{}", sanitize_name(name), FILE_SUFFIX))
-    });
-    let content = fs::read_to_string(&path)
-        .map_err(|_| format!("Pipeline '{}' not found at {}", name, path.display()))?;
-    serde_json::from_str(&content)
-        .map_err(|e| format!("Failed to parse pipeline '{}': {}", name, e))
+type File = (PathBuf, serde_json::Value);
+
+/// The pipeline a step calls: by identity, or by name in older files, some of which hold the
+/// name of the file.
+fn find_called<'a>(files: &'a [File], reference: &str) -> Result<&'a File, String> {
+    let by = |key: &str| files.iter().filter(|(_, v)| v[key].as_str() == Some(reference)).collect::<Vec<_>>();
+    match by("id")[..] {
+        [] => {}
+        [found] => return Ok(found),
+        [(a, _), (b, _), ..] => {
+            return Err(format!(
+                "{} and {} are copies of the same pipeline. Save the copy once from the app to tell them apart",
+                a.display(),
+                b.display()
+            ))
+        }
+    }
+    let name = sanitize_name(reference);
+    let by_file = || files.iter().find(|(p, _)| stem(p) == Some(&name));
+    by("name").first().copied().or_else(by_file).ok_or_else(|| {
+        let what = if uuid::Uuid::parse_str(reference).is_ok() { "".into() } else { format!(" ('{}')", reference) };
+        format!("The pipeline it calls{} no longer exists in this project", what)
+    })
+}
+
+/// Can this step call its pipeline?
+pub fn check_called(project_path: &str, reference: &str) -> Result<(), String> {
+    find_called(&pipeline_files(project_path)?, reference).map(drop)
+}
+
+pub fn load_called(project_path: &str, reference: &str) -> Result<Pipeline, String> {
+    let files = pipeline_files(project_path)?;
+    let (path, content) = find_called(&files, reference)?;
+    serde_json::from_value(content.clone()).map_err(|e| format!("Failed to parse {}: {}", path.display(), e))
+}
+
+/// The same pipeline, calling others by name: to be read, or used in another project.
+fn with_names(files: &[File], mut pipeline: Pipeline) -> Pipeline {
+    for node in &mut pipeline.nodes {
+        let called = node.pipeline_ref.as_deref().and_then(|r| find_called(files, r).ok());
+        if let Some(name) = called.and_then(|(_, v)| v["name"].as_str()) {
+            node.pipeline_ref = Some(name.to_string());
+        }
+    }
+    pipeline
+}
+
+pub fn for_export(project_path: &str, pipeline: Pipeline) -> Result<Pipeline, String> {
+    projects::check(project_path)?;
+    Ok(with_names(&pipeline_files(project_path)?, pipeline))
+}
+
+/// A pipeline changes name: those that still call it by the old one now use its identity.
+/// Nothing else changes in their files.
+fn call_by_id(project_path: &str, files: &[File], renamed: Option<&Path>, old_name: &str, id: &str) {
+    for (path, content) in files.iter().filter(|(p, _)| Some(p.as_path()) != renamed) {
+        let mut content = content.clone();
+        let mut calls = 0;
+        for node in content["nodes"].as_array_mut().into_iter().flatten() {
+            if node["pipeline_ref"].as_str() == Some(old_name) {
+                node["pipeline_ref"] = id.into();
+                calls += 1;
+            }
+        }
+        if calls == 0 {
+            continue;
+        }
+        let written = projects::inside(project_path, path)
+            .and_then(|_| files::backup(path).map_err(|e| e.to_string()))
+            .and_then(|_| serde_json::to_string_pretty(&content).map_err(|e| e.to_string()))
+            .and_then(|json| files::write_atomic(path, json).map_err(|e| e.to_string()));
+        if let Err(e) = written {
+            log::warn!("{} still calls '{}' by its old name: {}", path.display(), old_name, e);
+        }
+    }
 }
 
 /// Base name shared by a pipeline's file and its generated agent.

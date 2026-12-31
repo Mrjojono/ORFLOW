@@ -75,7 +75,6 @@ export interface RunRow {
   resumed_from: string | null;
   failed_node_id: string | null;
   failed_step: string | null;
-  pipeline_hash: string | null;
 }
 
 export interface RunStepRow {
@@ -95,17 +94,23 @@ export interface RunStepRow {
   instructions_hash: string | null;
 }
 
+/** A question asked during a run, and what was answered. */
+export interface ApprovalRow {
+  node_name: string;
+  reason: string | null;
+  command: string | null;
+  requested_at: string;
+  decided_at: string | null;
+  /** `null`: the run stopped before an answer. */
+  decision: "approved" | "rejected" | "no answer" | null;
+}
+
 export interface RunCost {
   run_id: string;
   pipeline_name: string;
   started_at: string;
   cost_usd: number;
   duration_secs: number | null;
-}
-
-export interface CostSummary {
-  total_cost_usd: number;
-  runs: RunCost[];
 }
 
 export interface UsageStats {

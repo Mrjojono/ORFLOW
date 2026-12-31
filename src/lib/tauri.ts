@@ -5,7 +5,7 @@ import type { AgentInfo, AgentContent } from "../types/agent";
 import type { AppSettings } from "../types/settings";
 import type { ProjectInfo, RecentProjects } from "../types/project";
 import type { Pipeline, PipelineInfo } from "../types/pipeline";
-import type { RunState, RunRow, RunStepRow, CostSummary, UsageStats } from "../types/run";
+import type { RunState, RunRow, RunStepRow, ApprovalRow, UsageStats } from "../types/run";
 import type { Pipeline as RunPipeline } from "../types/pipeline";
 import type { LogInfo } from "../types/errorLog";
 import type { Policy } from "../types/policy";
@@ -128,8 +128,8 @@ export async function importPipelineFile(): Promise<(Partial<Pipeline> & { name:
 }
 
 /** Resolves to false if the user chose no file. */
-export async function exportPipelineFile(pipeline: Pipeline): Promise<boolean> {
-  return invoke("export_pipeline_file", { pipeline });
+export async function exportPipelineFile(projectPath: string, pipeline: Pipeline): Promise<boolean> {
+  return invoke("export_pipeline_file", { projectPath, pipeline });
 }
 
 // File watcher
@@ -172,13 +172,14 @@ export async function getRunState(): Promise<RunState | null> {
   return invoke("get_run_state");
 }
 
-export async function listRunHistory(projectPath: string, limit?: number): Promise<RunRow[]> {
+/** `null`: the runs made before projects were recorded. */
+export async function listRunHistory(projectPath: string | null, limit?: number): Promise<RunRow[]> {
   return invoke("list_run_history", { projectPath, limit: limit ?? null });
 }
 
 export async function getRunDetails(
   runId: string,
-): Promise<[RunRow, RunStepRow[]]> {
+): Promise<[RunRow, RunStepRow[], ApprovalRow[]]> {
   return invoke("get_run_details", { runId });
 }
 
@@ -196,16 +197,9 @@ export async function resumeRun(
   });
 }
 
-export async function getCostSummary(): Promise<CostSummary> {
-  return invoke("get_cost_summary");
-}
-
-export async function getUsageStats(): Promise<UsageStats> {
-  return invoke("get_usage_stats");
-}
-
-export async function getAvgAiCost(): Promise<number | null> {
-  return invoke("get_avg_ai_cost");
+/** `null`: all projects together. */
+export async function getUsageStats(projectPath: string | null): Promise<UsageStats> {
+  return invoke("get_usage_stats", { projectPath });
 }
 
 export interface RunEstimate {
@@ -218,8 +212,8 @@ export interface RunEstimate {
   max_cost_usd: number | null;
 }
 
-export async function estimateRun(pipeline: Pipeline): Promise<RunEstimate> {
-  return invoke("estimate_run", { pipeline });
+export async function estimateRun(pipeline: Pipeline, projectPath: string): Promise<RunEstimate> {
+  return invoke("estimate_run", { pipeline, projectPath });
 }
 
 // Settings

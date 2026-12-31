@@ -3,6 +3,7 @@ import { Eye, Pencil } from "lucide-react";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useAgentStore } from "../../stores/agentStore";
 import type { PipelineNode } from "../../types/pipeline";
+import { calledPipeline, MISSING_PIPELINE } from "../../lib/calledPipeline";
 import { nodeType, type NodeField } from "../../lib/nodeTypes";
 import { MODEL_OPTIONS } from "../../data/models";
 import { Button } from "../ui/button";
@@ -217,15 +218,17 @@ function Model({ id, value, onChange }: ControlProps) {
 
 function OtherPipeline({ id, value, onChange }: ControlProps) {
   const pipelines = usePipelineStore((s) => s.pipelines);
-  const current = usePipelineStore((s) => s.currentPipeline?.name);
+  const current = usePipelineStore((s) => s.currentPipelinePath);
+  const called = calledPipeline(pipelines, value);
   return (
     <Select
       id={id}
-      value={value}
+      value={called ? called.id ?? called.name : value}
       onValueChange={onChange}
       options={[
         { value: "", label: "Select a pipeline..." },
-        ...pipelines.filter((p) => p.name !== current).map((p) => ({ value: p.name, label: p.name })),
+        ...(value && !called ? [{ value, label: MISSING_PIPELINE }] : []),
+        ...pipelines.filter((p) => p.path !== current).map((p) => ({ value: p.id ?? p.name, label: p.name })),
       ]}
     />
   );

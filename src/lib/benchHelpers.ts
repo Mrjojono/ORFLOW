@@ -83,7 +83,6 @@ export function makeRunRow(i: number): RunRow {
     resumed_from: null,
     failed_node_id: i % 3 === 0 ? "n0" : null,
     failed_step: null,
-    pipeline_hash: `hash-${i}`,
   };
 }
 
