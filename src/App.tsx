@@ -2,7 +2,7 @@ import { useEffect, useRef, memo } from "react";
 import { useProjectStore } from "./stores/projectStore";
 import { usePipelineStore } from "./stores/pipelineStore";
 import { useAgentStore } from "./stores/agentStore";
-import { useRunStore } from "./stores/runStore";
+import { receiveDelta, receiveLogs, useRunStore } from "./stores/runStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useUIStore } from "./stores/uiStore";
 import { startWatching, stopWatching } from "./lib/tauri";
@@ -41,9 +41,6 @@ export default function App() {
   const loadRecentProjects = useProjectStore((s) => s.loadRecentProjects);
   const detectFromCwd = useProjectStore((s) => s.detectFromCwd);
   const handleRunUpdate = useRunStore((s) => s.handleRunUpdate);
-  const handleRunDelta = useRunStore((s) => s.handleRunDelta);
-  const handleNodeLog = useRunStore((s) => s.handleNodeLog);
-  const handleNodeLogBatch = useRunStore((s) => s.handleNodeLogBatch);
   const handleApprovalRequest = useRunStore((s) => s.handleApprovalRequest);
   const page = useUIStore((s) => s.page);
   const loadSettings = useSettingsStore((s) => s.loadSettings);
@@ -103,9 +100,9 @@ export default function App() {
           }
         }
       }),
-      listen<RunStateDelta>("run-update-delta", (e) => handleRunDelta(e.payload)),
-      listen<NodeLogEvent>("node-log", (e) => handleNodeLog(e.payload)),
-      listen<NodeLogBatchEvent>("node-log-batch", (e) => handleNodeLogBatch(e.payload)),
+      listen<RunStateDelta>("run-update-delta", (e) => receiveDelta(e.payload)),
+      listen<NodeLogEvent>("node-log", ({ payload: { line, ...of } }) => receiveLogs({ ...of, lines: [line] })),
+      listen<NodeLogBatchEvent>("node-log-batch", (e) => receiveLogs(e.payload)),
       listen<ApprovalRequest>("approval-requested", (e) => {
         handleApprovalRequest(e.payload);
         // Desktop notification for approval gates
@@ -122,7 +119,7 @@ export default function App() {
     return () => {
       unlisteners.forEach((p) => p.then((fn) => fn()));
     };
-  }, [handleRunUpdate, handleRunDelta, handleNodeLog, handleNodeLogBatch, handleApprovalRequest]);
+  }, [handleRunUpdate, handleApprovalRequest]);
 
   // Start file watcher and load data when project changes.
   // Use getState() inside the effect so the function refs don't trigger re-runs.

@@ -10,10 +10,12 @@ const item = "flex w-full items-center rounded-md px-2 py-1.5 text-xs text-muted
 const reveal = "overflow-hidden whitespace-nowrap transition-all duration-200 ease-in-out";
 
 interface NodePaletteProps {
+  /** Clicked, or chosen with the keyboard, instead of dragged. */
+  onAdd: (type: string) => void;
   onAutoLayout?: () => void;
 }
 
-export default function NodePalette({ onAutoLayout }: NodePaletteProps) {
+export default function NodePalette({ onAdd, onAutoLayout }: NodePaletteProps) {
   const previewRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [expanded, setExpanded] = useState(false);
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
@@ -41,9 +43,18 @@ export default function NodePalette({ onAutoLayout }: NodePaletteProps) {
       <div
         key={kind.type}
         draggable
+        role="button"
+        tabIndex={0}
+        aria-label={`Add ${getLabel(kind)}`}
+        onClick={() => onAdd(kind.type)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          onAdd(kind.type);
+        }}
         onDragStart={(e) => onDragStart(e, kind)}
         className={cn(item, "group/item cursor-grab active:cursor-grabbing")}
-        title={`Drag to add ${getLabel(kind)}`}
+        title={`Drag to add ${getLabel(kind)}, or click`}
       >
         <NodeIcon type={kind.type} />
         <div className={cn(reveal, expanded ? "ml-2 max-w-[260px]" : "ml-0 max-w-0")}>
@@ -77,6 +88,8 @@ export default function NodePalette({ onAutoLayout }: NodePaletteProps) {
         className="absolute bottom-3 left-3 z-10 max-h-[calc(100%-1.5rem)] overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-elevated p-1"
         onMouseEnter={() => setExpanded(true)}
         onMouseLeave={() => { setExpanded(false); setAdvancedExpanded(false); }}
+        onFocus={(e) => { if (e.target.matches(":focus-visible")) setExpanded(true); }}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) { setExpanded(false); setAdvancedExpanded(false); } }}
       >
         <div className="flex flex-col gap-0.5">
           {visibleTypes.map(renderNodeItem)}

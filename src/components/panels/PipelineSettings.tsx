@@ -1,10 +1,10 @@
-import { useState, useEffect, useMemo, memo } from "react";
-import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
+import { useState, useEffect, useMemo, useRef, memo } from "react";
+import { usePipelineStore } from "../../stores/pipelineStore";
 import { useDraft } from "../../hooks/useDraft";
+import { sameContent } from "../../lib/pipelineDiff";
 import { useProjectStore } from "../../stores/projectStore";
 import { listSecrets, setSecret, deleteSecret } from "../../lib/tauri";
 import { addToast } from "../../lib/errorReporter";
-import type { PipelineVariables } from "../../types/pipeline";
 import { KeyRound, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { MODEL_OPTIONS } from "../../data/models";
 import { Button } from "../ui/button";
@@ -12,7 +12,7 @@ import { CheckField } from "../ui/checkbox";
 import { Field } from "../ui/field";
 import { Input, NumberInput, Textarea } from "../ui/input";
 import { Select } from "../ui/select";
-import { EmptyState, SheetBody, SheetFooter, SheetSection } from "../ui/sheet";
+import { EmptyState, SheetBody, SheetSection } from "../ui/sheet";
 
 export default memo(function PipelineSettings() {
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
@@ -48,8 +48,24 @@ export default memo(function PipelineSettings() {
   );
   const [loaded, setLoaded] = useState<typeof saved>();
 
+  const parsedCost = parseFloat(maxCostUsd);
+  const values = {
+    // While it is being replaced, the pipeline keeps its last name
+    name: name.trim() || (saved?.name ?? ""),
+    description,
+    variables: Object.fromEntries(variables.flatMap(([k, v]) => (k.trim() ? [[k.trim(), v]] : []))),
+    default_model: defaultModel || undefined,
+    max_cost_usd: !isNaN(parsedCost) && parsedCost > 0 ? parsedCost : undefined,
+    shared_session: sharedSession,
+  };
+
+  const document = usePipelineStore((s) => s.opened);
+  const filledFor = useRef<number>(undefined);
   useEffect(() => {
     setLoaded(saved);
+    // What was typed here has just been applied: leave the fields as they are
+    if (saved && filledFor.current === document && sameContent({ ...saved, ...values }, saved)) return;
+    filledFor.current = document;
     if (saved) {
       setName(saved.name);
       setDescription(saved.description);
@@ -58,6 +74,7 @@ export default memo(function PipelineSettings() {
       setSharedSession(saved.shared_session ?? false);
       setVariables(Object.entries(saved.variables || {}));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved]);
 
   useEffect(() => {
@@ -77,23 +94,7 @@ export default memo(function PipelineSettings() {
     return done;
   };
 
-  const vars: PipelineVariables = {};
-  variables.forEach(([k, v]) => {
-    if (k.trim()) vars[k.trim()] = v;
-  });
-  const parsedCost = parseFloat(maxCostUsd);
-  useDraft(
-    loaded === saved ? saved : undefined,
-    {
-      name: name.trim(),
-      description,
-      variables: vars,
-      default_model: defaultModel || undefined,
-      max_cost_usd: !isNaN(parsedCost) && parsedCost > 0 ? parsedCost : undefined,
-      shared_session: sharedSession,
-    },
-    (changes) => updatePipelineMeta(changes),
-  );
+  useDraft(loaded === saved ? saved : undefined, values, (changes) => updatePipelineMeta(changes, `settings ${Object.keys(changes)}`));
 
   if (!currentPipeline) {
     return (
@@ -288,10 +289,6 @@ export default memo(function PipelineSettings() {
           </SheetSection>
         )}
       </SheetBody>
-
-      <SheetFooter className="justify-end">
-        <Button variant="primary" onClick={flushDraft}>Apply Changes</Button>
-      </SheetFooter>
     </div>
   );
 });

@@ -5,8 +5,13 @@ const SHORTCUTS = [
   ["Ctrl+S", "Save pipeline"],
   ["Ctrl+Z", "Undo"],
   ["Ctrl+Shift+Z", "Redo"],
+  ["Ctrl+C, Ctrl+V", "Copy and paste the selected nodes"],
+  ["Ctrl+A", "Select all nodes"],
+  ["Ctrl+Click, Shift+Drag", "Select several nodes"],
+  ["Enter", "Settings of the focused node"],
+  ["Arrows", "Move the selected nodes"],
   ["Space", "Zoom to fit"],
-  ["Delete", "Remove node"],
+  ["Delete", "Remove what is selected"],
   ["Escape", "Deselect"],
 ];
 

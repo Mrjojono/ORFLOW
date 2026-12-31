@@ -70,6 +70,32 @@ function scheduleLogFlush() {
   }
 }
 
+/* ── Progress of the steps: drawn once per image, however much arrives ── */
+let deltas: RunStateDelta[] = [];
+let logs: NodeLogBatchEvent[] = [];
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+export function receiveDelta(delta: RunStateDelta) {
+  deltas.push(delta);
+  timer ??= setTimeout(flushProgress, 16);
+}
+
+export function receiveLogs(batch: NodeLogBatchEvent) {
+  logs.push(batch);
+  timer ??= setTimeout(flushProgress, 16);
+}
+
+/** Before anything that must come after it. React draws what changes in one go only once. */
+function flushProgress() {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  const [states, lines] = [deltas, logs];
+  [deltas, logs] = [[], []];
+  const store = useRunStore.getState();
+  if (states.length) store.handleRunDelta(...states);
+  lines.forEach(store.handleNodeLogBatch);
+}
+
 /** Strip heavy output strings from a RunState before storing in history. */
 function stripForHistory(state: RunState): RunState {
   const stripped: Record<string, NodeResult> = {};
@@ -109,7 +135,7 @@ interface RunStoreState {
     projectPath: string,
   ) => Promise<void>;
   handleRunUpdate: (state: RunState) => void;
-  handleRunDelta: (delta: RunStateDelta) => void;
+  handleRunDelta: (...deltas: RunStateDelta[]) => void;
   handleNodeLog: (event: NodeLogEvent) => void;
   handleNodeLogBatch: (event: NodeLogBatchEvent) => void;
   handleApprovalRequest: (req: ApprovalRequest) => void;
@@ -183,6 +209,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   },
 
   handleRunUpdate: (state: RunState) => {
+    flushProgress();
     const finished = isFinished(state.status);
     if (finished) flushLogBuffer();
     set((s) => ({
@@ -200,28 +227,26 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     }
   },
 
-  handleRunDelta: (delta: RunStateDelta) => {
+  handleRunDelta: (...deltas) => {
     set((s) => {
-      if (!s.runState || s.runState.run_id !== delta.run_id) return {};
-      // Mutate node_results in-place to avoid O(N) spread per delta.
-      // This is safe because each RunState object is a unique reference
-      // created by this store, and Zustand triggers re-renders on the
-      // outer runState reference change (which we always produce below).
-      if (delta.node_result) {
-        s.runState.node_results[delta.node_result.node_id] = delta.node_result;
+      let { runState, approvalRequests } = s;
+      for (const delta of deltas) {
+        if (!runState || runState.run_id !== delta.run_id) continue;
+        const { node_result: result } = delta;
+        // Changed in place rather than copied for each delta: what depends on it either
+        // reads one result, which is a new object, or the run, which is one too
+        if (result) runState.node_results[result.node_id] = result;
+        runState = {
+          ...runState,
+          status: delta.status ?? runState.status,
+          current_node: delta.current_node !== undefined ? delta.current_node : runState.current_node,
+          total_cost_usd: delta.total_cost_usd ?? runState.total_cost_usd,
+        };
+        if (result && result.status !== "Running" && approvalRequests.some((r) => r.node_id === result.node_id)) {
+          approvalRequests = approvalRequests.filter((r) => r.node_id !== result.node_id);
+        }
       }
-      const updated: RunState = {
-        ...s.runState,
-        status: delta.status ?? s.runState.status,
-        current_node: delta.current_node !== undefined ? delta.current_node : s.runState.current_node,
-        total_cost_usd: delta.total_cost_usd ?? s.runState.total_cost_usd,
-      };
-      const settled = delta.node_result && delta.node_result.status !== "Running" ? delta.node_result.node_id : null;
-      const waiting = s.approvalRequests.filter((r) => r.node_id !== settled);
-      return {
-        runState: updated,
-        ...(waiting.length < s.approvalRequests.length ? { approvalRequests: waiting } : {}),
-      };
+      return runState === s.runState ? {} : { runState, approvalRequests };
     });
   },
 
@@ -247,6 +272,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   },
 
   handleApprovalRequest: (req: ApprovalRequest) => {
+    flushProgress();
     set((s) => ({ approvalRequests: [...s.approvalRequests, req] }));
   },
 

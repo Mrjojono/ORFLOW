@@ -1,8 +1,6 @@
 import { useState, useEffect, memo } from "react";
-import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
-import { useDraft } from "../../hooks/useDraft";
+import { usePipelineStore } from "../../stores/pipelineStore";
 import { ArrowRight, MousePointerClick } from "lucide-react";
-import { Button } from "../ui/button";
 import { ConfirmDelete } from "../ui/confirm-delete";
 import { Field } from "../ui/field";
 import { Select } from "../ui/select";
@@ -12,27 +10,13 @@ export default memo(function EdgeConfig() {
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const selectedEdgeId = usePipelineStore((s) => s.selectedEdgeId);
   const updateEdge = usePipelineStore((s) => s.updateEdge);
-  const removeEdge = usePipelineStore((s) => s.removeEdge);
+  const removeItems = usePipelineStore((s) => s.removeItems);
 
   const edge = currentPipeline?.edges.find((e) => e.id === selectedEdgeId);
 
-  const [condition, setCondition] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [loadedEdge, setLoadedEdge] = useState<typeof edge>();
-
-  useEffect(() => {
-    setLoadedEdge(edge);
-    if (edge) {
-      setCondition(edge.condition || "");
-      setConfirmDelete(false);
-    }
-  }, [edge]);
-
-  useDraft(
-    loadedEdge === edge ? edge : undefined,
-    { condition: condition || undefined },
-    (changes) => edge && updateEdge(edge.id, changes),
-  );
+  useEffect(() => setConfirmDelete(false), [selectedEdgeId]);
+  const condition = edge?.condition || "success";
 
   if (!edge) {
     return (
@@ -43,9 +27,7 @@ export default memo(function EdgeConfig() {
   const sourceNode = currentPipeline?.nodes.find((n) => n.id === edge.from);
   const targetNode = currentPipeline?.nodes.find((n) => n.id === edge.to);
 
-  const handleDelete = () => {
-    removeEdge(edge.id);
-  };
+  const handleDelete = () => removeItems([], [edge.id]);
 
   return (
     <div className="flex h-full flex-col">
@@ -74,8 +56,8 @@ export default memo(function EdgeConfig() {
             {(id) => (
               <Select
                 id={id}
-                value={condition || "success"}
-                onValueChange={setCondition}
+                value={condition}
+                onValueChange={(value) => value !== condition && updateEdge(edge.id, { condition: value })}
                 options={[
                   { value: "success", label: "On success (default)" },
                   { value: "failure", label: "On failure" },
@@ -89,7 +71,6 @@ export default memo(function EdgeConfig() {
 
       <SheetFooter>
         <ConfirmDelete label="Delete edge" question="Delete this edge?" asking={confirmDelete} onAsk={setConfirmDelete} onConfirm={handleDelete} />
-        {!confirmDelete && <Button variant="primary" onClick={flushDraft}>Apply Changes</Button>}
       </SheetFooter>
     </div>
   );

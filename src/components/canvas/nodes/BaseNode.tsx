@@ -1,187 +1,98 @@
 import { memo } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { nodeType as findType } from "../../../lib/nodeTypes";
-import { Bot, Layers, Link2, Repeat } from "lucide-react";
+import { Handle, Position, useStore, type Node, type NodeProps } from "@xyflow/react";
+import { Bot, Layers, Repeat } from "lucide-react";
+import { useNodeResult } from "../../../hooks/useNodeResult";
+import type { StepData } from "../../../lib/canvasGraph";
+import { formatCost, formatDuration } from "../../../lib/format";
+import { nodeType } from "../../../lib/nodeTypes";
 import { cn } from "../../../lib/utils";
-import { Status, StatusIcon } from "../../ui/status";
+import { StatusIcon } from "../../ui/status";
 import NodeIcon, { NodeIconTile } from "./NodeIcons";
 
-export interface FlowNodeData {
-  label: string;
-  nodeType: string;
-  /** What it does, in a few words. */
-  summary?: string;
-  inputs?: string[];
-  outputs?: string[];
-  runStatus?: string;
-  agent?: string;
-  pipelineRef?: string;
-  costUsd?: number;
-  durationStr?: string;
-  groupParentName?: string;
-  /** The group runs it once per item. */
-  groupRepeats?: boolean;
-  /** Which side the parent-child synthetic edge connects to: "left" (default) or "right" */
-  groupParentSide?: "left" | "right";
-  hasIncoming?: boolean;
-  hasOutgoing?: boolean;
-  compact?: boolean;
-  [key: string]: unknown;
-}
+/** Under this zoom small text cannot be read: only the icon and the name are drawn, larger. */
+export const FAR = 0.45;
 
-/** A line under the header: agent, group, instructions… */
-const row = "flex items-center gap-1.5 border-t border-border-subtle px-3 py-1.5 text-2xs text-muted";
+/** A step: its name, what it does, how it went. Its size never changes, whatever it shows. */
+export default memo(function BaseNode({ id, data, selected }: NodeProps<Node<StepData>>) {
+  const { step, summary, group, groupSide, linkedIn, linkedOut } = data;
+  const far = useStore((s) => s.transform[2] < FAR);
+  const result = useNodeResult(id);
+  const kind = nodeType(step.type);
+  const status = result?.status;
+  const isNote = kind.role === "note";
 
-const BaseNode = memo(function BaseNode({ data, selected }: NodeProps) {
-  const nodeData = data as unknown as FlowNodeData;
-  const nodeType = nodeData.nodeType;
-  const kind = findType(nodeType);
+  const frame = cn(
+    "group flex h-full w-full rounded-lg border border-border bg-elevated",
+    isNote && "border-dashed bg-surface",
+    status === "Running" && "border-info",
+    status === "Failed" && "border-danger",
+    selected && "border-ring bg-hover",
+  );
 
-  const runStatus = nodeData.runStatus;
-  const compact = nodeData.compact === true;
-  const isComment = kind.role === "note";
-  const isCode = kind.commands;
-  const isGroupChild = !!nodeData.groupParentName;
-  const parentSide = nodeData.groupParentSide ?? "left";
-  const childOnLeft = isGroupChild && parentSide === "left";
-  const childOnRight = isGroupChild && parentSide === "right";
-  const hasIncoming = nodeData.hasIncoming === true;
-  const hasOutgoing = nodeData.hasOutgoing === true;
-  const childHandleClass = isGroupChild
-    ? nodeData.groupRepeats ? "af-handle-child" : "af-handle-child-parallel"
-    : "";
+  const childHandle = group && (group.repeats ? "af-handle-child" : "af-handle-child-parallel");
+  const handle = (linked: boolean, side: "left" | "right") =>
+    cn("af-handle", far ? "af-handle-far" : groupSide === side ? childHandle : linked ? "af-handle-connected" : "af-handle-subtle");
+  // All of them at any zoom: React Flow looks for them here, and draws no link to one that is missing
+  const handles = (
+    <>
+      {/* A step run by a group is reached through it, not by a link */}
+      {kind.entry && <Handle type="target" id="left" position={Position.Left} isConnectable={!group && !far} className={handle(linkedIn && groupSide !== "right", "left")} />}
+      {kind.exit && <Handle type="source" id="right" position={Position.Right} isConnectable={!far} className={handle(linkedOut, "right")} />}
+      {kind.has_children && <Handle type="source" id="left-out" position={Position.Left} isConnectable={false} className="af-handle-hidden" />}
+      {groupSide === "right" && <Handle type="target" id="right-in" position={Position.Right} isConnectable={false} className="af-handle-hidden" />}
+    </>
+  );
+
+  if (far) {
+    return (
+      <div className={cn(frame, "items-center gap-2 px-2")}>
+        {handles}
+        <NodeIcon type={step.type} className="size-7" />
+        <span className="line-clamp-2 min-w-0 flex-1 text-[20px] leading-[1.15] font-semibold break-words text-foreground">{step.name}</span>
+        {status && <StatusIcon status={status} className="size-7" />}
+      </div>
+    );
+  }
+
+  const duration = result?.started_at && result.finished_at ? formatDuration(result.started_at, result.finished_at) : "";
+  const cost = result?.cost_usd ? formatCost(result.cost_usd) : "";
 
   return (
-    <div
-      className={cn(
-        "group rounded-lg border border-border bg-elevated",
-        compact
-          ? "min-w-[120px] max-w-[160px]"
-          : isComment ? "min-w-[220px] max-w-[300px]" : "min-w-[180px] max-w-[240px]",
-        isComment && "border-dashed bg-surface",
-        runStatus === "Running" && "border-info",
-        runStatus === "Failed" && "border-danger",
-        selected && "border-ring bg-hover",
-      )}
-    >
-      {/* Input handle — non-interactive for group children (connected implicitly via parent) */}
-      {kind.entry && (
-        <>
-          <Handle
-            type="target"
-            id="left"
-            position={Position.Left}
-            isConnectable={!isGroupChild}
-            className={`af-handle ${childOnLeft ? childHandleClass : hasIncoming ? "af-handle-connected" : "af-handle-subtle"}`}
-          />
-          {/* Hidden source handle on left — used by synthetic edges when child is to the left */}
-          <Handle
-            type="source"
-            id="left-out"
-            position={Position.Left}
-            isConnectable={false}
-            className="af-handle-hidden"
-          />
-        </>
-      )}
-
-      {/* Compact: icon + name only */}
-      {compact ? (
-        <div className="flex items-center gap-1.5 px-2 py-1.5">
-          <NodeIcon type={nodeType} className="size-3.5" />
-          <div className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-            {nodeData.label}
-          </div>
-          {runStatus && <StatusIcon status={runStatus} className="size-3" />}
+    <div className={cn(frame, isNote ? "gap-2 p-2.5" : "items-center gap-2.5 px-2.5")} title={summary ? `${step.name}\n${summary}` : step.name}>
+      {handles}
+      <NodeIconTile type={step.type} small={isNote} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <span className="min-w-0 truncate text-xs font-semibold text-foreground">{step.name || kind.label}</span>
+          {status && (
+            <span className="ml-auto flex shrink-0">
+              <StatusIcon status={status} />
+              <span className="sr-only">{status}</span>
+            </span>
+          )}
         </div>
-      ) : (
-        <>
-          {/* Header */}
-          <div className="flex items-center gap-2.5 px-3 py-2.5">
-            <NodeIconTile type={nodeType} />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-semibold text-foreground">
-                {nodeData.label}
-              </div>
-              <div className="text-2xs text-subtle">{kind.label}</div>
-            </div>
-          </div>
-
-          {/* Agent */}
-          {nodeData.agent && (
-            <div className={row}>
-              <Bot className="size-3 shrink-0 text-subtle" />
-              <span className="truncate">{nodeData.agent}</span>
-            </div>
-          )}
-
-          {/* Pipeline run by this step */}
-          {nodeData.pipelineRef && (
-            <div className={row}>
-              <Link2 className="size-3 shrink-0 text-subtle" />
-              <span className="truncate">{nodeData.pipelineRef}</span>
-            </div>
-          )}
-
-          {/* Group this step belongs to (loop or parallel) */}
-          {nodeData.groupParentName && (
-            <div className={row}>
-              {nodeData.groupRepeats
-                ? <Repeat className="size-3 shrink-0 text-subtle" />
-                : <Layers className="size-3 shrink-0 text-subtle" />}
-              <span className="truncate">
-                {nodeData.groupRepeats
-                  ? `repeats in ${nodeData.groupParentName}`
-                  : `runs in ${nodeData.groupParentName}`}
+        {isNote ? (
+          <p className="line-clamp-4 text-2xs break-words text-muted">{summary}</p>
+        ) : (
+          <div className="flex items-center gap-1.5 text-2xs text-muted">
+            {group && (
+              <span title={group.repeats ? `Repeats in ${group.name}` : `Runs in ${group.name}`}>
+                {group.repeats ? <Repeat className="size-3 text-subtle" /> : <Layers className="size-3 text-subtle" />}
               </span>
-            </div>
-          )}
-
-          {/* What it does */}
-          {nodeData.summary && (
-            <div className="border-t border-border-subtle px-3 py-1.5">
-              <div className={cn("line-clamp-2 text-2xs break-words text-muted", isCode && "font-mono")}>
-                {nodeData.summary}
-              </div>
-            </div>
-          )}
-
-          {/* State of the run */}
-          {runStatus && (
-            <div className="flex items-center gap-2 border-t border-border-subtle px-3 py-1.5 text-2xs text-subtle">
-              <Status status={runStatus} className="mr-auto text-2xs" />
-              {nodeData.durationStr && <span className="tabular-nums">{nodeData.durationStr}</span>}
-              {nodeData.costUsd != null && nodeData.costUsd > 0 && (
-                <span className="font-medium text-secondary tabular-nums">
-                  ${nodeData.costUsd < 0.01 ? nodeData.costUsd.toFixed(4) : nodeData.costUsd.toFixed(2)}
-                </span>
-              )}
-            </div>
-          )}
-        </>
-      )}
-
-      {/* Output handle */}
-      {kind.exit && (
-        <>
-          <Handle
-            type="source"
-            id="right"
-            position={Position.Right}
-            className={`af-handle ${childOnRight ? childHandleClass : hasOutgoing ? "af-handle-connected" : "af-handle-subtle"}`}
-          />
-          {/* Hidden target handle on right — used by synthetic edges when child is to the left */}
-          <Handle
-            type="target"
-            id="right-in"
-            position={Position.Right}
-            isConnectable={false}
-            className="af-handle-hidden"
-          />
-        </>
-      )}
+            )}
+            {step.agent && (
+              <span className="flex max-w-1/2 shrink-0 items-center gap-1 text-secondary">
+                <Bot className="size-3 shrink-0 text-subtle" />
+                <span className="truncate">{step.agent}</span>
+              </span>
+            )}
+            <span className={cn("min-w-0 flex-1 truncate", kind.commands && summary && "font-mono")}>
+              {step.pipeline_ref || summary || kind.label}
+            </span>
+            {(duration || cost) && <span className="shrink-0 text-subtle tabular-nums">{[duration, cost].filter(Boolean).join(" · ")}</span>}
+          </div>
+        )}
+      </div>
     </div>
   );
 });
-
-export default BaseNode;

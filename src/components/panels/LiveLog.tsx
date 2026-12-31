@@ -90,6 +90,9 @@ interface NodeRowProps {
   totalCost: number;
 }
 
+/** Always the same one: a row whose logs did not change is not drawn again. */
+const NO_LOGS: string[] = [];
+
 const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive, isHighlighted, isExpanded, onToggle, activeLogRef, loopStartCost, totalCost }: NodeRowProps) {
   const status: NodeStatus = result?.status ?? "Pending";
   const hasDetails = !!result || nodeLogs.length > 0;
@@ -100,7 +103,7 @@ const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive
   const elapsed = useElapsed(result?.started_at, isRunning);
 
   return (
-    <div className="border-b border-border-subtle" data-node-id={nodeId}>
+    <div className="border-b border-border-subtle [contain-intrinsic-size:auto_37px] [content-visibility:auto]" data-node-id={nodeId}>
       {/* Node header - clickable to expand */}
       <div
         onClick={() => hasDetails && onToggle(nodeId)}
@@ -213,12 +216,12 @@ export default memo(function LiveLog() {
   const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Auto-expand any node that transitions to Running (covers parallel children + sequential)
+  // Open each step as it starts. A quick one may already be over when it is first seen.
   useEffect(() => {
     if (!runState) return;
     const newRunning: string[] = [];
     for (const [nodeId, result] of Object.entries(runState.node_results)) {
-      if (result.status === "Running" && !expandedRunningRef.current.has(nodeId)) {
+      if ((result.status === "Running" || result.output) && !expandedRunningRef.current.has(nodeId)) {
         newRunning.push(nodeId);
       }
     }
@@ -384,14 +387,14 @@ export default memo(function LiveLog() {
               nodeId={nodeId}
               name={nodeNames[nodeId] || runState.node_results[nodeId]?.node_name || nodeId}
               result={runState.node_results[nodeId]}
-              nodeLogs={logs[nodeId] || []}
+              nodeLogs={logs[nodeId] ?? NO_LOGS}
               isActive={runState.current_node === nodeId}
               isHighlighted={highlightedNodeId === nodeId}
               isExpanded={expandedNodes.has(nodeId)}
               onToggle={toggleExpanded}
               activeLogRef={activeLogRef}
               loopStartCost={loopCostSnapshot[nodeId] ?? null}
-              totalCost={runState.total_cost_usd}
+              totalCost={loopCostSnapshot[nodeId] == null ? 0 : runState.total_cost_usd}
             />
           ))}
           <div ref={logEndRef} />

@@ -1,7 +1,7 @@
 const STORAGE_KEY = "agentflow-layouts";
 const MAX_CACHED_LAYOUTS = 20;
 
-type PositionMap = Record<string, { x: number; y: number }>;
+export type PositionMap = Record<string, { x: number; y: number }>;
 type LayoutEntry = { positions: PositionMap; accessedAt: number };
 
 // In-memory cache — avoids repeated JSON.parse of localStorage on every read
@@ -66,35 +66,11 @@ export function saveCachedLayout(pipelinePath: string, positions: PositionMap) {
   saveAll(all);
 }
 
-/**
- * Update a single node's position in the cache.
- */
-export function updateCachedNodePosition(
-  pipelinePath: string,
-  nodeId: string,
-  position: { x: number; y: number },
-) {
-  const all = getAll();
-  if (!all[pipelinePath]) all[pipelinePath] = { positions: {}, accessedAt: Date.now() };
-  all[pipelinePath].positions[nodeId] = position;
-  all[pipelinePath].accessedAt = Date.now();
-  saveAll(all);
-}
-
 /** Follow a pipeline whose file was renamed. */
 export function moveCachedLayout(from: string, to: string) {
   const all = getAll();
   if (from === to || !all[from]) return;
   all[to] = all[from];
   delete all[from];
-  saveAll(all);
-}
-
-/**
- * Remove cached layout for a pipeline.
- */
-export function removeCachedLayout(pipelinePath: string) {
-  const all = getAll();
-  delete all[pipelinePath];
   saveAll(all);
 }

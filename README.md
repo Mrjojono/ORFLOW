@@ -62,7 +62,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 1 | Never lose data | Done |
 | 2 | An engine that tells the truth | Done |
 | 3 | Security: secrets, permissions, commands | Done |
-| 4 | New interface, inspired by n8n | Style and navigation done, canvas left |
+| 4 | New interface, inspired by n8n | Done |
 | 5 | An engine that is easy to extend | Done |
 | 6 to 11 | Several runs at once, agent monitor, project hub, integrations, release | Planned |
 

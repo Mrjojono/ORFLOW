@@ -50,7 +50,7 @@ Plusieurs erreurs sont avalées : création de pipeline (`pipelineStore.ts`, `ca
 ### U9 — « No pipelines yet » alors qu'il y en a (moyenne) [Exécuté] — corrigé au sprint 1
 À l'ouverture d'un projet contenant un workflow, l'écran central annonce qu'il n'y en a aucun. `Canvas.tsx:833` lit la liste une seule fois, sans s'y abonner, avant qu'elle soit chargée. Trouvé au lancement réel (sprint 0), corrigé en 1.2.6.
 
-### U7 — Modifications de nœud faciles à perdre (moyenne) [Lu]
+### U7 — Modifications de nœud faciles à perdre (moyenne) [Lu] — corrigé aux sprints 1 et 4
 Il faut cliquer sur « Apply Changes », puis sauvegarder. Changer de nœud entre les deux abandonne la saisie.
 
 ### U8 — Code sans effet (faible) [Lu]

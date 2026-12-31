@@ -349,6 +349,19 @@
   cursor: default;
 }
 
+/* Only there for a link to be attached to */
+.af-handle-far.react-flow__handle {
+  opacity: 0;
+}
+.af-handle-hidden.react-flow__handle {
+  width: 0;
+  height: 0;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  opacity: 0;
+}
+
 /* Dragging a connection: show where it can go */
 .connecting-mode .af-handle.react-flow__handle:not(.af-handle-child):not(.af-handle-child-parallel) {
   opacity: 1;
@@ -356,17 +369,6 @@
 .connecting-mode .af-handle-child.react-flow__handle,
 .connecting-mode .af-handle-child-parallel.react-flow__handle {
   opacity: 0.2;
-}
-
-/* Hidden handles for synthetic edge routing — invisible but functional as anchors */
-.af-handle-hidden.react-flow__handle {
-  width: 0;
-  height: 0;
-  min-width: 0;
-  min-height: 0;
-  opacity: 0;
-  border: none;
-  pointer-events: none;
 }
 
 /* ── Links to a running step ── */
@@ -381,41 +383,29 @@
   }
 }
 
-/* ── Hover focus: dim non-connected nodes/edges ── */
+/* ── Hover: what is not linked to the step under the pointer steps back ── */
 .react-flow__node,
-.react-flow__edge path,
-.react-flow__edge marker polyline {
-  transition: opacity 0.35s ease-in-out;
+.react-flow__edge,
+.af-link-label {
+  transition: opacity 120ms;
 }
-.react-flow__node.af-dimmed {
-  opacity: 0.2 !important;
-  transition: opacity 0.35s ease-in-out;
+.af-focus :is(.react-flow__node, .react-flow__edge):not(.af-lit),
+.af-focus .af-link-label:not([data-lit]) {
+  opacity: 0.25;
 }
-.react-flow__node.af-highlighted {
-  opacity: 1 !important;
-  transition: opacity 0.35s ease-in-out;
+.af-focus .af-synthetic:not(.af-lit),
+.af-focus .af-link-label[data-synthetic]:not([data-lit]) {
+  opacity: 0;
 }
-.react-flow__edge.af-dimmed path,
-.react-flow__edge.af-dimmed marker polyline {
-  opacity: 0.1 !important;
-  transition: opacity 0.35s ease-in-out;
+
+/* The focus of the keyboard */
+.react-flow__node:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
-.react-flow__edge.af-dimmed .react-flow__edge-textbg,
-.react-flow__edge.af-dimmed .nodrag {
-  opacity: 0.1 !important;
-  transition: opacity 0.35s ease-in-out;
-}
-.react-flow__edge.af-highlighted path,
-.react-flow__edge.af-highlighted marker polyline {
-  opacity: 1 !important;
-  transition: opacity 0.35s ease-in-out;
-}
-.react-flow__edge.af-dimmed-hidden path,
-.react-flow__edge.af-dimmed-hidden marker polyline,
-.react-flow__edge.af-dimmed-hidden .react-flow__edge-textbg,
-.react-flow__edge.af-dimmed-hidden .nodrag {
-  opacity: 0 !important;
-  transition: opacity 0.35s ease-in-out;
+.react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke: var(--ring) !important;
 }
 
 /* ── Markdown preview ── */
