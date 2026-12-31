@@ -2,7 +2,7 @@
 
 Liste complète des tâches prévues. Plan validé le 31 décembre 2026. Chaque sprint attend ton accord avant de démarrer.
 
-**Avancement :** sprints 0 à 3, nouveau style (4.1), navigation (4.2) et sprint 5 fusionnés dans `main` (PR 1 à 8, vérifications GitHub réussies sous Linux, Windows et macOS, y compris l'arrêt des programmes). L'isolation des étapes (5.1.4) reste à évaluer, et 59 tests de workflows complets ne tournent que sous Linux. Canvas (4.3) fait sur `sprint-4/canvas`, pas encore fusionné : 23 ms par changement d'état à 500 nœuds sur le banc (365 avant), étapes compactes de taille fixe, sélection, copie et suppression groupées, réglages appliqués sans bouton, clavier. Les sorties nommées viendront avec le nœud Condition (sprint 7), premier à en avoir besoin. À vérifier au sprint 11 : sous Windows, `bash` peut désigner celui de WSL plutôt que Git Bash.
+**Avancement :** sprints 0 à 3, sprint 4 (style, navigation, canvas) et sprint 5 fusionnés dans `main` (PR 1 à 9, vérifications GitHub réussies sous Linux, Windows et macOS, y compris l'arrêt des programmes). L'isolation des étapes (5.1.4) reste à évaluer, et 59 tests de workflows complets ne tournent que sous Linux. Canvas : 23 ms par changement d'état à 500 nœuds sur le banc (365 avant). Sprint 6 : itération 6.1 (base de données) faite sur `sprint-6/base`, pas encore fusionnée ; l'itération 6.2 (exécutions simultanées) suit. La table des événements arrivera avec elle (6.2.2), et le nombre de tokens avec l'Agent Monitor (sprint 8). Les sorties nommées viendront avec le nœud Condition (sprint 7), premier à en avoir besoin. À vérifier au sprint 11 : sous Windows, `bash` peut désigner celui de WSL plutôt que Git Bash.
 
 ## Méthode
 

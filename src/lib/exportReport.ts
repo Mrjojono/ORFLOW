@@ -1,4 +1,4 @@
-import type { RunState } from "../types/run";
+import type { ApprovalRow, RunState } from "../types/run";
 import type { Pipeline } from "../types/pipeline";
 
 function formatCostForReport(cost: number): string {
@@ -10,6 +10,7 @@ export function generateRunReport(
   runState: RunState,
   logs: Record<string, string[]>,
   pipeline?: Pipeline | null,
+  approvals: ApprovalRow[] = [],
 ): string {
   const lines: string[] = [];
 
@@ -71,6 +72,17 @@ export function generateRunReport(
       lines.push("```");
       lines.push(nodeLogs.join("\n"));
       lines.push("```");
+    }
+    lines.push("");
+  }
+
+  if (approvals.length > 0) {
+    lines.push("## Questions");
+    lines.push("");
+    for (const { node_name, reason, command, decision, decided_at } of approvals) {
+      const answer = decision ? `${decision}, ${decided_at}` : "the run stopped before an answer";
+      lines.push(`- **${node_name}**: ${answer}${reason ? `. It ${reason}` : ""}`);
+      if (command) lines.push("", "  ```", ...command.split("\n").map((line) => `  ${line}`), "  ```");
     }
     lines.push("");
   }

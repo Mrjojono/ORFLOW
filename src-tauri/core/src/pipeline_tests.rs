@@ -103,7 +103,7 @@ fn two_names_never_share_a_file() {
     let paths = ["a b", "a.b", "A B"].map(|n| project.create(n).path);
     assert_eq!(project.names().len(), 3);
     assert!(paths[0] != paths[1] && paths[1] != paths[2]);
-    assert_eq!(load_pipeline_by_name(&project.path(), "a.b").unwrap().name, "a.b");
+    assert_eq!(load_called(&project.path(), "a.b").unwrap().name, "a.b");
     assert_eq!(safe_name_of(&project.path(), "a.b"), "a-b-2");
 }
 
@@ -224,4 +224,66 @@ fn a_file_from_a_newer_version_is_never_overwritten() {
     assert!(project.save(&opened, &path).unwrap_err().contains("newer version"));
     assert!(write_outside(&project.0.join("copy.json"), &opened).unwrap_err().contains("newer version"));
     assert_eq!(fs::read_to_string(&path).unwrap(), text);
+}
+
+fn calling(name: &str, reference: &str) -> Pipeline {
+    let mut caller = pipeline(name, "");
+    caller.nodes[0].node_type = "sub-pipeline".into();
+    caller.nodes[0].pipeline_ref = Some(reference.into());
+    caller
+}
+
+#[test]
+fn renaming_a_pipeline_does_not_break_those_that_call_it() {
+    let project = Project::new();
+    let mut target = project.create("Déploiement");
+    let id = target.pipeline.id.clone().unwrap();
+    let saved = save_pipeline(project.path(), calling("by id", "Déploiement"), None).unwrap();
+    assert_eq!(saved.pipeline.nodes[0].pipeline_ref.as_ref(), Some(&id));
+    // As an older version left it, with something this version does not know
+    let old = pipelines_dir(&project.path()).join("old.pipeline.json");
+    let mut content = serde_json::json!(calling("by name", "Déploiement"));
+    content["unknown"] = "kept".into();
+    fs::write(&old, content.to_string()).unwrap();
+
+    target.pipeline.name = "Mise en prod".into();
+    project.save(&target.pipeline, &target.path).unwrap();
+    for path in [saved.path, old.to_string_lossy().into()] {
+        let caller = read_pipeline(path).unwrap();
+        let called = load_called(&project.path(), caller.nodes[0].pipeline_ref.as_deref().unwrap()).unwrap();
+        assert_eq!(called.name, "Mise en prod", "called by {}", caller.name);
+    }
+    assert!(fs::read_to_string(&old).unwrap().contains("\"unknown\": \"kept\""));
+}
+
+#[test]
+fn what_leaves_the_project_calls_by_name() {
+    let project = Project::new();
+    let target = project.create("Déploiement");
+    let saved = save_pipeline(project.path(), calling("caller", "Déploiement"), None).unwrap();
+    let exported = for_export(&project.path(), saved.pipeline.clone()).unwrap();
+    assert_eq!(exported.nodes[0].pipeline_ref.as_deref(), Some("Déploiement"));
+    let agent = fs::read_to_string(agents_dir(&project.path()).join("_pipeline--caller.md")).unwrap();
+    assert!(agent.contains("**References pipeline**: Déploiement"));
+
+    delete_pipeline(project.path(), target.path).unwrap();
+    let reference = saved.pipeline.nodes[0].pipeline_ref.as_deref().unwrap();
+    let refused = nodes::check(&saved.pipeline, &project.path()).unwrap_err();
+    assert!(refused.contains("no longer exists"), "{refused}");
+    assert_eq!(check_called(&project.path(), reference).unwrap_err(), "The pipeline it calls no longer exists in this project");
+}
+
+#[test]
+fn a_file_copied_by_hand_gets_its_own_identity() {
+    let project = Project::new();
+    let first = project.create("first");
+    let id = first.pipeline.id.clone().unwrap();
+    let copy = pipelines_dir(&project.path()).join("copy.pipeline.json");
+    fs::copy(&first.path, &copy).unwrap();
+    assert!(load_called(&project.path(), &id).unwrap_err().contains("copies of the same pipeline"));
+
+    let mut second = read_pipeline(copy.to_string_lossy().into()).unwrap();
+    second.name = "second".into();
+    project.save(&second, &copy.to_string_lossy()).unwrap();
+    assert_eq!(load_called(&project.path(), &id).unwrap().name, "first");
 }

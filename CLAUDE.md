@@ -45,7 +45,8 @@ agent-flow/
 │   │   ├── formats.rs      # Numbered changes of the file format, questions for older files
 │   │   ├── files.rs        # Atomic writes and backups
 │   │   ├── text.rs         # UTF-8-safe cuts: never slice a string by bytes
-│   │   └── db.rs           # SQLite persistence (runs, costs, usage stats)
+│   │   ├── migrations.rs   # Numbered changes of the database, copied before
+│   │   └── db.rs           # SQLite persistence (projects, runs, questions, costs)
 │   └── src/                # The app: thin `#[tauri::command]` wrappers around the core
 │       ├── executor.rs, pipeline_engine.rs, project_manager.rs, secrets.rs
 │       ├── agent_manager.rs    # Agent file management
@@ -70,6 +71,8 @@ agent-flow/
 - **Engine**: no Tauri in `core`, and no name of a step type outside `core/src/nodes/`: ask the manifest (`role`, `ai`, `commands`...).
 - **Scheduling**: a step starts as soon as everything it needs is over, including the results it mentions. It only sees results of steps that lead to it.
 - **File format**: changing what a file means or can hold = a new `Change` at the end of `CHANGES` in `formats.rs`. A question without an answer keeps the old number; a newer file is never saved or run.
+- **Database**: changing a table = a new step at the end of `MIGRATIONS` (`migrations.rs`), never an edit of an older one. Reading costs must not go through `log_output`: `idx_run_steps_run` covers them.
+- **Calling a pipeline**: `pipeline_ref` holds its `id`; a name still works in older or imported files. Find it with `load_called()` (Rust) or `calledPipeline()` (interface), show its name.
 - **Links**: no condition means `success`; `failure` and `always` are explicit. A step waits for all its entries. Children of loop/parallel only run through their group. What can be linked is decided in `src/lib/links.ts`, from `entry` and `exit` of each type.
 - **Data in scripts**: never paste a value into a command. `shell::prepare` turns `{output.x}` into an environment variable; anything new a script can refer to goes through `step::references`.
 - **Secrets**: `secrets.rs` only. Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
@@ -78,7 +81,7 @@ agent-flow/
 - **Starting a run**: only through `requestRun()` (`src/lib/requestRun.ts`).
 - **Navigation**: `uiStore.page` is the module shown, changed with `goTo()`. The studio stays mounted but `inert` behind the others: anything that listens to the whole window must check `page === "studio"`. `openPanel()` shows settings on the right, `openDock()` what happens, below; both go to the studio.
 - **Shared actions**: what several places can ask for (save, open, resume...) is in `src/lib/actions.ts`, and in the command palette.
-- **History**: `list_runs` takes the project. `runStore.setProject()` empties and reloads it.
+- **History**: `list_runs` and `get_usage_stats` take the project. For the first, none means the runs made before projects were recorded; for the second, all projects. `runStore.setProject()` empties and reloads it.
 - **Markdown**: only through `renderMarkdown()` (`src/lib/markdown.ts`).
 - **Processes**: always start them with `process::run`, so cancelling and quitting stop everything they started.
 - **Claude sessions**: resumed by id, only when `shared_session` is on. Never use `--continue`.

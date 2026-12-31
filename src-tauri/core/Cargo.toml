@@ -5,7 +5,7 @@ description = "The engine of AgentFlow, without its window"
 license = "MIT"
 repository = "https://github.com/Mrjojono/agent-flow"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.94"
 publish = false
 
 [dependencies]
@@ -16,7 +16,7 @@ uuid = { version = "1", features = ["v4"] }
 # Without a keychain feature the library keeps secrets in memory and says nothing. Without
 # "crypto-rust" it sends them to the Linux keychain unencrypted, and says nothing either.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
-sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }
 tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt"] }
 chrono = { version = "0.4", features = ["serde"] }
 sha2 = "0.10"

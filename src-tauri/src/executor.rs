@@ -15,8 +15,13 @@ impl Events for Window {
     }
 }
 
+/// Why there is no engine.
+pub struct NoEngine(pub String);
+
 fn engine(app: &AppHandle) -> Result<State<'_, Engine>, String> {
-    app.try_state::<Engine>().ok_or_else(|| "Database not available".to_string())
+    app.try_state::<Engine>().ok_or_else(|| {
+        app.try_state::<NoEngine>().map_or_else(|| "Database not available".into(), |why| why.0.clone())
+    })
 }
 
 #[tauri::command]
@@ -68,37 +73,28 @@ pub async fn get_run_state(app: AppHandle) -> Result<Option<RunState>, String> {
 }
 
 #[tauri::command]
-pub async fn list_run_history(app: AppHandle, project_path: String, limit: Option<u32>) -> Result<Vec<db::RunRow>, String> {
-    db::list_runs(&engine(&app)?.pool, &project_path, limit.unwrap_or(50)).await
+pub async fn list_run_history(app: AppHandle, project_path: Option<String>, limit: Option<u32>) -> Result<Vec<db::RunRow>, String> {
+    db::list_runs(&engine(&app)?.pool, project_path.as_deref(), limit.unwrap_or(50)).await
 }
 
 #[tauri::command]
 pub async fn get_run_details(
     app: AppHandle,
     run_id: String,
-) -> Result<(db::RunRow, Vec<db::RunStepRow>), String> {
+) -> Result<(db::RunRow, Vec<db::RunStepRow>, Vec<db::ApprovalRow>), String> {
     let engine = engine(&app)?;
     let run = db::get_run(&engine.pool, &run_id).await?.ok_or("Run not found")?;
     let steps = db::get_run_steps(&engine.pool, &run_id).await?;
-    Ok((run, steps))
+    let approvals = db::get_approvals(&engine.pool, &run_id).await?;
+    Ok((run, steps, approvals))
 }
 
 #[tauri::command]
-pub async fn get_cost_summary(app: AppHandle) -> Result<db::CostSummary, String> {
-    db::get_cost_summary(&engine(&app)?.pool).await
+pub async fn get_usage_stats(app: AppHandle, project_path: Option<String>) -> Result<db::UsageStats, String> {
+    db::get_usage_stats(&engine(&app)?.pool, project_path.as_deref()).await
 }
 
 #[tauri::command]
-pub async fn get_usage_stats(app: AppHandle) -> Result<db::UsageStats, String> {
-    db::get_usage_stats(&engine(&app)?.pool).await
-}
-
-#[tauri::command]
-pub async fn estimate_run(app: AppHandle, pipeline: Pipeline) -> Result<RunEstimate, String> {
-    estimate(&engine(&app)?.pool, &pipeline).await
-}
-
-#[tauri::command]
-pub async fn get_avg_ai_cost(app: AppHandle) -> Result<Option<f64>, String> {
-    db::get_avg_ai_step_cost(&engine(&app)?.pool).await
+pub async fn estimate_run(app: AppHandle, pipeline: Pipeline, project_path: String) -> Result<RunEstimate, String> {
+    estimate(&engine(&app)?.pool, &pipeline, &project_path).await
 }

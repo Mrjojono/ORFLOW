@@ -1,17 +1,9 @@
+use crate::migrations;
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use sqlx::{Row, SqlitePool};
-use std::str::FromStr;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
-use std::sync::OnceLock;
-
-static USAGE_STATS_CACHE: OnceLock<Mutex<Option<(Instant, UsageStats)>>> = OnceLock::new();
-
-fn usage_cache() -> &'static Mutex<Option<(Instant, UsageStats)>> {
-    USAGE_STATS_CACHE.get_or_init(|| Mutex::new(None))
-}
+use sqlx::sqlite::{SqliteJournalMode, SqliteSynchronous};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunRow {
@@ -25,7 +17,6 @@ pub struct RunRow {
     pub failed_node_id: Option<String>,
     /// Name of that step.
     pub failed_step: Option<String>,
-    pub pipeline_hash: Option<String>,
 }
 
 /// What a run was started with.
@@ -36,7 +27,7 @@ pub struct NewRun<'a> {
     pub inputs: Option<String>,
     pub resumed_from: Option<&'a str>,
     pub pipeline_hash: &'a str,
-    pub pipeline_json: Option<String>,
+    pub pipeline_json: &'a str,
     pub project_path: &'a str,
 }
 
@@ -65,12 +56,6 @@ pub struct RunStepRow {
     pub instructions_hash: Option<String>,
     /// Unique place of the step in the run, loop iterations and sub-pipelines included.
     pub step_key: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CostSummary {
-    pub total_cost_usd: f64,
-    pub runs: Vec<RunCost>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,159 +100,89 @@ pub struct PipelineCostEntry {
     pub avg_duration_secs: Option<f64>,
 }
 
-/// Open the database of the app, created if needed.
-pub async fn open(data_dir: &std::path::Path) -> Result<SqlitePool, String> {
-    std::fs::create_dir_all(data_dir)
-        .map_err(|e| format!("Failed to create data dir: {}", e))?;
-
-    let db_path = data_dir.join("agentflow.db");
-    let opts = SqliteConnectOptions::from_str(&format!("sqlite:{}?mode=rwc", db_path.display()))
-        .map_err(|e| format!("Invalid DB path: {}", e))?
-        .create_if_missing(true);
-
+/// Open the database of the app, created if needed and brought up to date.
+pub async fn open(data_dir: &Path) -> Result<SqlitePool, String> {
+    std::fs::create_dir_all(data_dir).map_err(|e| format!("Failed to create data dir: {}", e))?;
+    let opts = SqliteConnectOptions::new()
+        .filename(data_dir.join("agentflow.db"))
+        .create_if_missing(true)
+        // Reading goes on while something is written
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal);
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
         .connect_with(opts)
         .await
         .map_err(|e| format!("Failed to connect to DB: {}", e))?;
 
-    run_migrations(&pool).await?;
+    migrations::run(&pool, data_dir).await?;
     let interrupted = mark_interrupted_runs(&pool).await?;
     if interrupted > 0 {
         log::warn!("{} run(s) were interrupted when the app last stopped", interrupted);
     }
-
-    // Enable WAL mode for concurrent reads during writes
-    sqlx::query("PRAGMA journal_mode=WAL")
-        .execute(&pool)
-        .await
-        .map_err(|e| format!("Failed to enable WAL mode: {}", e))?;
-    sqlx::query("PRAGMA synchronous=NORMAL")
-        .execute(&pool)
-        .await
-        .map_err(|e| format!("Failed to set synchronous mode: {}", e))?;
-
     Ok(pool)
-}
-
-pub(crate) async fn run_migrations(pool: &SqlitePool) -> Result<(), String> {
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS runs (
-            id TEXT PRIMARY KEY,
-            pipeline_name TEXT NOT NULL,
-            started_at TEXT NOT NULL,
-            finished_at TEXT,
-            status TEXT NOT NULL DEFAULT 'running',
-            trigger_input TEXT,
-            resumed_from TEXT,
-            failed_node_id TEXT,
-            pipeline_hash TEXT
-        )",
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| format!("Migration failed (runs): {}", e))?;
-
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS run_steps (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            run_id TEXT NOT NULL,
-            node_id TEXT NOT NULL,
-            node_name TEXT,
-            started_at TEXT,
-            finished_at TEXT,
-            status TEXT NOT NULL DEFAULT 'pending',
-            exit_code INTEGER,
-            log_output TEXT,
-            attempt INTEGER DEFAULT 1,
-            cost_usd REAL,
-            model TEXT,
-            approval_state TEXT,
-            instructions_hash TEXT,
-            FOREIGN KEY (run_id) REFERENCES runs(id)
-        )",
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| format!("Migration failed (run_steps): {}", e))?;
-
-    // Performance indexes
-    sqlx::query("CREATE INDEX IF NOT EXISTS idx_run_steps_run_id ON run_steps(run_id)")
-        .execute(pool)
-        .await
-        .map_err(|e| format!("Migration failed (idx_run_steps_run_id): {}", e))?;
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS idx_run_steps_cache ON run_steps(instructions_hash, status)",
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| format!("Migration failed (idx_run_steps_cache): {}", e))?;
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS idx_run_steps_cost ON run_steps(cost_usd) WHERE cost_usd IS NOT NULL AND cost_usd > 0",
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| format!("Migration failed (idx_run_steps_cost): {}", e))?;
-    sqlx::query("CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs(started_at DESC)")
-        .execute(pool)
-        .await
-        .map_err(|e| format!("Migration failed (idx_runs_started_at): {}", e))?;
-    sqlx::query("CREATE INDEX IF NOT EXISTS idx_runs_pipeline_name ON runs(pipeline_name)")
-        .execute(pool)
-        .await
-        .map_err(|e| format!("Migration failed (idx_runs_pipeline_name): {}", e))?;
-    sqlx::query("CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status)")
-        .execute(pool)
-        .await
-        .map_err(|e| format!("Migration failed (idx_runs_status): {}", e))?;
-
-    // Add loop iteration columns (safe to run on existing DBs)
-    let _ = sqlx::query("ALTER TABLE run_steps ADD COLUMN iteration_index INTEGER")
-        .execute(pool)
-        .await;
-    let _ = sqlx::query("ALTER TABLE run_steps ADD COLUMN loop_parent_id TEXT")
-        .execute(pool)
-        .await;
-    // What a resumed run needs: which step exactly, which pipeline, which project
-    for column in ["run_steps ADD COLUMN step_key", "runs ADD COLUMN pipeline_json", "runs ADD COLUMN project_path"] {
-        let _ = sqlx::query(&format!("ALTER TABLE {} TEXT", column)).execute(pool).await;
-    }
-
-    Ok(())
 }
 
 // --- Run persistence ---
 
 pub async fn insert_run(pool: &SqlitePool, run: &NewRun<'_>) -> Result<(), String> {
+    record_run(pool, run).await.map_err(|e| format!("insert_run failed: {}", e))
+}
+
+async fn record_run(pool: &SqlitePool, run: &NewRun<'_>) -> Result<(), sqlx::Error> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut all = pool.begin().await?;
+    if !run.project_path.is_empty() {
+        sqlx::query("INSERT OR IGNORE INTO projects (path, created_at) VALUES (?, ?)")
+            .bind(run.project_path)
+            .bind(&now)
+            .execute(&mut *all)
+            .await?;
+    }
+    if !run.pipeline_json.is_empty() {
+        sqlx::query("INSERT OR IGNORE INTO workflow_snapshots (hash, content_json) VALUES (?, ?)")
+            .bind(run.pipeline_hash)
+            .bind(run.pipeline_json)
+            .execute(&mut *all)
+            .await?;
+    }
     sqlx::query(
-        "INSERT INTO runs (id, pipeline_name, started_at, status, trigger_input, resumed_from, pipeline_hash, pipeline_json, project_path)
-         VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)",
+        "INSERT INTO runs (id, pipeline_name, started_at, status, trigger_input, resumed_from, snapshot_hash, project_id)
+         VALUES (?, ?, ?, 'running', ?, ?, ?, (SELECT id FROM projects WHERE path = ?))",
     )
     .bind(run.id)
     .bind(run.pipeline_name)
-    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(&now)
     .bind(&run.inputs)
     .bind(run.resumed_from)
-    .bind(run.pipeline_hash)
-    .bind(&run.pipeline_json)
+    .bind((!run.pipeline_json.is_empty()).then_some(run.pipeline_hash))
     .bind(run.project_path)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("insert_run failed: {}", e))?;
-    Ok(())
+    .execute(&mut *all)
+    .await?;
+    all.commit().await
 }
 
 pub async fn get_run_source(pool: &SqlitePool, run_id: &str) -> Result<Option<RunSource>, String> {
-    let row = sqlx::query("SELECT pipeline_json, project_path, trigger_input FROM runs WHERE id = ?")
-        .bind(run_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| format!("get_run_source failed: {}", e))?;
+    let row = sqlx::query(
+        "SELECT s.content_json, p.path, r.trigger_input FROM runs r
+         LEFT JOIN workflow_snapshots s ON s.hash = r.snapshot_hash
+         LEFT JOIN projects p ON p.id = r.project_id WHERE r.id = ?",
+    )
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("get_run_source failed: {}", e))?;
     Ok(row.map(|r| RunSource {
-        pipeline_json: r.get("pipeline_json"),
-        project_path: r.get("project_path"),
+        pipeline_json: r.get("content_json"),
+        project_path: r.get("path"),
         inputs: r.get("trigger_input"),
     }))
+}
+
+/// No run ever has the number 0: a project that never ran anything has an empty history.
+async fn project_id(pool: &SqlitePool, path: &str) -> Result<i64, String> {
+    let id = sqlx::query_scalar("SELECT id FROM projects WHERE path = ?").bind(path).fetch_optional(pool).await;
+    Ok(id.map_err(|e| format!("project_id failed: {}", e))?.unwrap_or(0))
 }
 
 /// A run cannot outlive the app: at startup, one still "running" was cut short.
@@ -300,7 +215,7 @@ pub async fn update_run_status(
     Ok(())
 }
 
-const RUN_COLUMNS: &str = "id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id, pipeline_hash,
+const RUN_COLUMNS: &str = "id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id,
     (SELECT node_name FROM run_steps WHERE run_id = runs.id AND node_id = runs.failed_node_id LIMIT 1) AS failed_step";
 
 fn run_row(r: &sqlx::sqlite::SqliteRow) -> RunRow {
@@ -314,23 +229,23 @@ fn run_row(r: &sqlx::sqlite::SqliteRow) -> RunRow {
         resumed_from: r.get("resumed_from"),
         failed_node_id: r.get("failed_node_id"),
         failed_step: r.get("failed_step"),
-        pipeline_hash: r.get("pipeline_hash"),
     }
 }
 
-/// The latest runs of a project. Those made before projects were recorded belong to all.
-pub async fn list_runs(pool: &SqlitePool, project_path: &str, limit: u32) -> Result<Vec<RunRow>, String> {
-    let query = format!(
-        "SELECT {} FROM runs WHERE project_path = ? OR project_path IS NULL ORDER BY started_at DESC LIMIT ?",
-        RUN_COLUMNS
-    );
-    let rows = sqlx::query(&query).bind(project_path).bind(limit).fetch_all(pool).await;
+/// The latest runs of a project. `None`: those made before projects were recorded.
+pub async fn list_runs(pool: &SqlitePool, project_path: Option<&str>, limit: u32) -> Result<Vec<RunRow>, String> {
+    let project = match project_path {
+        Some(path) => Some(project_id(pool, path).await?),
+        None => None,
+    };
+    let query = format!("SELECT {} FROM runs WHERE project_id IS ? ORDER BY started_at DESC LIMIT ?", RUN_COLUMNS);
+    let rows = sqlx::query(AssertSqlSafe(query)).bind(project).bind(limit).fetch_all(pool).await;
     Ok(rows.map_err(|e| format!("list_runs failed: {}", e))?.iter().map(run_row).collect())
 }
 
 pub async fn get_run(pool: &SqlitePool, run_id: &str) -> Result<Option<RunRow>, String> {
     let query = format!("SELECT {} FROM runs WHERE id = ?", RUN_COLUMNS);
-    let row = sqlx::query(&query).bind(run_id).fetch_optional(pool).await;
+    let row = sqlx::query(AssertSqlSafe(query)).bind(run_id).fetch_optional(pool).await;
     Ok(row.map_err(|e| format!("get_run failed: {}", e))?.as_ref().map(run_row))
 }
 
@@ -417,6 +332,64 @@ pub async fn get_run_steps(pool: &SqlitePool, run_id: &str) -> Result<Vec<RunSte
         .collect())
 }
 
+// --- Questions ---
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApprovalRow {
+    pub node_name: String,
+    pub reason: Option<String>,
+    pub command: Option<String>,
+    pub requested_at: String,
+    pub decided_at: Option<String>,
+    /// `approved`, `rejected`, `no answer`. None: the run stopped before an answer.
+    pub decision: Option<String>,
+}
+
+/// A question is asked. Returns its number, for `close_approval`.
+pub async fn open_approval(
+    pool: &SqlitePool,
+    run_id: &str,
+    node: (&str, &str),
+    reason: Option<&str>,
+    command: Option<&str>,
+) -> Result<i64, String> {
+    sqlx::query("INSERT INTO approvals (run_id, node_id, node_name, reason, command, requested_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(run_id)
+        .bind(node.0)
+        .bind(node.1)
+        .bind(reason)
+        .bind(command)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(pool)
+        .await
+        .map(|done| done.last_insert_rowid())
+        .map_err(|e| format!("open_approval failed: {}", e))
+}
+
+pub async fn close_approval(pool: &SqlitePool, id: i64, decision: &str) -> Result<(), String> {
+    sqlx::query("UPDATE approvals SET decided_at = ?, decision = ? WHERE id = ?")
+        .bind(chrono::Utc::now().to_rfc3339())
+        .bind(decision)
+        .bind(id)
+        .execute(pool)
+        .await
+        .map(drop)
+        .map_err(|e| format!("close_approval failed: {}", e))
+}
+
+pub async fn get_approvals(pool: &SqlitePool, run_id: &str) -> Result<Vec<ApprovalRow>, String> {
+    let rows = sqlx::query("SELECT * FROM approvals WHERE run_id = ? ORDER BY id").bind(run_id).fetch_all(pool).await;
+    let row = |r: &sqlx::sqlite::SqliteRow| ApprovalRow {
+        node_name: r.get("node_name"),
+        reason: r.get("reason"),
+        command: r.get("command"),
+        requested_at: r.get("requested_at"),
+        decided_at: r.get("decided_at"),
+        decision: r.get("decision"),
+    };
+    Ok(rows.map_err(|e| format!("get_approvals failed: {}", e))?.iter().map(row).collect())
+}
+
 // --- Duration helper ---
 
 fn compute_duration_secs(started_at: &str, finished_at: Option<&str>) -> Option<f64> {
@@ -439,70 +412,23 @@ pub async fn get_run_cost(pool: &SqlitePool, run_id: &str) -> Result<f64, String
     Ok(row.get::<f64, _>("total"))
 }
 
-pub async fn get_cost_summary(pool: &SqlitePool) -> Result<CostSummary, String> {
-    let total_row = sqlx::query("SELECT COALESCE(SUM(cost_usd), 0.0) as total FROM run_steps")
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("get_cost_summary total failed: {}", e))?;
-    let total_cost_usd: f64 = total_row.get("total");
-
-    let run_rows = sqlx::query(
-        "SELECT r.id as run_id, r.pipeline_name, r.started_at, r.finished_at,
-                COALESCE(SUM(s.cost_usd), 0.0) as cost_usd
-         FROM runs r LEFT JOIN run_steps s ON r.id = s.run_id
-         GROUP BY r.id ORDER BY r.started_at DESC LIMIT 100",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("get_cost_summary runs failed: {}", e))?;
-
-    let runs = run_rows
-        .iter()
-        .map(|r| {
-            let started: String = r.get("started_at");
-            let finished: Option<String> = r.get("finished_at");
-            let duration_secs = compute_duration_secs(&started, finished.as_deref());
-            RunCost {
-                run_id: r.get("run_id"),
-                pipeline_name: r.get("pipeline_name"),
-                started_at: started,
-                cost_usd: r.get("cost_usd"),
-                duration_secs,
-            }
-        })
-        .collect();
-
-    Ok(CostSummary {
-        total_cost_usd,
-        runs,
-    })
-}
-
-pub fn invalidate_usage_stats_cache() {
-    if let Ok(mut guard) = usage_cache().lock() {
-        *guard = None;
-    }
-}
-
-pub async fn get_usage_stats(pool: &SqlitePool) -> Result<UsageStats, String> {
-    // Check cache first (30-second TTL)
-    if let Ok(guard) = usage_cache().lock() {
-        if let Some((cached_at, ref stats)) = *guard {
-            if cached_at.elapsed() < Duration::from_secs(30) {
-                return Ok(stats.clone());
-            }
-        }
-    }
-
-    // Consolidated scalar query: total cost, total runs, total AI steps, avg duration (4 queries → 1)
+/// What a project has cost. `None`: all of them.
+pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> Result<UsageStats, String> {
+    let project = match project_path {
+        Some(path) => Some(project_id(pool, path).await?),
+        None => None,
+    };
     let stats_row = sqlx::query(
-        "SELECT
-            (SELECT COALESCE(SUM(cost_usd), 0.0) FROM run_steps) as total_cost,
-            (SELECT COUNT(*) FROM runs) as total_runs,
-            (SELECT COUNT(*) FROM run_steps WHERE cost_usd IS NOT NULL AND cost_usd > 0) as total_ai_steps,
+        "WITH chosen AS (SELECT id, started_at, finished_at FROM runs WHERE ?1 IS NULL OR project_id = ?1),
+              costs AS (SELECT cost_usd FROM run_steps WHERE run_id IN (SELECT id FROM chosen))
+         SELECT
+            (SELECT COALESCE(SUM(cost_usd), 0.0) FROM costs) as total_cost,
+            (SELECT COUNT(*) FROM chosen) as total_runs,
+            (SELECT COUNT(*) FROM costs WHERE cost_usd > 0) as total_ai_steps,
             (SELECT AVG((julianday(finished_at) - julianday(started_at)) * 86400)
-             FROM runs WHERE finished_at IS NOT NULL) as avg_dur",
+             FROM chosen WHERE finished_at IS NOT NULL) as avg_dur",
     )
+    .bind(project)
     .fetch_one(pool)
     .await
     .map_err(|e| format!("get_usage_stats stats failed: {}", e))?;
@@ -523,13 +449,15 @@ pub async fn get_usage_stats(pool: &SqlitePool) -> Result<UsageStats, String> {
         0.0
     };
 
-    // 5. Runs list
+    // Runs list
     let run_rows = sqlx::query(
         "SELECT r.id as run_id, r.pipeline_name, r.started_at, r.finished_at,
                 COALESCE(SUM(s.cost_usd), 0.0) as cost_usd
          FROM runs r LEFT JOIN run_steps s ON r.id = s.run_id
+         WHERE ?1 IS NULL OR r.project_id = ?1
          GROUP BY r.id ORDER BY r.started_at DESC LIMIT 100",
     )
+    .bind(project)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("get_usage_stats runs failed: {}", e))?;
@@ -550,14 +478,15 @@ pub async fn get_usage_stats(pool: &SqlitePool) -> Result<UsageStats, String> {
         })
         .collect();
 
-    // 6. Top nodes (top 10 most expensive single executions)
+    // Top nodes (top 10 most expensive single executions)
     let node_rows = sqlx::query(
         "SELECT s.node_name, s.node_id, s.run_id, r.pipeline_name, s.cost_usd,
                 s.started_at, s.finished_at
          FROM run_steps s JOIN runs r ON s.run_id = r.id
-         WHERE s.cost_usd IS NOT NULL AND s.cost_usd > 0
+         WHERE s.cost_usd > 0 AND (?1 IS NULL OR r.project_id = ?1)
          ORDER BY s.cost_usd DESC LIMIT 10",
     )
+    .bind(project)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("get_usage_stats top nodes failed: {}", e))?;
@@ -581,7 +510,7 @@ pub async fn get_usage_stats(pool: &SqlitePool) -> Result<UsageStats, String> {
         })
         .collect();
 
-    // 7. Top pipelines (most expensive by total spend)
+    // Top pipelines (most expensive by total spend)
     let pipeline_rows = sqlx::query(
         "SELECT r.pipeline_name,
                 COALESCE(SUM(s.cost_usd), 0.0) as total_cost_usd,
@@ -590,10 +519,12 @@ pub async fn get_usage_stats(pool: &SqlitePool) -> Result<UsageStats, String> {
                     THEN (julianday(r.finished_at) - julianday(r.started_at)) * 86400
                     ELSE NULL END) as avg_dur
          FROM runs r LEFT JOIN run_steps s ON r.id = s.run_id
+         WHERE ?1 IS NULL OR r.project_id = ?1
          GROUP BY r.pipeline_name
          HAVING total_cost_usd > 0
          ORDER BY total_cost_usd DESC LIMIT 10",
     )
+    .bind(project)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("get_usage_stats top pipelines failed: {}", e))?;
@@ -617,7 +548,7 @@ pub async fn get_usage_stats(pool: &SqlitePool) -> Result<UsageStats, String> {
         })
         .collect();
 
-    let stats = UsageStats {
+    Ok(UsageStats {
         total_cost_usd,
         total_runs,
         total_ai_steps,
@@ -627,14 +558,7 @@ pub async fn get_usage_stats(pool: &SqlitePool) -> Result<UsageStats, String> {
         runs,
         top_nodes,
         top_pipelines,
-    };
-
-    // Cache the result
-    if let Ok(mut guard) = usage_cache().lock() {
-        *guard = Some((Instant::now(), stats.clone()));
-    }
-
-    Ok(stats)
+    })
 }
 
 /// Output of the latest successful step that was given exactly the same thing to do.
@@ -650,12 +574,15 @@ pub async fn find_cached_step(pool: &SqlitePool, hash: &str) -> Result<Option<St
     .map_err(|e| format!("find_cached_step failed: {}", e))
 }
 
-pub async fn get_avg_ai_step_cost(pool: &SqlitePool) -> Result<Option<f64>, String> {
+/// What an AI step costs on average in this project or, if it never ran any, in all of them.
+pub async fn get_avg_ai_step_cost(pool: &SqlitePool, project_path: &str) -> Result<Option<f64>, String> {
     let row = sqlx::query(
-        "SELECT AVG(cost_usd) as avg_cost FROM run_steps WHERE cost_usd IS NOT NULL AND cost_usd > 0",
+        "SELECT AVG(s.cost_usd) FILTER (WHERE r.project_id = ?) as here, AVG(s.cost_usd) as anywhere
+         FROM run_steps s JOIN runs r ON r.id = s.run_id WHERE s.cost_usd > 0",
     )
+    .bind(project_id(pool, project_path).await?)
     .fetch_one(pool)
     .await
     .map_err(|e| format!("get_avg_ai_step_cost failed: {}", e))?;
-    Ok(row.get::<Option<f64>, _>("avg_cost"))
+    Ok(row.get::<Option<f64>, _>("here").or(row.get("anywhere")))
 }

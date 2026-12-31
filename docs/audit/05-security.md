@@ -87,6 +87,8 @@ Le bouton prépare une issue sur `github.com/anthropics/agent-flow` avec jusqu'�
 
 **Mise à jour (sprint 0) :** les alertes npm sont corrigées (0 restante). L'analyse Rust, faite ensuite, a trouvé 16 alertes ; 14 sont corrigées. Les deux autres sont acceptées et justifiées dans `src-tauri/.cargo/audit.toml` : `rsa`, non compilée, et la version de SQLite, qui demande une version majeure de `sqlx` (tâche 6.1.5).
 
+**Mise à jour (sprint 6) :** `sqlx` 0.9 et SQLite à jour ; ces deux exceptions ont disparu.
+
 ### Autres points
 - Les instructions sont passées en argument ; un texte commençant par `-` pourrait être lu comme une option (moyenne) [Hypothèse].
 - Le module `shell:default` de Tauri est autorisé sans être utilisé côté interface [Lu] : à retirer.

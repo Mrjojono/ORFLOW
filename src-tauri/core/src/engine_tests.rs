@@ -54,7 +54,7 @@ async fn env(name: &str) -> Env {
     let dir = temp_dir(name);
     let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1)
         .connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display())).await.unwrap();
-    crate::db::run_migrations(&pool).await.unwrap();
+    crate::migrations::run(&pool, &dir).await.unwrap();
     allow(&dir, crate::policy::Policy::default());
     Env { dir, pool, run: Arc::new(Mutex::new(None)) }
 }
@@ -600,9 +600,9 @@ async fn the_history_of_a_project_is_its_own() {
     let failing = pipe(vec![node("a", "shell", "true"), node("b", "shell", "false")], vec![edge("a", "b", None)]);
     assert_eq!(run(&e, &failing).await, "failed");
     crate::db::update_run_status(&e.pool, "r1", "failed", Some("b")).await.unwrap();
-    let runs = crate::db::list_runs(&e.pool, &e.dir.to_string_lossy(), 50).await.unwrap();
+    let runs = crate::db::list_runs(&e.pool, e.dir.to_str(), 50).await.unwrap();
     assert_eq!((runs.len(), runs[0].failed_step.as_deref()), (1, Some(failing.nodes[1].name.as_str())));
-    assert!(crate::db::list_runs(&e.pool, &other.dir.to_string_lossy(), 50).await.unwrap().is_empty());
+    assert!(crate::db::list_runs(&e.pool, other.dir.to_str(), 50).await.unwrap().is_empty());
 }
 
 // --- Security ---
@@ -624,9 +624,47 @@ async fn usage_statistics_can_be_read_after_a_run() {
     let cli = fake_cli(&e, r#"echo '{"type":"result","result":"ok","total_cost_usd":0.25,"session_id":"s"}'"#);
     let p = pipe(vec![node("a", "ai-task", "hello"), node("b", "shell", "echo hi")], vec![edge("a", "b", None)]);
     assert_eq!(go(&e, "r1", &p, &cli, None).await, "success");
-    crate::db::invalidate_usage_stats_cache();
-    let stats = crate::db::get_usage_stats(&e.pool).await.unwrap();
-    assert_eq!((stats.total_ai_steps, stats.total_cost_usd), (1, 0.25));
+    for project in [None, e.dir.to_str()] {
+        let stats = crate::db::get_usage_stats(&e.pool, project).await.unwrap();
+        assert_eq!((stats.total_runs, stats.total_ai_steps, stats.total_cost_usd), (1, 1, 0.25));
+        assert_eq!((stats.runs.len(), stats.top_nodes.len(), stats.top_pipelines.len()), (1, 1, 1));
+    }
+    let other = crate::db::get_usage_stats(&e.pool, Some("/other")).await.unwrap();
+    assert_eq!((other.total_runs, other.total_cost_usd), (0, 0.0));
+    assert!(other.runs.is_empty() && other.top_nodes.is_empty() && other.top_pipelines.is_empty());
+}
+
+#[tokio::test]
+async fn two_projects_share_neither_results_nor_costs() {
+    let (a, mut b) = (env("cache-a").await, env("cache-b").await);
+    // One database for both, as in the app
+    b.pool = a.pool.clone();
+    let mut p = pipe(vec![node("a", "ai-task", "hello")], vec![]);
+    p.nodes[0].cache = true;
+    let count = r#"echo x >> calls; echo '{"type":"result","result":"ok","total_cost_usd":0.25}'"#;
+    let cheap = r#"echo x >> calls; echo '{"type":"result","result":"ok","total_cost_usd":0.05}'"#;
+    let (cli_a, cli_b) = (fake_cli(&a, count), fake_cli(&b, cheap));
+    go(&a, "a1", &p, &cli_a, None).await;
+    go(&a, "a2", &p, &cli_a, None).await;
+    go(&b, "b1", &p, &cli_b, None).await;
+    assert_eq!((read(&a, "calls"), read(&b, "calls")), ("x\n".into(), "x\n".into()));
+    for (project, average) in [(a.dir.to_str().unwrap(), 0.25), (b.dir.to_str().unwrap(), 0.05), ("/new", 0.15)] {
+        let found = crate::db::get_avg_ai_step_cost(&a.pool, project).await.unwrap().unwrap();
+        assert!((found - average).abs() < 1e-9, "{project}: {found}");
+    }
+}
+
+#[tokio::test]
+async fn every_question_is_recorded_with_its_answer() {
+    let e = env("questions").await;
+    allow(&e.dir, rules("echo", crate::policy::Action::Ask));
+    let p = pipe(vec![node("gate", "approval-gate", ""), node("risky", "shell", "echo hi")], vec![edge("gate", "risky", None)]);
+    answer_all(&e, true);
+    assert_eq!(within(10, run(&e, &p)).await, "success");
+    let asked = crate::db::get_approvals(&e.pool, "r1").await.unwrap();
+    let seen: Vec<_> = asked.iter().map(|a| (a.node_name.as_str(), a.command.as_deref(), a.decision.as_deref())).collect();
+    assert_eq!(seen, [("gate", None, Some("approved")), ("risky", Some("echo hi"), Some("approved"))]);
+    assert!(asked.iter().all(|a| a.decided_at.is_some()));
 }
 
 /// Answers every question with `yes`, and returns the ids of those that were asked.

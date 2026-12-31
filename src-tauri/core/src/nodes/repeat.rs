@@ -89,7 +89,7 @@ async fn log_estimate(step: &Step, items: usize) {
     if ai_children == 0 || items == 0 {
         return;
     }
-    let Ok(Some(average)) = db::get_avg_ai_step_cost(&step.run.pool).await else { return };
+    let Ok(Some(average)) = db::get_avg_ai_step_cost(&step.run.pool, step.project_path()).await else { return };
     let estimate = average * (items * ai_children) as f64;
     step.log(format!(
         "Estimated loop cost: ${:.2} ({} items x {} AI children x ${:.4} avg/step)",

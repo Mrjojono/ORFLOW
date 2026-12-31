@@ -21,6 +21,9 @@ const CHANGES: &[Change] = &[
     Change { question: about_links, apply: convert_links },
     // 2: scripts read their data from the environment. It used to be pasted in their text.
     Change { question: about_scripts, apply: convert_scripts },
+    // 3: a step calls another pipeline by its identity. A name still works, and becomes an
+    // identity when the pipeline is saved, see `pipelines::save_pipeline`.
+    Change { question: |_| None, apply: |_, _| true },
 ];
 
 /// The format of the files this version writes.

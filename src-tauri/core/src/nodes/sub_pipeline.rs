@@ -4,7 +4,7 @@ use super::{Boxed, Field, Input, Manifest, NodeKind, Role};
 use crate::engine::NodeStatus;
 use crate::formats;
 use crate::graph;
-use crate::pipelines::{load_pipeline_by_name, PipelineNode};
+use crate::pipelines::{check_called, load_called, PipelineNode};
 use crate::process::Outcome;
 use crate::runner::{run_graph, Context, Done, Scope};
 use crate::step::Step;
@@ -21,8 +21,8 @@ impl NodeKind for SubPipeline {
         &self.0
     }
 
-    fn check(&self, node: &PipelineNode, _: &str) -> Result<(), String> {
-        chosen(node).map(drop).ok_or_else(|| "no pipeline selected".into())
+    fn check(&self, node: &PipelineNode, project_path: &str) -> Result<(), String> {
+        check_called(project_path, chosen(node).ok_or("no pipeline selected")?)
     }
 
     fn run<'a>(&'a self, step: &'a Step) -> Boxed<'a, Outcome> {
@@ -57,7 +57,7 @@ impl NodeKind for SubPipeline {
 fn open(step: &Step) -> Result<Arc<Scope>, String> {
     let (scope, node) = (&step.scope, &step.node);
     let name = chosen(node).ok_or_else(|| format!("No pipeline selected for sub-pipeline node '{}'", node.name))?;
-    let pipeline = load_pipeline_by_name(step.project_path(), name)?;
+    let pipeline = load_called(step.project_path(), name)?;
     formats::check(&pipeline)?;
     if formats::upgrade(pipeline.clone(), None).question.is_some() {
         let note = format!("'{}' was made with an older version: open it once to check it", pipeline.name);

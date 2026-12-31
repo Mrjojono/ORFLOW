@@ -55,9 +55,18 @@ function MemoryDetails({ run }: { run: RunState }) {
   );
 }
 
-export default memo(function RunHistory() {
-  const runHistory = useRunStore((s) => s.runHistory);
-  const persistedHistory = useRunStore((s) => s.persistedHistory);
+interface Props {
+  /** As recorded, the latest first. */
+  rows: RunRow[];
+  /** Seen in this session. */
+  seen?: RunState[];
+  /** Runs that no longer have what is needed to go on. */
+  over?: boolean;
+}
+
+const NONE: RunState[] = [];
+
+export default memo(function RunHistory({ rows, seen = NONE, over = false }: Props) {
   const running = useRunStore((s) => s.running);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [pipelineFilter, setPipelineFilter] = useState("");
@@ -65,14 +74,14 @@ export default memo(function RunHistory() {
 
   // What this session knows of a run completes what was recorded. The latest may not be recorded yet.
   const allRuns = useMemo(() => {
-    const known = new Map(runHistory.map((run) => [run.run_id, run]));
-    const recorded: Entry[] = persistedHistory.map((row) => ({ id: row.id, name: row.pipeline_name, status: row.status, row, run: known.get(row.id) }));
-    const ids = new Set(persistedHistory.map((row) => row.id));
-    const latest: Entry[] = runHistory
+    const known = new Map(seen.map((run) => [run.run_id, run]));
+    const recorded: Entry[] = rows.map((row) => ({ id: row.id, name: row.pipeline_name, status: row.status, row, run: known.get(row.id) }));
+    const ids = new Set(rows.map((row) => row.id));
+    const latest: Entry[] = seen
       .filter((run) => !ids.has(run.run_id))
       .map((run) => ({ id: run.run_id, name: run.pipeline_name, status: run.status, run }));
     return [...latest, ...recorded];
-  }, [runHistory, persistedHistory]);
+  }, [rows, seen]);
 
   // Apply filters — precompute date thresholds once instead of per-row
   const filteredRuns = useMemo(() => {
@@ -104,12 +113,13 @@ export default memo(function RunHistory() {
   const handleExportRun = async (runId: string) => {
     try {
       const { getRunDetails } = await import("../../lib/tauri");
-      const [run, steps] = await getRunDetails(runId);
+      const [run, steps, approvals] = await getRunDetails(runId);
       const { generateRunReport } = await import("../../lib/exportReport");
       // Build a minimal RunState from persisted data
-      const nodeResults: Record<string, { status: string; exit_code?: number | null; output: string; started_at?: string | null; finished_at?: string | null; attempt: number; cost_usd?: number | null }> = {};
+      const nodeResults: Record<string, { node_name: string; status: string; exit_code?: number | null; output: string; started_at?: string | null; finished_at?: string | null; attempt: number; cost_usd?: number | null }> = {};
       for (const step of steps) {
         nodeResults[step.node_id] = {
+          node_name: step.node_name ?? step.node_id,
           status: step.status,
           exit_code: step.exit_code,
           output: "",
@@ -119,10 +129,12 @@ export default memo(function RunHistory() {
           cost_usd: step.cost_usd,
         };
       }
+      const cost = steps.reduce((sum, step) => sum + (step.cost_usd ?? 0), 0);
       const report = generateRunReport(
-        { run_id: run.id, pipeline_name: run.pipeline_name, status: run.status, node_results: nodeResults as never, current_node: null, total_cost_usd: 0 },
+        { run_id: run.id, pipeline_name: run.pipeline_name, status: run.status, node_results: nodeResults as never, current_node: null, total_cost_usd: cost },
         {},
         null,
+        approvals,
       );
       await navigator.clipboard.writeText(report);
       addToast("Run report copied to clipboard", "info");
@@ -182,7 +194,7 @@ export default memo(function RunHistory() {
               {row?.failed_step && <span className="min-w-0 truncate">stopped at “{row.failed_step}”</span>}
               <span className="min-w-0 truncate font-mono" title={id}>{id}</span>
               <span className="ml-auto flex shrink-0 gap-1">
-                {canResume(status) && !running && <Button size="xs" onClick={() => void resume(id)}>Resume</Button>}
+                {canResume(status) && !running && !over && <Button size="xs" onClick={() => void resume(id)}>Resume</Button>}
                 {row && <Button variant="ghost" size="xs" onClick={() => handleExportRun(id)}>Export</Button>}
               </span>
             </div>

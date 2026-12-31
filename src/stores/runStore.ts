@@ -115,7 +115,10 @@ interface RunStoreState {
   approvalRequests: ApprovalRequest[];
   approvalResponse: "approved" | "rejected" | null;
   runHistory: RunState[];
+  /** The latest runs of the project, as recorded. */
   persistedHistory: RunRow[];
+  /** Why it cannot be read. */
+  historyError: string | null;
   focusedNodeId: string | null;
   loopCostSnapshot: Record<string, number>;
 
@@ -154,6 +157,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   approvalResponse: null,
   runHistory: [],
   persistedHistory: [],
+  historyError: null,
 
   focusedNodeId: null,
   loopCostSnapshot: {},
@@ -298,9 +302,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     if (!project) return;
     try {
       const history = await api.listRunHistory(project, 50);
-      if (project === historyOf) set({ persistedHistory: history });
-    } catch {
-      // DB might not be ready yet
+      if (project === historyOf) set({ persistedHistory: history, historyError: null });
+    } catch (e) {
+      if (project === historyOf) set({ historyError: String(e) });
     }
   },
 }));

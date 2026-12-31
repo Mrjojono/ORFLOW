@@ -338,7 +338,7 @@ pub(crate) async fn run_graph(
             asked = true;
         }
         let handled = asked
-            || done.results.get(&id).map_or(true, |r| r.status != NodeStatus::Failed)
+            || done.results.get(&id).is_none_or(|r| r.status != NodeStatus::Failed)
             || plan.links.iter().any(|l| l.from == id && matches!(l.condition.as_deref(), Some("failure" | "always")));
         stopped = in_sequence && !handled;
     }

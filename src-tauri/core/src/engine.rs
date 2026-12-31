@@ -322,7 +322,7 @@ impl Engine {
                 inputs: serde_json::to_string(&inputs).ok(),
                 resumed_from,
                 pipeline_hash: &hash_pipeline(&pipeline),
-                pipeline_json: serde_json::to_string(&pipeline).ok(),
+                pipeline_json: &serde_json::to_string(&pipeline).map_err(|e| e.to_string())?,
                 project_path: &project_path,
             },
         )
@@ -418,7 +418,6 @@ async fn finish_run(run: &Run, status: String) {
     if let Err(e) = db::update_run_status(&run.pool, &run.id, &active.state.status, failed).await {
         log::error!("{}", e);
     }
-    db::invalidate_usage_stats_cache();
     show_run(&*run.events, &active.state);
 }
 
@@ -445,7 +444,7 @@ pub struct RunEstimate {
     pub max_cost_usd: Option<f64>,
 }
 
-pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline) -> Result<RunEstimate, String> {
+pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, project_path: &str) -> Result<RunEstimate, String> {
     // Build a map of loop-child node IDs to their estimated iteration count
     let mut loop_multipliers: HashMap<String, usize> = HashMap::new(); // child_id -> estimated iterations
     for node in &pipeline.nodes {
@@ -474,7 +473,7 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline) -> Result<RunE
     }
     let other_count = pipeline.nodes.len() - ai_count - shell_count;
 
-    let avg = db::get_avg_ai_step_cost(pool).await?;
+    let avg = db::get_avg_ai_step_cost(pool, project_path).await?;
 
     let (low, high) = if let Some(avg_cost) = avg {
         if effective_ai_count > 0 {
@@ -900,27 +899,6 @@ mod tests {
     }
 
     // --- validate_sub_pipeline_refs ---
-
-    #[test]
-    fn validate_sub_pipeline_refs_ok() {
-        let mut node = make_node("a", "Sub");
-        node.node_type = "sub-pipeline".into();
-        node.pipeline_ref = Some("other-pipeline".into());
-        let p = Pipeline {
-            id: None,
-            format: 1,
-            name: "test".into(),
-            description: "".into(),
-            version: "1.0".into(),
-            variables: HashMap::new(),
-            nodes: vec![node],
-            edges: vec![],
-            shared_session: true,
-            default_model: None,
-            max_cost_usd: None,
-        };
-        assert!(nodes::check(&p, "").is_ok());
-    }
 
     #[test]
     fn validate_sub_pipeline_refs_missing() {
