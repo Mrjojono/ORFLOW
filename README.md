@@ -33,20 +33,21 @@ Links say what happens next: on success (the default), on failure, or always. St
 - Follow the state, logs, duration and cost of each step live.
 - Answer approvals, several at once if needed.
 - Cancel at any time: everything the run started is stopped.
-- Resume a run that failed, was cancelled or was cut short. Finished steps are not run again.
+- Resume a run that failed, was cancelled or was cut short, even by a crash. Finished steps are not run again.
+- Run several workflows at once, in several projects. You choose how many; the others wait for their turn.
 - Set a budget: the run stops when it is exceeded.
 
 ![A run waiting for an approval before committing](docs/images/approval.png)
 
 ### Know what needs you
 
-The monitor shows what runs, the questions that wait for your answer, and the workflows that a problem stopped, with the step to look at. The settings of a step and the output of a run stay visible side by side, in panels you can resize. `Ctrl+K` finds a workflow, a page or an action.
+The monitor shows what runs in all your projects, the questions that wait for your answer, and the workflows that a problem stopped, with the step to look at. The settings of a step and the output of a run stay visible side by side, in panels you can resize. `Ctrl+K` finds a workflow, a page or an action.
 
-![The monitor: a question waiting, the current run, the latest ones](docs/images/monitor.png)
+![The monitor: a question waiting, two projects running at once](docs/images/monitor.png)
 
 ### Keep track of costs
 
-Each run is recorded on your machine, with its results and what it cost according to Claude Code. The history and the costs are those of the project that is open; costs can also be seen for all projects together.
+Each run is recorded on your machine, with its results and what it cost according to Claude Code. The history and the costs are those of the project that is open; costs can also be seen for all projects together. Any past run can be shown again on its canvas, with its logs. They stay on your disk until you choose, in the settings, to delete the old ones.
 
 ![Cost per workflow, per step and per run](docs/images/usage.png)
 
@@ -64,7 +65,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 3 | Security: secrets, permissions, commands | Done |
 | 4 | New interface, inspired by n8n | Done |
 | 5 | An engine that is easy to extend | Done |
-| 6 | Several projects and runs at once | In progress: history and costs by project are done |
+| 6 | Several projects and runs at once | Done |
 | 7 to 11 | New steps, agent monitor, project hub, integrations, release | Planned |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.

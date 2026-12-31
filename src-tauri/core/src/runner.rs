@@ -2,9 +2,10 @@
 
 use crate::db::{self, NewStep};
 use crate::engine::{
-    hash_instructions, parse_structured_outputs, ActiveRunHandle, Events, NodeResult, NodeStatus, RunStateDelta,
+    hash_instructions, parse_structured_outputs, ActiveRunHandle, NodeResult, NodeStatus, RunStateDelta,
 };
 use crate::graph::{self, Link, Plan};
+use crate::journal::Journal;
 use crate::nodes::{self, Manifest, NodeKind, Role};
 use crate::pipelines::{Pipeline, PipelineNode};
 use crate::process::{cancelled, Outcome};
@@ -24,7 +25,7 @@ const MAX_RETRIES_BY_LINK: u32 = 3;
 
 /// One run, from start to end.
 pub struct Run {
-    pub events: Arc<dyn Events>,
+    pub journal: Arc<Journal>,
     pub pool: SqlitePool,
     pub id: String,
     pub cli_path: String,
@@ -540,12 +541,12 @@ impl Run {
 
     pub(crate) fn log(&self, shown_id: &str, line: impl AsRef<str>) {
         let line = self.secrets.hide(line.as_ref());
-        self.events.send("node-log", serde_json::json!({ "run_id": self.id, "node_id": shown_id, "line": line }));
+        self.journal.send("node-log", serde_json::json!({ "run_id": self.id, "node_id": shown_id, "line": line }));
     }
 
     pub(crate) fn show_lines(&self, shown_id: &str, lines: Vec<String>) {
         if !lines.is_empty() {
-            self.events.send("node-log-batch", serde_json::json!({ "run_id": self.id, "node_id": shown_id, "lines": lines }));
+            self.journal.send("node-log-batch", serde_json::json!({ "run_id": self.id, "node_id": shown_id, "lines": lines }));
         }
     }
 
@@ -570,7 +571,7 @@ impl Run {
             total_cost_usd: Some(active.state.total_cost_usd),
             node_result: Some(result),
         };
-        self.events.send("run-update-delta", serde_json::json!(delta));
+        self.journal.send("run-update-delta", serde_json::json!(delta));
     }
 
     /// Returns the start time.
@@ -659,10 +660,10 @@ pub fn prior_steps(steps: Vec<db::RunStepRow>) -> HashMap<String, PriorStep> {
     let mut prior = HashMap::new();
     for step in steps {
         let (Some(key), Some(hash)) = (step.step_key, step.instructions_hash) else { continue };
-        if step.status == "Success" && !hash.is_empty() {
-            prior.insert(key, PriorStep { hash, output: step.log_output.unwrap_or_default() });
-        } else {
-            prior.remove(&key);
+        // Without its output, cleaned since, it must run again.
+        match step.log_output.filter(|_| step.status == "Success" && !hash.is_empty()) {
+            Some(output) => drop(prior.insert(key, PriorStep { hash, output })),
+            None => drop(prior.remove(&key)),
         }
     }
     prior

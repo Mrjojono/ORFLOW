@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Activity, CircleQuestionMark, FolderKanban, History, PanelLeftClose, PanelLeftOpen, Plug, Search, Settings, Workflow, type LucideIcon } from "lucide-react";
 import { useUIStore, type Page } from "../stores/uiStore";
 import { useRunStore } from "../stores/runStore";
+import { liveRuns } from "../lib/runs";
 import { cn } from "../lib/utils";
 import AboutModal from "./AboutModal";
 import { StatusIcon } from "./ui/status";
@@ -44,8 +45,8 @@ function Item({ icon: Icon, label, wide, current, onClick, children }: {
 
 /** What needs attention, wherever the user is. */
 function MonitorSign({ wide }: { wide: boolean }) {
-  const running = useRunStore((s) => s.running);
-  const waiting = useRunStore((s) => s.approvalRequests.length);
+  const count = useRunStore((s) => liveRuns(s.runs).filter((r) => r.state.status !== "queued").length);
+  const waiting = useRunStore((s) => liveRuns(s.runs).reduce((sum, r) => sum + r.questions.length, 0));
   const place = wide ? "" : "absolute top-0.5 right-0.5";
   if (waiting > 0) {
     return (
@@ -54,7 +55,13 @@ function MonitorSign({ wide }: { wide: boolean }) {
       </span>
     );
   }
-  return running ? <StatusIcon status="running" className={cn("size-3", place)} /> : null;
+  if (count === 0) return null;
+  return (
+    <span aria-label={`${count} running`} className={cn("flex items-center gap-1 text-2xs text-subtle tabular-nums", place)}>
+      {count > 1 && wide && count}
+      <StatusIcon status="running" className="size-3" />
+    </span>
+  );
 }
 
 export default function Sidebar() {

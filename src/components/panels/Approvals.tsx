@@ -4,9 +4,8 @@ import { addToast } from "../../lib/errorReporter";
 import type { ApprovalRequest } from "../../types/run";
 import { Button } from "../ui/button";
 
-/** The questions of the current run, each with its own answer. */
-export default function Approvals() {
-  const requests = useRunStore((s) => s.approvalRequests);
+/** Questions of a run, each with its own answer. `where`: which run it is, if several are shown. */
+export default function Approvals({ requests, where }: { requests: ApprovalRequest[]; where?: string }) {
   const respond = useRunStore((s) => s.respondToApproval);
   const answer = (request: ApprovalRequest, approved: boolean) => {
     respond(request, approved).catch((e) => addToast(String(e), "warning"));
@@ -19,6 +18,7 @@ export default function Approvals() {
             <ShieldQuestionMark className="mt-0.5 size-4 shrink-0 text-warning" />
             <span className="min-w-0 break-words">
               Approval required for: <strong className="font-semibold text-foreground">{request.name}</strong>
+              {where && <span className="block text-xs text-subtle">{where}</span>}
             </span>
           </div>
           {request.command && (

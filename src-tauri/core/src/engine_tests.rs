@@ -47,7 +47,7 @@ impl Events for Silent {
 struct Env { dir: PathBuf, pool: SqlitePool, run: ActiveRunHandle }
 impl Env {
     fn engine(&self) -> Engine {
-        Engine { pool: self.pool.clone(), events: Arc::new(Silent), active: self.run.clone() }
+        Engine::new(self.pool.clone(), Arc::new(Silent), Some(self.dir.join("runs")))
     }
 }
 async fn env(name: &str) -> Env {
@@ -75,9 +75,9 @@ async fn go_with(
     let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
     *e.run.lock().await = Some(ActiveRun {
         state: RunState { run_id: id.into(), pipeline_name: "main".into(), status: "running".into(),
-            node_results: HashMap::new(), current_node: None, total_cost_usd: 0.0 },
-        approvals: HashMap::new(), cancel_tx });
-    let run = Arc::new(Run { events: Arc::new(Silent), pool: e.pool.clone(), id: id.into(), cli_path: cli.into(),
+            pipeline_id: None, project_path: None, started_at: String::new(), node_results: HashMap::new(), current_node: None, total_cost_usd: 0.0 },
+        questions: HashMap::new(), cancel_tx });
+    let run = Arc::new(Run { journal: Arc::new(Journal::new(Arc::new(Silent), None)), pool: e.pool.clone(), id: id.into(), cli_path: cli.into(),
         project_path: e.dir.to_str().unwrap().into(), active: e.run.clone(), cancel, prior,
         secrets: secrets::Secrets::new(secrets.iter().map(|(k, v)| (k.to_string(), Ok(v.to_string()))).collect()),
         confirmed: Default::default() });
@@ -225,10 +225,10 @@ async fn each_approval_gets_its_own_answer() {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let mut slot = active.lock().await;
-        let approvals = &mut slot.as_mut().unwrap().approvals;
+        let approvals = &mut slot.as_mut().unwrap().questions;
         assert_eq!(approvals.len(), 2);
-        approvals.remove("g1").unwrap().send(true).unwrap();
-        approvals.remove("g2").unwrap().send(false).unwrap();
+        approvals.remove("g1").unwrap().answer.send(true).unwrap();
+        approvals.remove("g2").unwrap().answer.send(false).unwrap();
     });
     let p = pipe(vec![node("g1", "approval-gate", ""), node("g2", "approval-gate", "")], vec![]);
     within(3, run(&e, &p)).await;
@@ -576,13 +576,18 @@ async fn output_that_is_not_text_does_not_block_the_command() {
 async fn quitting_starts_nothing_more() {
     let e = env("quit").await;
     let engine = e.engine();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        engine.interrupt().await;
-    });
-    let p = pipe(vec![node("a", "shell", "sleep 20"), says("ko")], vec![edge("a", "ko", Some("failure"))]);
-    assert_eq!(within(4, run(&e, &p)).await, "interrupted");
-    assert_eq!(read(&e, "out"), "");
+    let p = pipe(vec![node("a", "shell", "touch began; sleep 20"), says("ko")], vec![edge("a", "ko", Some("failure"))]);
+    let id = launch(&engine, &e, &p).await;
+    let waiting = launch(&engine, &e, &p).await;
+    until(|| e.dir.join("began").exists()).await;
+    engine.interrupt().await;
+    ended(&engine, &id).await;
+    assert_eq!((state_of(&e, &id).await.as_str(), read(&e, "out").as_str()), ("interrupted", ""));
+    // Nothing took its place, and the next start knows what was waiting.
+    assert_eq!(state_of(&e, &waiting).await, "queued");
+    assert!(engine.start(request(&e, &p)).await.is_err());
+    e.engine().recover().await.unwrap();
+    assert_eq!(state_of(&e, &waiting).await, "interrupted");
 }
 
 #[tokio::test]
@@ -590,7 +595,7 @@ async fn a_run_cut_short_is_marked_as_interrupted() {
     let e = env("interrupted").await;
     let new = crate::db::NewRun { id: "old", ..Default::default() };
     crate::db::insert_run(&e.pool, &new).await.unwrap();
-    assert_eq!(crate::db::mark_interrupted_runs(&e.pool).await.unwrap(), 1);
+    assert_eq!(crate::db::mark_interrupted_runs(&e.pool).await.unwrap(), ["old"]);
     assert_eq!(crate::db::get_run(&e.pool, "old").await.unwrap().unwrap().status, "interrupted");
 }
 
@@ -675,9 +680,9 @@ fn answer_all(e: &Env, yes: bool) -> Arc<std::sync::Mutex<Vec<String>>> {
         loop {
             tokio::time::sleep(Duration::from_millis(5)).await;
             if let Some(active) = run.lock().await.as_mut() {
-                for (id, answer) in active.approvals.drain() {
+                for (id, question) in active.questions.drain() {
                     seen.lock().unwrap().push(id);
-                    let _ = answer.send(yes);
+                    let _ = question.answer.send(yes);
                 }
             }
         }
@@ -885,7 +890,7 @@ async fn an_approval_only_holds_back_its_own_branch() {
     let seen = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(700)).await;
         let seen = std::fs::read_to_string(out).unwrap_or_default();
-        active.lock().await.as_mut().unwrap().approvals.remove("gate").unwrap().send(true).unwrap();
+        active.lock().await.as_mut().unwrap().questions.remove("gate").unwrap().answer.send(true).unwrap();
         seen
     });
     let p = pipe(
@@ -1005,4 +1010,169 @@ fn a_pipeline_that_cannot_run_says_everything_that_is_missing() {
     for expected in ["\"x\": this version", "from-the-future", "\"y\": no pipeline", "\"z\": no duration"] {
         assert!(why.contains(expected), "{expected}: {why}");
     }
+}
+
+// --- Several runs at once ---
+
+fn request(e: &Env, p: &Pipeline) -> Request {
+    Request { pipeline: p.clone(), inputs: HashMap::new(), cli_path: "no-cli".into(), project_path: e.dir.to_string_lossy().into() }
+}
+async fn launch(engine: &Engine, e: &Env, p: &Pipeline) -> String {
+    engine.start(request(e, p)).await.unwrap()
+}
+async fn state_of(e: &Env, id: &str) -> String {
+    crate::db::get_run(&e.pool, id).await.unwrap().unwrap().status
+}
+async fn until(ready: impl Fn() -> bool) {
+    within(10, async {
+        while !ready() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+/// Waits until the run has left the line.
+async fn ended(engine: &Engine, id: &str) {
+    within(10, async {
+        while engine.active(id).await.is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+async fn statuses(engine: &Engine) -> Vec<String> {
+    engine.live().await.into_iter().map(|v| v.state.status).collect()
+}
+/// A pipeline that says it began, then waits for the file `go`.
+fn waits(id: &str) -> Pipeline {
+    let script = "echo $$ >> began; echo \"in $PWD\"; while [ ! -e go ]; do sleep 0.02; done; echo x >> ended";
+    Pipeline { id: Some(id.into()), name: id.into(), ..pipe(vec![node("a", "shell", script)], vec![]) }
+}
+
+#[tokio::test]
+async fn two_projects_run_at_once_without_mixing() {
+    let (a, mut b) = (env("both-a").await, env("both-b").await);
+    b.pool = a.pool.clone();
+    let engine = a.engine();
+    // The same pipeline, copied from one project to the other
+    let (ra, rb) = (launch(&engine, &a, &waits("p")).await, launch(&engine, &b, &waits("p")).await);
+    until(|| a.dir.join("began").exists() && b.dir.join("began").exists()).await;
+    std::fs::write(b.dir.join("go"), "").unwrap();
+    ended(&engine, &rb).await;
+    assert_eq!((state_of(&a, &ra).await, state_of(&a, &rb).await), ("running".into(), "success".into()));
+    engine.cancel(&ra).await.unwrap();
+    ended(&engine, &ra).await;
+    assert_eq!((state_of(&a, &ra).await.as_str(), read(&a, "ended")), ("cancelled", String::new()));
+    for (e, id) in [(&a, &ra), (&b, &rb)] {
+        let seen = engine.past(id).await.unwrap();
+        assert_eq!(seen.state.project_path.as_deref(), e.dir.to_str());
+        let place = format!("in {}", e.dir.canonicalize().unwrap().display());
+        assert!(seen.logs["a"].contains(&place), "{:?}", seen.logs);
+        assert_eq!(crate::db::list_runs(&a.pool, e.dir.to_str(), 50).await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn runs_wait_for_their_turn() {
+    let e = env("line").await;
+    let engine = e.engine();
+    engine.set_limit(2).await;
+    let first = launch(&engine, &e, &waits("p")).await;
+    let same = launch(&engine, &e, &waits("p")).await;
+    let other = launch(&engine, &e, &waits("q")).await;
+    let last = launch(&engine, &e, &waits("r")).await;
+    // Never twice the same at once: the one behind goes first.
+    assert_eq!(statuses(&engine).await, ["running", "queued", "running", "queued"]);
+    assert_eq!(state_of(&e, &same).await, "queued");
+    engine.cancel(&last).await.unwrap();
+    assert_eq!(state_of(&e, &last).await, "cancelled");
+    engine.set_limit(5).await;
+    assert_eq!(statuses(&engine).await, ["running", "queued", "running"]);
+    std::fs::write(e.dir.join("go"), "").unwrap();
+    for id in [&first, &same, &other] {
+        ended(&engine, id).await;
+        assert_eq!(state_of(&e, id).await, "success");
+    }
+    assert_eq!(read(&e, "ended"), "x\nx\nx\n");
+    assert!(engine.cancel(&first).await.is_err());
+}
+
+#[tokio::test]
+async fn a_window_that_knows_nothing_can_show_a_run() {
+    let e = env("view").await;
+    let engine = e.engine();
+    let p = pipe(vec![node("a", "shell", "echo one; echo two"), node("gate", "approval-gate", ""), says("b")],
+        vec![edge("a", "gate", None), edge("gate", "b", None)]);
+    let id = launch(&engine, &e, &p).await;
+    let view = within(10, async {
+        loop {
+            match engine.live().await.pop() {
+                Some(view) if !view.questions.is_empty() => break view,
+                _ => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    })
+    .await;
+    assert_eq!(view.state.node_results["a"].status, NodeStatus::Success);
+    assert!(view.logs["a"].iter().any(|l| l == "two") && view.seq > 0);
+    assert_eq!(view.questions[0]["run_id"], id.as_str());
+    engine.answer(&id, view.questions[0]["request_id"].as_str().unwrap(), true).await.unwrap();
+    ended(&engine, &id).await;
+    let past = engine.past(&id).await.unwrap();
+    assert_eq!((past.state.status.as_str(), past.logs["a"].len() >= 2), ("success", true));
+    assert!(engine.past("../t").await.is_err());
+}
+
+#[tokio::test]
+async fn a_killed_app_leaves_nothing_running_and_can_go_on() {
+    let e = env("killed").await;
+    let mut p = waits("p");
+    p.nodes.insert(0, says("first"));
+    p.edges.push(edge("first", "a", None));
+    let killed = e.engine();
+    let id = launch(&killed, &e, &p).await;
+    until(|| e.dir.join("began").exists()).await;
+    // Another engine on the same data, as after a crash: the first one no longer counts.
+    let engine = e.engine();
+    engine.recover().await.unwrap();
+    let alive = |pid: &str| std::path::Path::new("/proc").join(pid.trim()).exists();
+    until(|| !cfg!(target_os = "linux") || !alive(&read(&e, "began"))).await;
+    ended(&killed, &id).await;
+
+    // Resumed, but stopped again before its turn
+    engine.interrupt().await;
+    sqlx::query("UPDATE runs SET status = 'interrupted' WHERE id = ?").bind(&id).execute(&e.pool).await.unwrap();
+    let new = crate::db::NewRun { id: "never", resumed_from: Some(&id), pipeline_name: "p", pipeline_hash: "h",
+        pipeline_json: &serde_json::to_string(&p).unwrap(), project_path: e.dir.to_str().unwrap(), ..Default::default() };
+    crate::db::insert_run(&e.pool, &new).await.unwrap();
+    let engine = e.engine();
+    engine.recover().await.unwrap();
+    std::fs::write(e.dir.join("go"), "").unwrap();
+    let again = engine.resume("never", None, "no-cli".into(), e.dir.to_string_lossy().into()).await.unwrap();
+    ended(&engine, &again).await;
+    assert_eq!(state_of(&e, &again).await, "success");
+    assert_eq!((read(&e, "out"), read(&e, "ended")), ("first\n".into(), "x\n".into()));
+}
+
+#[tokio::test]
+async fn cleaning_forgets_results_but_not_runs() {
+    let e = env("clean").await;
+    let engine = e.engine();
+    let p = pipe(vec![says("a"), node("b", "shell", "echo RESULT")], vec![edge("a", "b", None)]);
+    let (old, new) = (launch(&engine, &e, &p).await, launch(&engine, &e, &p).await);
+    ended(&engine, &old).await;
+    ended(&engine, &new).await;
+    let long_ago = (chrono::Utc::now() - chrono::Duration::days(40)).to_rfc3339();
+    sqlx::query("UPDATE runs SET started_at = ? WHERE id = ?").bind(long_ago).bind(&old).execute(&e.pool).await.unwrap();
+    engine.clean(30).await.unwrap();
+    let (old_view, new_view) = (engine.past(&old).await.unwrap(), engine.past(&new).await.unwrap());
+    assert_eq!((old_view.state.node_results["b"].output.as_str(), old_view.logs.len()), ("", 0));
+    assert_eq!(new_view.state.node_results["b"].output, "RESULT");
+    assert!(!new_view.logs.is_empty() && engine.logs_size() > 0);
+    assert_eq!(crate::db::list_runs(&e.pool, e.dir.to_str(), 50).await.unwrap().len(), 2);
+    // Resumed without its results, it does everything again.
+    sqlx::query("UPDATE runs SET status = 'failed' WHERE id = ?").bind(&old).execute(&e.pool).await.unwrap();
+    let again = engine.resume(&old, None, "no-cli".into(), e.dir.to_string_lossy().into()).await.unwrap();
+    ended(&engine, &again).await;
+    assert_eq!(read(&e, "out"), "a\na\na\n");
 }

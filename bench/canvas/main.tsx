@@ -80,10 +80,8 @@ async function run(n: number) {
   if (shown < n * 0.9 || links < pipeline.edges.length * 0.9) throw new Error(`only ${shown} steps and ${links} links are drawn`);
   const dom = document.querySelectorAll("*").length;
 
-  useRunStore.setState({
-    running: true,
-    runState: { run_id: "r", pipeline_name: pipeline.name, status: "running", node_results: {}, current_node: null, total_cost_usd: 0 },
-  });
+  const run = { run_id: "r", pipeline_name: pipeline.name, node_results: {}, current_node: null, total_cost_usd: 0 };
+  useRunStore.getState().handleRunUpdate({ ...run, status: "running" });
   await frames(10);
   const status = await measure(30, (i) =>
     useRunStore.getState().handleRunDelta({
@@ -94,7 +92,7 @@ async function run(n: number) {
       },
     }),
   );
-  useRunStore.setState({ running: false }); // nodes cannot be dragged during a run
+  useRunStore.getState().handleRunDelta({ run_id: "r", status: "success" }); // nodes cannot be dragged during a run
   await frames(10);
 
   const pane = document.querySelector(".react-flow__pane")!;

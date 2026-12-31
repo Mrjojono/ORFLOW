@@ -3,7 +3,7 @@ import { Bot, Circle, SlidersHorizontal, SquarePlay, TriangleAlert, type LucideI
 import { useUIStore } from "../../stores/uiStore";
 import { useAgentStore } from "../../stores/agentStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
-import { useRunStore } from "../../stores/runStore";
+import { useStudioRunning } from "../../hooks/useStudioRun";
 import { useErrorLogStore } from "../../stores/errorLogStore";
 import { Button } from "../ui/button";
 import { StatusIcon } from "../ui/status";
@@ -33,7 +33,7 @@ export default function BottomBar() {
   const agents = useAgentStore((s) => s.agents);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const dirty = usePipelineStore((s) => s.dirty);
-  const running = useRunStore((s) => s.running);
+  const running = useStudioRunning();
   const zoomLevel = useUIStore((s) => s.zoomLevel);
   const panel = useUIStore((s) => (s.panelOpen ? s.panelView : null));
   const dock = useUIStore((s) => (s.dockOpen ? s.dockView : null));

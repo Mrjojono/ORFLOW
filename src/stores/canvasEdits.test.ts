@@ -156,7 +156,7 @@ describe("progress of a run", () => {
     vi.advanceTimersByTime(20);
     stop();
     expect(drawn).toHaveBeenCalledTimes(1);
-    expect(Object.values(runs().runState!.node_results).map((r) => r.status)).toEqual(["Success", "Running", "Running"]);
+    expect(Object.values(runs().runs.r.state.node_results).map((r) => r.status)).toEqual(["Success", "Running", "Running"]);
   });
 
   it("never comes after the end of the run", () => {
@@ -167,7 +167,7 @@ describe("progress of a run", () => {
       run_id: "r", pipeline_name: "p", status: "success", node_results: { a: result("a", "Success") }, current_node: null, total_cost_usd: 0,
     });
     vi.advanceTimersByTime(50);
-    expect(runs().runState).toMatchObject({ status: "success", node_results: { a: { status: "Success" } } });
-    expect(runs().logs.a).toEqual(["one", "two"]);
+    expect(runs().runs.r.state).toMatchObject({ status: "success", node_results: { a: { status: "Success" } } });
+    expect(runs().runs.r.logs.a).toEqual(["one", "two"]);
   });
 });

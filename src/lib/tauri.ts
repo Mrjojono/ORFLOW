@@ -5,7 +5,7 @@ import type { AgentInfo, AgentContent } from "../types/agent";
 import type { AppSettings } from "../types/settings";
 import type { ProjectInfo, RecentProjects } from "../types/project";
 import type { Pipeline, PipelineInfo } from "../types/pipeline";
-import type { RunState, RunRow, RunStepRow, ApprovalRow, UsageStats } from "../types/run";
+import type { RunView, RunRow, RunStepRow, ApprovalRow, UsageStats } from "../types/run";
 import type { Pipeline as RunPipeline } from "../types/pipeline";
 import type { LogInfo } from "../types/errorLog";
 import type { Policy } from "../types/policy";
@@ -156,8 +156,8 @@ export async function startRun(
   });
 }
 
-export async function cancelRun(): Promise<void> {
-  return invoke("cancel_run");
+export async function cancelRun(runId: string): Promise<void> {
+  return invoke("cancel_run", { runId });
 }
 
 export async function respondToApproval(
@@ -168,8 +168,19 @@ export async function respondToApproval(
   return invoke("respond_to_approval", { runId, requestId, approved });
 }
 
-export async function getRunState(): Promise<RunState | null> {
-  return invoke("get_run_state");
+/** Runs in progress or waiting, in every project. */
+export async function listLiveRuns(): Promise<RunView[]> {
+  return invoke("list_live_runs");
+}
+
+/** A run of the history, with its results and its logs if they are still kept. */
+export async function getPastRun(runId: string): Promise<RunView> {
+  return invoke("get_past_run", { runId });
+}
+
+/** Room taken by the logs, in bytes. */
+export async function getLogsSize(): Promise<number> {
+  return invoke("get_logs_size");
 }
 
 /** `null`: the runs made before projects were recorded. */

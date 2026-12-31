@@ -15,7 +15,6 @@ type View = "runs" | "usage";
 export default function HistoryPage() {
   const project = useProjectStore((s) => s.currentProject);
   const rows = useRunStore((s) => s.persistedHistory);
-  const seen = useRunStore((s) => s.runHistory);
   const error = useRunStore((s) => s.historyError);
   const [view, setView] = useState<View>("runs");
   /** In "runs": those without a project. In "usage": all projects. */
@@ -70,7 +69,7 @@ export default function HistoryPage() {
         ) : others ? (
           <RunHistory key="unsorted" rows={unsorted} over />
         ) : (
-          <RunHistory key="project" rows={rows} seen={seen} />
+          <RunHistory key="project" rows={rows} />
         )}
       </div>
     </Page>

@@ -2,6 +2,10 @@ export interface AppSettings {
   claude_cli_path: string | null;
   theme: string;
   notifications_enabled: boolean;
+  /** Runs at the same time. The others wait. */
+  max_runs: number;
+  /** Days during which results and logs are kept. `null`: for ever. */
+  keep_days: number | null;
 }
 
 export type ExperienceMode = "simple" | "advanced";

@@ -1,18 +1,20 @@
 import { flushDraft, usePipelineStore } from "../stores/pipelineStore";
 import { useProjectStore } from "../stores/projectStore";
-import { useRunStore } from "../stores/runStore";
+import { inProgress, useRunStore } from "../stores/runStore";
+import { studioRun } from "../hooks/useStudioRun";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useUIStore } from "../stores/uiStore";
 import { validatePipeline } from "./validatePipeline";
 
 /**
- * The only way to start or stop a run, from the button and from the keyboard alike:
+ * The only way to start or stop the run of the open pipeline, from the button and from the keyboard alike:
  * checks, then the window that shows the inputs and the cost. Nothing runs before that.
  */
 export async function requestRun() {
   const { addToast, focusNode, askToRun } = useUIStore.getState();
-  if (useRunStore.getState().running) {
-    await useRunStore.getState().cancelRun().catch((e) => addToast(String(e), "warning"));
+  const run = studioRun();
+  if (run && inProgress(run)) {
+    await useRunStore.getState().cancelRun(run.state.run_id).catch((e) => addToast(String(e), "warning"));
     return;
   }
   flushDraft();

@@ -99,7 +99,7 @@ Le moteur est découpé en `graph.rs` (ordre et liens), `runner.rs` (exécution)
 - Un lien sans condition signifie « si succès ». `failure` et `always` se choisissent sur le lien.
 - La reprise repart du workflow et des entrées enregistrés, ou de la version à l'écran si c'est le même workflow.
 
-Restent : M10 (sprint 6), la barrière entre niveaux (5.2.4), les secrets des sous-pipelines (sprint 3), `bash` obligatoire et les sorties limitées à 100 Ko. L'arrêt des processus sous Windows (`taskkill`) est écrit mais n'a pas été essayé à la main. Un programme laissé en arrière-plan par une étape **terminée** continue de tourner.
+Corrigé au sprint 6 : M10 (plusieurs exécutions, file d'attente). Restent : la barrière entre niveaux (5.2.4), les secrets des sous-pipelines (sprint 3), `bash` obligatoire et les sorties limitées à 100 Ko. L'arrêt des processus sous Windows (`taskkill`) est écrit mais n'a pas été essayé à la main. Un programme laissé en arrière-plan par une étape **terminée** continue de tourner.
 
 ## Recommandation : REFACTOR du noyau, pas du langage
 

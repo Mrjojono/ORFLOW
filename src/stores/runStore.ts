@@ -1,73 +1,75 @@
 import { create } from "zustand";
 import type {
+  ApprovalRequest,
+  NodeLogBatchEvent,
+  NodeLogEvent,
+  RunRow,
   RunState,
   RunStateDelta,
-  NodeResult,
-  NodeLogEvent,
-  NodeLogBatchEvent,
-  ApprovalRequest,
-  RunRow,
+  RunView,
 } from "../types/run";
 import { isFinished } from "../types/run";
 import * as api from "../lib/tauri";
-import { clearDurationCache } from "../lib/format";
 import type { Pipeline } from "../types/pipeline";
 
-let approvalTimer: ReturnType<typeof setTimeout> | null = null;
+/** Lines kept on screen for each step. All of them are on the disk. */
+const MAX_LOG_LINES = 2000;
+const LOG_FLUSH_INTERVAL = 100; // ms
+/** Finished runs that can still be shown at once. */
+const MAX_FINISHED = 10;
+
+/** A run in progress, waiting, or the last one of its pipeline. */
+export interface LiveRun {
+  state: RunState;
+  logs: Record<string, string[]>;
+  /** Questions waiting for an answer, oldest first. */
+  questions: ApprovalRequest[];
+  /** The last answer given, shown for a moment. */
+  answered: "approved" | "rejected" | null;
+  /** Cost of the run when each loop started. */
+  loopCostSnapshot: Record<string, number>;
+}
+
+export const inProgress = (run: LiveRun | undefined) => !!run && !isFinished(run.state.status);
+
+/** Pipelines are told apart by project, then by identity. A file never saved by the app only has a name. */
+export const pipelineKey = (project: string | null | undefined, pipeline: { id?: string | null; name: string }) =>
+  `${project ?? ""}\n${pipeline.id ?? pipeline.name}`;
+
+const keyOf = (state: RunState) =>
+  pipelineKey(state.project_path, { id: state.pipeline_id, name: state.pipeline_name });
+
+const answerTimers: Record<string, ReturnType<typeof setTimeout>> = {};
 let historyDebounce: ReturnType<typeof setTimeout> | null = null;
 
-/* ── Log throttle buffer ── */
-const LOG_FLUSH_INTERVAL = 100; // ms
-const MAX_LOG_LINES = 2000;
-let logBuffer: Record<string, string[]> = {};
+/* ── Logs: gathered, then shown together ── */
+let logBuffer: Record<string, Record<string, string[]>> = {};
 let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function flushLogBuffer() {
-  if (logFlushTimer) {
-    clearTimeout(logFlushTimer);
-    logFlushTimer = null;
-  }
-  const buf = logBuffer;
-  // Check if buffer has any entries
-  let hasEntries = false;
-  for (const _k in buf) { hasEntries = true; break; }
-  if (!hasEntries) return;
+  if (logFlushTimer) clearTimeout(logFlushTimer);
+  logFlushTimer = null;
+  const buffer = logBuffer;
   logBuffer = {};
-
+  if (Object.keys(buffer).length === 0) return;
   useRunStore.setState((s) => {
-    const newLogs = { ...s.logs };
-    for (const [nodeId, lines] of Object.entries(buf)) {
-      const existing = newLogs[nodeId] || [];
-      const merged = existing.concat(lines);
-      newLogs[nodeId] = merged.length > MAX_LOG_LINES
-        ? merged.slice(-MAX_LOG_LINES)
-        : merged;
-    }
-
-    // Check for loop start cost snapshot in buffered lines
-    let loopUpdate: { loopCostSnapshot: Record<string, number> } | undefined;
-    for (const [nodeId, lines] of Object.entries(buf)) {
-      if (nodeId in s.loopCostSnapshot) continue;
-      for (const line of lines) {
-        const iterMatch = line.match(/^--- Loop iteration 1\/(\d+):/);
-        if (iterMatch) {
-          if (!loopUpdate) {
-            loopUpdate = { loopCostSnapshot: { ...s.loopCostSnapshot } };
-          }
-          loopUpdate.loopCostSnapshot[nodeId] = s.runState?.total_cost_usd ?? 0;
-          break;
+    const runs = { ...s.runs };
+    for (const [runId, added] of Object.entries(buffer)) {
+      const run = runs[runId];
+      if (!run) continue;
+      const logs = { ...run.logs };
+      let { loopCostSnapshot } = run;
+      for (const [nodeId, lines] of Object.entries(added)) {
+        const merged = (logs[nodeId] ?? []).concat(lines);
+        logs[nodeId] = merged.length > MAX_LOG_LINES ? merged.slice(-MAX_LOG_LINES) : merged;
+        if (!(nodeId in loopCostSnapshot) && lines.some((l) => /^--- Loop iteration 1\/\d+:/.test(l))) {
+          loopCostSnapshot = { ...loopCostSnapshot, [nodeId]: run.state.total_cost_usd };
         }
       }
+      runs[runId] = { ...run, logs, loopCostSnapshot };
     }
-
-    return { logs: newLogs, ...(loopUpdate || {}) };
+    return { runs };
   });
-}
-
-function scheduleLogFlush() {
-  if (!logFlushTimer) {
-    logFlushTimer = setTimeout(flushLogBuffer, LOG_FLUSH_INTERVAL);
-  }
 }
 
 /* ── Progress of the steps: drawn once per image, however much arrives ── */
@@ -96,31 +98,58 @@ function flushProgress() {
   lines.forEach(store.handleNodeLogBatch);
 }
 
-/** Strip heavy output strings from a RunState before storing in history. */
-function stripForHistory(state: RunState): RunState {
-  const stripped: Record<string, NodeResult> = {};
-  for (const [id, r] of Object.entries(state.node_results)) {
-    stripped[id] = { ...r, output: "" };
+/* ── Events of the engine ── */
+export type RunEvent =
+  | { name: "run-update"; payload: RunState }
+  | { name: "run-update-delta"; payload: RunStateDelta }
+  | { name: "node-log"; payload: NodeLogEvent }
+  | { name: "node-log-batch"; payload: NodeLogBatchEvent }
+  | { name: "approval-requested"; payload: ApprovalRequest };
+
+/** Events kept aside until the runs they are about are known. */
+let early: RunEvent[] | null = null;
+
+export function receive(event: RunEvent) {
+  if (early) {
+    early.push(event);
+    return;
   }
-  return { ...state, node_results: stripped };
+  const { name, payload } = event;
+  const store = useRunStore.getState();
+  if (name === "run-update") store.handleRunUpdate(payload);
+  else if (name === "run-update-delta") receiveDelta(payload);
+  else if (name === "node-log-batch") receiveLogs(payload);
+  else if (name === "node-log") receiveLogs({ run_id: payload.run_id, node_id: payload.node_id, lines: [payload.line] });
+  else store.handleApprovalRequest(payload);
+}
+
+/**
+ * Find the runs that are already going on: the window was reloaded, not the engine.
+ * `listening`: resolves once no event can be missed any more.
+ */
+export async function restoreRuns(listening: Promise<unknown>) {
+  early = [];
+  const views = await listening.then(api.listLiveRuns).catch(() => [] as RunView[]);
+  const seen = new Map(views.map((view) => [view.state.run_id, view.seq]));
+  views.forEach(useRunStore.getState().show);
+  const waiting: RunEvent[] = early ?? [];
+  early = null;
+  for (const event of waiting) {
+    // What the view already contains must not be added twice.
+    if ((event.payload.seq ?? Infinity) > (seen.get(event.payload.run_id) ?? -1)) receive(event);
+  }
 }
 
 let historyOf: string | null = null;
 
 interface RunStoreState {
-  runState: RunState | null;
-  running: boolean;
-  logs: Record<string, string[]>;
-  /** Questions waiting for an answer, oldest first. */
-  approvalRequests: ApprovalRequest[];
-  approvalResponse: "approved" | "rejected" | null;
-  runHistory: RunState[];
+  runs: Record<string, LiveRun>;
+  /** The run shown for each pipeline, by `pipelineKey`. */
+  shown: Record<string, string>;
   /** The latest runs of the project, as recorded. */
   persistedHistory: RunRow[];
   /** Why it cannot be read. */
   historyError: string | null;
-  focusedNodeId: string | null;
-  loopCostSnapshot: Record<string, number>;
 
   startRun: (
     pipeline: Pipeline,
@@ -128,7 +157,7 @@ interface RunStoreState {
     cliPath: string,
     projectPath: string,
   ) => Promise<void>;
-  cancelRun: () => Promise<void>;
+  cancelRun: (runId: string) => Promise<void>;
   respondToApproval: (request: ApprovalRequest, approved: boolean) => Promise<void>;
   /** The backend uses `onScreen` only if it is the pipeline that ran. */
   resumeRun: (
@@ -137,163 +166,137 @@ interface RunStoreState {
     cliPath: string,
     projectPath: string,
   ) => Promise<void>;
+  /** Show a run with all that happened in it. */
+  show: (view: RunView) => void;
   handleRunUpdate: (state: RunState) => void;
   handleRunDelta: (...deltas: RunStateDelta[]) => void;
   handleNodeLog: (event: NodeLogEvent) => void;
   handleNodeLogBatch: (event: NodeLogBatchEvent) => void;
   handleApprovalRequest: (req: ApprovalRequest) => void;
-  clearRun: () => void;
-  getNodeLogs: (nodeId: string) => string[];
   /** Show the history of this project only. */
   setProject: (path: string | null) => void;
   loadHistory: () => Promise<void>;
 }
 
+/** Add a run, which becomes the one of its pipeline. What is over and no longer shown is forgotten. */
+function withRun(s: RunStoreState, run: LiveRun): Pick<RunStoreState, "runs" | "shown"> {
+  const runs = { ...s.runs };
+  const shown = { ...s.shown };
+  const { run_id } = run.state;
+  const key = keyOf(run.state);
+  const current = runs[shown[key]];
+  // One that waits behind another of the same pipeline does not hide it.
+  if (!(run.state.status === "queued" && inProgress(current))) shown[key] = run_id;
+  runs[run_id] = run;
+  const kept = new Set(Object.values(shown));
+  const over = Object.values(runs).filter((r) => !inProgress(r)).map((r) => r.state.run_id);
+  const extra = over.filter((id) => !kept.has(id));
+  const old = over.filter((id) => kept.has(id) && id !== run_id).slice(0, -(MAX_FINISHED - 1));
+  for (const id of [...extra, ...old]) {
+    delete runs[id];
+    for (const k in shown) if (shown[k] === id) delete shown[k];
+  }
+  return { runs, shown };
+}
+
+const change = (s: RunStoreState, runId: string, changes: Partial<LiveRun>) =>
+  s.runs[runId] ? { runs: { ...s.runs, [runId]: { ...s.runs[runId], ...changes } } } : {};
+
 export const useRunStore = create<RunStoreState>((set, get) => ({
-  runState: null,
-  running: false,
-  logs: {},
-  approvalRequests: [],
-  approvalResponse: null,
-  runHistory: [],
+  runs: {},
+  shown: {},
   persistedHistory: [],
   historyError: null,
 
-  focusedNodeId: null,
-  loopCostSnapshot: {},
-
   startRun: async (pipeline, inputs, cliPath, projectPath) => {
-    logBuffer = {};
-    if (logFlushTimer) { clearTimeout(logFlushTimer); logFlushTimer = null; }
-    set({ running: true, logs: {}, approvalRequests: [], approvalResponse: null, focusedNodeId: null, loopCostSnapshot: {} });
-    try {
-      await api.startRun(pipeline, inputs, cliPath, projectPath);
-    } catch (e) {
-      set({ running: false });
-      throw e;
-    }
+    await api.startRun(pipeline, inputs, cliPath, projectPath);
   },
 
-  cancelRun: async () => {
-    await api.cancelRun();
-  },
+  cancelRun: (runId) => api.cancelRun(runId),
 
   respondToApproval: async (request, approved) => {
-    const others = () => get().approvalRequests.filter((r) => r !== request);
+    const { run_id, request_id } = request;
+    const others = () => get().runs[run_id]?.questions.filter((r) => r !== request) ?? [];
     try {
-      await api.respondToApproval(request.run_id, request.request_id, approved);
+      await api.respondToApproval(run_id, request_id, approved);
     } catch (e) {
-      set({ approvalRequests: others() });
+      set((s) => change(s, run_id, { questions: others() }));
       throw e;
     }
-    set({ approvalRequests: others(), approvalResponse: approved ? "approved" : "rejected" });
-    // Auto-clear after 3 seconds (cancel any previous timer)
-    if (approvalTimer) clearTimeout(approvalTimer);
-    approvalTimer = setTimeout(() => {
-      approvalTimer = null;
-      set((s) => s.approvalResponse ? { approvalResponse: null } : {});
+    set((s) => change(s, run_id, { questions: others(), answered: approved ? "approved" : "rejected" }));
+    clearTimeout(answerTimers[run_id]);
+    answerTimers[run_id] = setTimeout(() => {
+      delete answerTimers[run_id];
+      set((s) => change(s, run_id, { answered: null }));
     }, 3000);
   },
 
   resumeRun: async (originalRunId, onScreen, cliPath, projectPath) => {
-    logBuffer = {};
-    if (logFlushTimer) { clearTimeout(logFlushTimer); logFlushTimer = null; }
-    set({ running: true, logs: {}, approvalRequests: [], approvalResponse: null, focusedNodeId: null, loopCostSnapshot: {} });
-    try {
-      await api.resumeRun(
-        originalRunId,
-        onScreen,
-        cliPath,
-        projectPath,
-      );
-    } catch (e) {
-      set({ running: false });
-      throw e;
-    }
+    await api.resumeRun(originalRunId, onScreen, cliPath, projectPath);
   },
 
-  handleRunUpdate: (state: RunState) => {
+  show: ({ state, logs, questions }) => {
+    set((s) => withRun(s, { state, logs, questions, answered: null, loopCostSnapshot: {} }));
+  },
+
+  handleRunUpdate: (state) => {
     flushProgress();
     const finished = isFinished(state.status);
     if (finished) flushLogBuffer();
-    set((s) => ({
-      runState: state,
-      running: !finished,
-      ...(finished ? { approvalRequests: [] } : {}),
-      runHistory: finished
-        ? [stripForHistory(state), ...s.runHistory].slice(0, 10)
-        : s.runHistory,
-    }));
-    // Refresh persisted history when a run finishes (debounced)
-    if (finished) {
-      if (historyDebounce) clearTimeout(historyDebounce);
-      historyDebounce = setTimeout(() => { historyDebounce = null; get().loadHistory(); }, 500);
-    }
+    set((s) => {
+      const known = s.runs[state.run_id] ?? { logs: {}, questions: [], answered: null, loopCostSnapshot: {} };
+      return withRun(s, { ...known, state, ...(finished ? { questions: [] } : {}) });
+    });
+    if (historyDebounce) clearTimeout(historyDebounce);
+    historyDebounce = setTimeout(() => {
+      historyDebounce = null;
+      void get().loadHistory();
+    }, 500);
   },
 
   handleRunDelta: (...deltas) => {
     set((s) => {
-      let { runState, approvalRequests } = s;
+      const runs = { ...s.runs };
+      const changed = new Set<string>();
       for (const delta of deltas) {
-        if (!runState || runState.run_id !== delta.run_id) continue;
+        const run = runs[delta.run_id];
+        if (!run) continue;
         const { node_result: result } = delta;
         // Changed in place rather than copied for each delta: what depends on it either
         // reads one result, which is a new object, or the run, which is one too
-        if (result) runState.node_results[result.node_id] = result;
-        runState = {
-          ...runState,
-          status: delta.status ?? runState.status,
-          current_node: delta.current_node !== undefined ? delta.current_node : runState.current_node,
-          total_cost_usd: delta.total_cost_usd ?? runState.total_cost_usd,
+        if (result) run.state.node_results[result.node_id] = result;
+        const state = {
+          ...run.state,
+          status: delta.status ?? run.state.status,
+          current_node: delta.current_node !== undefined ? delta.current_node : run.state.current_node,
+          total_cost_usd: delta.total_cost_usd ?? run.state.total_cost_usd,
         };
-        if (result && result.status !== "Running" && approvalRequests.some((r) => r.node_id === result.node_id)) {
-          approvalRequests = approvalRequests.filter((r) => r.node_id !== result.node_id);
-        }
+        const isOver = (r: ApprovalRequest) => r.node_id === result?.node_id && result.status !== "Running";
+        const questions = run.questions.some(isOver) ? run.questions.filter((r) => !isOver(r)) : run.questions;
+        runs[delta.run_id] = { ...run, state, questions };
+        changed.add(delta.run_id);
       }
-      return runState === s.runState ? {} : { runState, approvalRequests };
+      return changed.size ? { runs } : {};
     });
   },
 
-  handleNodeLog: (event: NodeLogEvent) => {
-    const buf = logBuffer[event.node_id];
-    if (buf) {
-      buf.push(event.line);
-    } else {
-      logBuffer[event.node_id] = [event.line];
-    }
-    scheduleLogFlush();
+  handleNodeLog: ({ run_id, node_id, line }) => get().handleNodeLogBatch({ run_id, node_id, lines: [line] }),
+
+  handleNodeLogBatch: ({ run_id, node_id, lines }) => {
+    if (lines.length === 0) return;
+    ((logBuffer[run_id] ??= {})[node_id] ??= []).push(...lines);
+    logFlushTimer ??= setTimeout(flushLogBuffer, LOG_FLUSH_INTERVAL);
   },
 
-  handleNodeLogBatch: (event: NodeLogBatchEvent) => {
-    if (event.lines.length === 0) return;
-    const buf = logBuffer[event.node_id];
-    if (buf) {
-      buf.push(...event.lines);
-    } else {
-      logBuffer[event.node_id] = event.lines.slice();
-    }
-    scheduleLogFlush();
-  },
-
-  handleApprovalRequest: (req: ApprovalRequest) => {
+  handleApprovalRequest: (req) => {
     flushProgress();
-    set((s) => ({ approvalRequests: [...s.approvalRequests, req] }));
-  },
-
-  clearRun: () => {
-    clearDurationCache();
-    set({ runState: null, logs: {}, approvalRequests: [] });
-  },
-
-  getNodeLogs: (nodeId: string) => {
-    return get().logs[nodeId] || [];
+    set((s) => change(s, req.run_id, { questions: [...(s.runs[req.run_id]?.questions ?? []), req] }));
   },
 
   setProject: (path) => {
     if (path === historyOf) return;
     historyOf = path;
-    get().clearRun();
-    set({ runHistory: [], persistedHistory: [] });
+    set({ persistedHistory: [] });
     void get().loadHistory();
   },
 

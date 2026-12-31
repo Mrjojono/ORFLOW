@@ -2,13 +2,16 @@ import { useEffect, useRef, memo } from "react";
 import { useProjectStore } from "./stores/projectStore";
 import { usePipelineStore } from "./stores/pipelineStore";
 import { useAgentStore } from "./stores/agentStore";
-import { receiveDelta, receiveLogs, useRunStore } from "./stores/runStore";
+import { receive, restoreRuns, useRunStore, type RunEvent } from "./stores/runStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useUIStore } from "./stores/uiStore";
 import { startWatching, stopWatching } from "./lib/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { RunState, RunStateDelta, NodeLogEvent, NodeLogBatchEvent, ApprovalRequest } from "./types/run";
+import { isFinished } from "./types/run";
+import { showRun } from "./lib/actions";
+import { folderName, liveRuns } from "./lib/runs";
+import { studioRun } from "./hooks/useStudioRun";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import WelcomeScreen from "./components/WelcomeScreen";
 import TopBar from "./components/topbar/TopBar";
@@ -40,8 +43,6 @@ export default function App() {
   const projectLoading = useProjectStore((s) => s.loading);
   const loadRecentProjects = useProjectStore((s) => s.loadRecentProjects);
   const detectFromCwd = useProjectStore((s) => s.detectFromCwd);
-  const handleRunUpdate = useRunStore((s) => s.handleRunUpdate);
-  const handleApprovalRequest = useRunStore((s) => s.handleApprovalRequest);
   const page = useUIStore((s) => s.page);
   const loadSettings = useSettingsStore((s) => s.loadSettings);
   const settings = useSettingsStore((s) => s.settings);
@@ -66,10 +67,11 @@ export default function App() {
   useEffect(() => {
     const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
       let leave = await usePipelineStore.getState().leavePipeline().catch(() => true);
-      if (leave && useRunStore.getState().running) {
+      const count = liveRuns(useRunStore.getState().runs).length;
+      if (leave && count > 0) {
         const answer = await useUIStore.getState().ask({
-          title: "A run is in progress",
-          message: "Closing the app stops it. You will be able to resume it from the run history.",
+          title: count === 1 ? "A run is in progress" : `${count} runs are in progress`,
+          message: `Closing the app stops ${count === 1 ? "it" : "them"}. You will be able to resume from the run history.`,
           buttons: [
             { value: "stay", label: "Keep running", style: "primary" },
             { value: "close", label: "Stop and close", style: "danger" },
@@ -84,42 +86,42 @@ export default function App() {
     };
   }, []);
 
-  // Listen for executor events
+  // Listen to the engine, then find the runs that did not wait for this window
   useEffect(() => {
-    const unlisteners = [
-      listen<RunState>("run-update", (e) => {
-        handleRunUpdate(e.payload);
-        // Desktop notification when run completes (only when app is backgrounded)
-        const s = e.payload.status;
-        if ((s === "success" || s === "failed" || s === "cancelled") && !document.hasFocus()) {
-          const notifEnabled = useSettingsStore.getState().settings.notifications_enabled;
-          if (notifEnabled) {
-            import("./lib/notifications").then(({ notifyRunComplete }) => {
-              notifyRunComplete(e.payload.pipeline_name, s);
-            }).catch(() => {});
-          }
+    const isNotified = () => !document.hasFocus() && useSettingsStore.getState().settings.notifications_enabled;
+    const on = <E extends RunEvent>(name: E["name"], then?: (payload: E["payload"]) => void) =>
+      listen<E["payload"]>(name, ({ payload }) => {
+        receive({ name, payload } as RunEvent);
+        then?.(payload);
+      });
+    const listeners = [
+      on<Extract<RunEvent, { name: "run-update" }>>("run-update", (state) => {
+        if (!isFinished(state.status)) return;
+        if (isNotified() && ["success", "failed", "cancelled"].includes(state.status)) {
+          import("./lib/notifications").then((n) => n.notifyRunComplete(state.pipeline_name, state.status)).catch(() => {});
+        }
+        // It ended while the user was looking at something else
+        const isSeen = useUIStore.getState().page === "studio" && studioRun()?.state.run_id === state.run_id;
+        if (!isSeen && state.status !== "cancelled") {
+          const ended = state.status === "success" ? "is done" : "stopped before the end";
+          const level = state.status === "success" ? "info" : "warning";
+          const isHere = state.project_path === useProjectStore.getState().currentProject?.path;
+          const name = isHere ? state.pipeline_name : `${state.pipeline_name} (${folderName(state.project_path)})`;
+          useUIStore.getState().addToast(`${name} ${ended}`, level, () => void showRun(state));
         }
       }),
-      listen<RunStateDelta>("run-update-delta", (e) => receiveDelta(e.payload)),
-      listen<NodeLogEvent>("node-log", ({ payload: { line, ...of } }) => receiveLogs({ ...of, lines: [line] })),
-      listen<NodeLogBatchEvent>("node-log-batch", (e) => receiveLogs(e.payload)),
-      listen<ApprovalRequest>("approval-requested", (e) => {
-        handleApprovalRequest(e.payload);
-        // Desktop notification for approval gates
-        if (!document.hasFocus()) {
-          const notifEnabled = useSettingsStore.getState().settings.notifications_enabled;
-          if (notifEnabled) {
-            import("./lib/notifications").then(({ notifyApprovalNeeded }) => {
-              notifyApprovalNeeded(e.payload.name);
-            }).catch(() => {});
-          }
-        }
+      on("run-update-delta"),
+      on("node-log"),
+      on("node-log-batch"),
+      on<Extract<RunEvent, { name: "approval-requested" }>>("approval-requested", ({ name }) => {
+        if (isNotified()) import("./lib/notifications").then((n) => n.notifyApprovalNeeded(name)).catch(() => {});
       }),
     ];
+    void restoreRuns(Promise.all(listeners));
     return () => {
-      unlisteners.forEach((p) => p.then((fn) => fn()));
+      listeners.forEach((p) => p.then((stop) => stop()));
     };
-  }, [handleRunUpdate, handleApprovalRequest]);
+  }, []);
 
   // Start file watcher and load data when project changes.
   // Use getState() inside the effect so the function refs don't trigger re-runs.

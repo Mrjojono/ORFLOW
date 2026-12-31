@@ -1,7 +1,7 @@
 //! What a kind of node can use to do its work: its texts, commands, questions, children.
 
 use crate::db;
-use crate::engine::{to_env_var_name, NodeStatus};
+use crate::engine::{to_env_var_name, NodeStatus, Question};
 use crate::graph;
 use crate::pipelines::PipelineNode;
 use crate::policy::Action;
@@ -135,6 +135,7 @@ impl Step {
         let log = move |lines: Vec<String>| {
             run.show_lines(&shown, lines.iter().map(|l| run.secrets.hide(l)).collect());
         };
+        command.env(process::MARK, process::mark(&self.run.id, &self.scope.shown_id(&self.node)));
         process::run(command, input, claude, self.limit(), &self.run.cancel, log).await
     }
 
@@ -213,9 +214,6 @@ impl Step {
         let request = format!("{}{}", context.key_prefix, node.id);
         run.log(&shown, format!("Waiting for approval: {}", node.name));
         let (answer, answered) = tokio::sync::oneshot::channel::<bool>();
-        if let Some(active) = run.active.lock().await.as_mut() {
-            active.approvals.insert(request.clone(), answer);
-        }
         // A question that cannot be recorded is still asked: the answer is what matters.
         let text = |key: &str| question[key].as_str();
         let recorded = db::open_approval(&run.pool, &run.id, (&shown, &node.name), text("reason"), text("command")).await;
@@ -223,7 +221,10 @@ impl Step {
         question["request_id"] = request.clone().into();
         question["node_id"] = shown.clone().into();
         question["name"] = node.name.clone().into();
-        run.events.send("approval-requested", question);
+        if let Some(active) = run.active.lock().await.as_mut() {
+            active.questions.insert(request.clone(), Question { answer, asked: question.clone() });
+            run.journal.send("approval-requested", question);
+        }
         let time_is_up = async {
             match limit {
                 Some(limit) => tokio::time::sleep(limit).await,
@@ -246,7 +247,7 @@ impl Step {
             log::error!("A question is missing from the history: {}", e);
         }
         if let Some(active) = run.active.lock().await.as_mut() {
-            active.approvals.remove(&request);
+            active.questions.remove(&request);
         }
         run.log(&shown, outcome.output.clone());
         // The answer is not data for the next steps.

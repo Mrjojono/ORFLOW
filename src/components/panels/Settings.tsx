@@ -1,12 +1,74 @@
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { useUIStore } from "../../stores/uiStore";
+import { addToast } from "../../lib/errorReporter";
+import { formatSize } from "../../lib/format";
+import { getLogsSize } from "../../lib/tauri";
 import { Switch } from "../ui/checkbox";
 import { Field, Hint } from "../ui/field";
 import { Select } from "../ui/select";
 import { EmptyState, SheetSection } from "../ui/sheet";
 import { Segmented } from "../ui/tabs";
 import ProjectRules from "./ProjectRules";
-import type { ExperienceMode } from "../../types/settings";
+import type { AppSettings, ExperienceMode } from "../../types/settings";
+
+const DAYS = [["", "For ever"], ["365", "One year"], ["90", "90 days"], ["30", "30 days"], ["7", "7 days"]];
+
+function Runs() {
+  const settings = useSettingsStore((s) => s.settings);
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
+  const [size, setSize] = useState<number | null>(null);
+  useEffect(() => {
+    getLogsSize().then(setSize, () => {});
+  }, []);
+  const save = (changes: Partial<AppSettings>) => updateSettings({ ...settings, ...changes }).catch((e) => addToast(String(e)));
+
+  const keep = async (value: string) => {
+    const keep_days = value ? Number(value) : null;
+    if (keep_days !== null && (settings.keep_days === null || keep_days < settings.keep_days)) {
+      const answer = await useUIStore.getState().ask({
+        title: `Delete results older than ${keep_days} days?`,
+        message:
+          "The results and logs of older runs are deleted now, then each time the app starts, in all projects. " +
+          "The runs stay in the history with their costs, but resuming one starts it from the beginning.",
+        buttons: [
+          { value: "keep", label: "Keep them" },
+          { value: "delete", label: "Delete", style: "danger" },
+        ],
+      });
+      if (answer !== "delete") return;
+    }
+    await save({ keep_days });
+  };
+
+  return (
+    <SheetSection title="Runs">
+      <Field label="Runs at the same time" hint="All projects together. The others wait for their turn.">
+        {(id) => (
+          <Select
+            id={id}
+            value={String(settings.max_runs)}
+            onValueChange={(v) => void save({ max_runs: Number(v) })}
+            options={["1", "2", "3", "4", "5", "8"].map((n) => ({ value: n, label: n }))}
+          />
+        )}
+      </Field>
+      <Field
+        label="Keep results and logs"
+        hint={size ? `Logs take ${formatSize(size)} on this computer.` : undefined}
+      >
+        {(id) => (
+          <Select
+            id={id}
+            value={String(settings.keep_days ?? "")}
+            onValueChange={(v) => void keep(v)}
+            options={DAYS.map(([value, label]) => ({ value, label }))}
+          />
+        )}
+      </Field>
+    </SheetSection>
+  );
+}
 
 export default memo(function Settings() {
   const settings = useSettingsStore((s) => s.settings);
@@ -61,6 +123,8 @@ export default memo(function Settings() {
             />
           </div>
         </SheetSection>
+
+        <Runs />
 
         <ProjectRules />
     </>

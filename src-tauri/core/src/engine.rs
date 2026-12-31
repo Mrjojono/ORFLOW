@@ -3,11 +3,13 @@
 use crate::pipelines::{read_project_pipelines, Pipeline, PipelineNode};
 use crate::runner::{self, PriorStep, Run};
 use crate::nodes::{self, Role};
+use crate::journal::{self, Journal};
 use crate::{db, graph, projects, secrets};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -65,6 +67,11 @@ impl NodeResult {
 pub struct RunState {
     pub run_id: String,
     pub pipeline_name: String,
+    pub pipeline_id: Option<String>,
+    pub project_path: Option<String>,
+    /// When it was asked for, then when it started.
+    pub started_at: String,
+    /// `queued`, `running`, or how it ended.
     pub status: String,
     pub node_results: HashMap<String, NodeResult>,
     pub current_node: Option<String>,
@@ -84,21 +91,71 @@ pub struct RunStateDelta {
     pub node_result: Option<NodeResult>,
 }
 
+/// A question waiting for the user.
+pub struct Question {
+    pub answer: tokio::sync::oneshot::Sender<bool>,
+    /// As it was sent to the interface.
+    pub asked: serde_json::Value,
+}
+
 pub struct ActiveRun {
     pub state: RunState,
-    /// Questions waiting for an answer, by request id.
-    pub approvals: HashMap<String, tokio::sync::oneshot::Sender<bool>>,
+    /// By request id.
+    pub questions: HashMap<String, Question>,
     pub cancel_tx: tokio::sync::watch::Sender<bool>,
 }
 
 pub type ActiveRunHandle = Arc<Mutex<Option<ActiveRun>>>;
 
-/// Runs pipelines, one at a time.
+/// Everything the interface needs to show a run it knows nothing of.
+#[derive(Debug, Serialize)]
+pub struct RunView {
+    pub state: RunState,
+    /// The last lines of each step.
+    pub logs: HashMap<String, std::collections::VecDeque<String>>,
+    pub questions: Vec<serde_json::Value>,
+    /// Number of the last event it contains.
+    pub seq: u64,
+}
+
+/// Runs pipelines, several at once. The others wait for their turn.
+#[derive(Clone)]
 pub struct Engine {
     pub pool: SqlitePool,
     events: Arc<dyn Events>,
-    active: ActiveRunHandle,
+    /// Folder of the journals. None: they are not kept.
+    logs: Option<PathBuf>,
+    line: Arc<Mutex<Line>>,
 }
+
+/// Runs in progress or waiting, in the order in which they were asked for.
+struct Line {
+    entries: Vec<Entry>,
+    /// How many can run at once.
+    limit: usize,
+    /// The app is quitting: nothing starts any more.
+    closing: bool,
+}
+
+struct Entry {
+    id: String,
+    /// Project and pipeline: the same one never runs twice at once.
+    target: (String, String),
+    active: ActiveRunHandle,
+    journal: Arc<Journal>,
+    /// None once it has started.
+    waiting: Option<Ready>,
+}
+
+/// A run with all it needs to start.
+struct Ready {
+    run: Run,
+    pipeline: Pipeline,
+    inputs: HashMap<String, String>,
+}
+
+/// Runs at once, unless the user decides otherwise.
+pub const DEFAULT_LIMIT: usize = 3;
 
 pub fn hash_instructions(instructions: &str) -> String {
     let mut hasher = Sha256::new();
@@ -251,8 +308,9 @@ pub struct Request {
 }
 
 impl Engine {
-    pub fn new(pool: SqlitePool, events: Arc<dyn Events>) -> Self {
-        Self { pool, events, active: Arc::new(Mutex::new(None)) }
+    pub fn new(pool: SqlitePool, events: Arc<dyn Events>, logs: Option<PathBuf>) -> Self {
+        let line = Line { entries: Vec::new(), limit: DEFAULT_LIMIT, closing: false };
+        Self { pool, events, logs, line: Arc::new(Mutex::new(line)) }
     }
 
     pub async fn start(&self, request: Request) -> Result<String, String> {
@@ -281,11 +339,18 @@ impl Engine {
         }
         let pipeline = pipeline_to_resume(original, on_screen, &project_path);
         let inputs = source.inputs.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
-        let prior = runner::prior_steps(db::get_run_steps(&self.pool, run_id).await?);
+        let mut steps = db::get_run_steps(&self.pool, run_id).await?;
+        // It never got its turn: what it would have reused is in the run before it.
+        let mut before = db::get_run(&self.pool, run_id).await?.and_then(|r| r.resumed_from);
+        while let Some(id) = before.filter(|_| steps.is_empty()) {
+            steps = db::get_run_steps(&self.pool, &id).await?;
+            before = db::get_run(&self.pool, &id).await?.and_then(|r| r.resumed_from);
+        }
+        let prior = runner::prior_steps(steps);
         self.launch(Request { pipeline, inputs, cli_path, project_path }, prior, Some(run_id)).await
     }
 
-    /// Occupies the only run slot, then runs in the background.
+    /// Put the run in line. It starts at once if nothing prevents it.
     async fn launch(
         &self,
         request: Request,
@@ -297,24 +362,14 @@ impl Engine {
         nodes::check(&pipeline, &project_path)?;
         graph::group_parents(&pipeline)?;
 
-        let run_id = format!("run-{}", chrono::Utc::now().timestamp_millis());
-        let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
-        let state = RunState {
-            run_id: run_id.clone(),
-            pipeline_name: pipeline.name.clone(),
-            status: "running".into(),
-            node_results: HashMap::new(),
-            current_node: None,
-            total_cost_usd: 0.0,
-        };
-        {
-            let mut slot = self.active.lock().await;
-            if slot.is_some() {
-                return Err("A run is already in progress".into());
-            }
-            *slot = Some(ActiveRun { state: state.clone(), approvals: HashMap::new(), cancel_tx });
+        // Two runs can start in the same millisecond.
+        let unique = uuid::Uuid::new_v4().simple().to_string();
+        let mut line = self.line.lock().await;
+        if line.closing {
+            return Err("The app is closing".into());
         }
-        let recorded = db::insert_run(
+        let run_id = format!("run-{}-{}", chrono::Utc::now().timestamp_millis(), &unique[..6]);
+        db::insert_run(
             &self.pool,
             &db::NewRun {
                 id: &run_id,
@@ -326,26 +381,70 @@ impl Engine {
                 project_path: &project_path,
             },
         )
-        .await;
-        if let Err(e) = recorded {
-            *self.active.lock().await = None;
-            return Err(e);
-        }
-        show_run(&*self.events, &state);
+        .await?;
 
-        let mut run = Run {
-            events: self.events.clone(),
+        let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
+        let state = RunState {
+            run_id: run_id.clone(),
+            pipeline_name: pipeline.name.clone(),
+            pipeline_id: pipeline.id.clone(),
+            project_path: Some(project_path.clone()),
+            started_at: chrono::Utc::now().to_rfc3339(),
+            status: "queued".into(),
+            node_results: HashMap::new(),
+            current_node: None,
+            total_cost_usd: 0.0,
+        };
+        let file = self.logs.as_deref().map(|folder| journal::path(folder, &run_id));
+        let journal = Arc::new(Journal::new(self.events.clone(), file.as_deref()));
+        let target = (project_path.clone(), pipeline.id.clone().unwrap_or_else(|| pipeline.name.clone()));
+        let active = Arc::new(Mutex::new(Some(ActiveRun { state, questions: HashMap::new(), cancel_tx })));
+        let run = Run {
+            journal: journal.clone(),
             pool: self.pool.clone(),
             id: run_id.clone(),
             cli_path: if cli_path.is_empty() { "claude".into() } else { cli_path },
             project_path,
-            active: self.active.clone(),
+            active: active.clone(),
             cancel,
             prior,
             secrets: Default::default(),
             confirmed: Default::default(),
         };
-        tokio::spawn(async move {
+        let waiting = Some(Ready { run, pipeline, inputs });
+        line.entries.push(Entry { id: run_id.clone(), target, active: active.clone(), journal: journal.clone(), waiting });
+        self.advance(&mut line).await;
+        if line.entries.iter().any(|e| e.id == run_id && e.waiting.is_some()) {
+            if let Some(active) = active.lock().await.as_ref() {
+                show_run(&journal, &active.state);
+            }
+        }
+        Ok(run_id)
+    }
+
+    /// Start those whose turn has come.
+    async fn advance(&self, line: &mut Line) {
+        while !line.closing && line.entries.iter().filter(|e| e.waiting.is_none()).count() < line.limit {
+            let busy: HashSet<_> = line.entries.iter().filter(|e| e.waiting.is_none()).map(|e| e.target.clone()).collect();
+            let next = line.entries.iter_mut().find(|e| e.waiting.is_some() && !busy.contains(&e.target));
+            let Some((entry, ready)) = next.and_then(|e| e.waiting.take().map(|ready| (e, ready))) else { return };
+            // Before anyone can see it as started: cancelling or quitting now must be noticed.
+            if let Some(active) = entry.active.lock().await.as_mut() {
+                active.state.status = "running".into();
+                match db::start_run(&self.pool, &entry.id).await {
+                    Ok(now) => active.state.started_at = now,
+                    Err(e) => log::error!("{}", e),
+                }
+                show_run(&entry.journal, &active.state);
+            }
+            tokio::spawn(self.clone().execute(ready));
+        }
+    }
+
+    // Not an `async fn`: `advance` starts it, and it calls `advance` when it is over.
+    fn execute(self, ready: Ready) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        Box::pin(async move {
+            let Ready { mut run, pipeline, inputs } = ready;
             // The system may ask to unlock the keychain: only when it is needed.
             let uses_secrets = |n: &PipelineNode| {
                 // Another pipeline: what it uses is only known once it is read.
@@ -360,50 +459,186 @@ impl Engine {
                 }
             }
             let run = Arc::new(run);
-            // In its own task: whatever happens inside, the slot below is freed.
+            // In its own task: whatever happens inside, its place in line is freed.
             let status = tokio::spawn(runner::run_pipeline(run.clone(), pipeline, inputs)).await;
             let status = status.unwrap_or_else(|e| {
                 log::error!("Run {} crashed: {}", run.id, e);
                 "failed".into()
             });
-            finish_run(&run, status).await;
-        });
-        Ok(run_id)
+            finish_run(&self.pool, &run.journal, &run.active, status).await;
+            let mut line = self.line.lock().await;
+            line.entries.retain(|e| e.id != run.id);
+            self.advance(&mut line).await;
+        })
     }
 
-    pub async fn cancel(&self) -> Result<(), String> {
-        let slot = self.active.lock().await;
-        slot.as_ref().ok_or("No active run")?.cancel_tx.send_replace(true);
+    pub async fn set_limit(&self, limit: usize) {
+        let mut line = self.line.lock().await;
+        line.limit = limit.max(1);
+        self.advance(&mut line).await;
+    }
+
+    pub async fn cancel(&self, run_id: &str) -> Result<(), String> {
+        let mut line = self.line.lock().await;
+        let i = line.entries.iter().position(|e| e.id == run_id).ok_or("This run is over")?;
+        if line.entries[i].waiting.is_some() {
+            let entry = line.entries.remove(i);
+            finish_run(&self.pool, &entry.journal, &entry.active, "cancelled".into()).await;
+        } else if let Some(active) = line.entries[i].active.lock().await.as_ref() {
+            active.cancel_tx.send_replace(true);
+        }
         Ok(())
     }
 
-    /// The app is quitting: start nothing more, and record that the run did not end by itself.
+    /// The app is quitting: start nothing more, and record that the runs did not end by
+    /// themselves. Those that wait are found at the next start.
     pub async fn interrupt(&self) {
-        if let Some(run) = self.active.lock().await.as_mut() {
-            run.state.status = "interrupted".into();
-            run.cancel_tx.send_replace(true);
+        let mut line = self.line.lock().await;
+        line.closing = true;
+        for entry in line.entries.iter().filter(|e| e.waiting.is_none()) {
+            if let Some(active) = entry.active.lock().await.as_mut() {
+                active.state.status = "interrupted".into();
+                active.cancel_tx.send_replace(true);
+            }
         }
+    }
+
+    async fn active(&self, run_id: &str) -> Option<ActiveRunHandle> {
+        self.line.lock().await.entries.iter().find(|e| e.id == run_id).map(|e| e.active.clone())
     }
 
     /// Give the user's answer to a question of the run.
     pub async fn answer(&self, run_id: &str, request_id: &str, approved: bool) -> Result<(), String> {
-        let mut slot = self.active.lock().await;
-        let run = slot.as_mut().filter(|run| run.state.run_id == run_id).ok_or("This run is over")?;
-        let answer = run.approvals.remove(request_id).ok_or("This approval is no longer waiting")?;
-        answer.send(approved).map_err(|_| "This approval is no longer waiting".to_string())
+        let active = self.active(run_id).await.ok_or("This run is over")?;
+        let mut active = active.lock().await;
+        let run = active.as_mut().ok_or("This run is over")?;
+        let question = run.questions.remove(request_id).ok_or("This approval is no longer waiting")?;
+        question.answer.send(approved).map_err(|_| "This approval is no longer waiting".to_string())
     }
 
-    pub async fn state(&self) -> Option<RunState> {
-        self.active.lock().await.as_ref().map(|run| run.state.clone())
+    fn journal_of(&self, run_id: &str) -> Option<PathBuf> {
+        // The id becomes the name of a file.
+        let is_safe = !run_id.is_empty() && run_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        self.logs.as_deref().filter(|_| is_safe).map(|folder| journal::path(folder, run_id))
+    }
+
+    /// Runs in progress or waiting, with all that happened in them.
+    pub async fn live(&self) -> Vec<RunView> {
+        let line = self.line.lock().await;
+        let mut views = Vec::new();
+        for entry in &line.entries {
+            let active = entry.active.lock().await;
+            let Some(active) = active.as_ref() else { continue };
+            let questions = active.questions.values().map(|q| q.asked.clone()).collect();
+            // Its state only changes along with an event, under the same lock.
+            views.push(RunView { state: active.state.clone(), logs: HashMap::new(), questions, seq: entry.journal.position() });
+        }
+        drop(line);
+        for view in &mut views {
+            view.logs = self.told(&view.state.run_id, view.seq).await.logs;
+        }
+        views
+    }
+
+    async fn told(&self, run_id: &str, until: u64) -> journal::Told {
+        let Some(path) = self.journal_of(run_id) else { return Default::default() };
+        tokio::task::spawn_blocking(move || journal::read(&path, until)).await.unwrap_or_default()
+    }
+
+    /// A run of the history, as it was at its end.
+    pub async fn past(&self, run_id: &str) -> Result<RunView, String> {
+        let row = db::get_run(&self.pool, run_id).await?.ok_or("Run not found")?;
+        let source = db::get_run_source(&self.pool, run_id).await?.ok_or("Run not found")?;
+        let told = self.told(run_id, u64::MAX).await;
+        let mut node_results = HashMap::new();
+        for step in db::get_run_steps(&self.pool, run_id).await? {
+            let result = NodeResult {
+                node_name: step.node_name.unwrap_or_else(|| step.node_id.clone()),
+                status: serde_json::from_value(step.status.into()).unwrap_or(NodeStatus::Failed),
+                exit_code: step.exit_code,
+                output: step.log_output.unwrap_or_default(),
+                started_at: step.started_at,
+                finished_at: step.finished_at,
+                attempt: step.attempt.max(1) as u32,
+                cost_usd: step.cost_usd,
+                node_id: step.node_id.clone(),
+            };
+            node_results.insert(step.node_id, result);
+        }
+        // Cut short with the app: nothing was recorded at their end.
+        for (node_id, (node_name, started_at)) in told.unfinished {
+            let output = "Interrupted when the app stopped".to_string();
+            let result = NodeResult {
+                node_id: node_id.clone(), node_name, status: NodeStatus::Cancelled, exit_code: None, output,
+                started_at, finished_at: None, attempt: 1, cost_usd: None,
+            };
+            node_results.insert(node_id, result);
+        }
+        let pipeline: Option<Pipeline> = source.pipeline_json.and_then(|json| serde_json::from_str(&json).ok());
+        let state = RunState {
+            run_id: row.id,
+            pipeline_name: row.pipeline_name,
+            pipeline_id: pipeline.and_then(|p| p.id),
+            project_path: source.project_path,
+            started_at: row.started_at,
+            status: row.status,
+            node_results,
+            current_node: None,
+            total_cost_usd: row.cost_usd,
+        };
+        Ok(RunView { state, logs: told.logs, questions: Vec::new(), seq: u64::MAX >> 11 })
+    }
+
+    /// To call once, when the app starts: runs it left unfinished are recorded as interrupted,
+    /// and what they were running is stopped.
+    pub async fn recover(&self) -> Result<(), String> {
+        let ids = db::mark_interrupted_runs(&self.pool).await?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        log::warn!("{} run(s) were interrupted when the app last stopped", ids.len());
+        let mut marks = HashSet::new();
+        for id in &ids {
+            marks.extend(self.told(id, u64::MAX).await.unfinished.keys().map(|step| crate::process::mark(id, step)));
+        }
+        let stopped = tokio::task::spawn_blocking(move || crate::process::stop_left_over(&marks)).await.unwrap_or(0);
+        if stopped > 0 {
+            log::warn!("{} program(s) they had left behind were stopped", stopped);
+        }
+        Ok(())
+    }
+
+    /// Forget the results and the logs of the runs older than this.
+    pub async fn clean(&self, days: u32) -> Result<(), String> {
+        let before = (chrono::Utc::now() - chrono::Duration::days(days.into())).to_rfc3339();
+        let old = db::forget_results(&self.pool, &before).await?;
+        for path in old.iter().filter_map(|id| self.journal_of(id)) {
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => log::warn!("{}: {}", path.display(), e),
+                _ => {}
+            }
+        }
+        // Held, so that no run starts meanwhile.
+        let line = self.line.lock().await;
+        if line.entries.is_empty() {
+            db::compact(&self.pool).await?;
+        }
+        Ok(())
+    }
+
+    /// Room taken by the logs, in bytes.
+    pub fn logs_size(&self) -> u64 {
+        let files = self.logs.as_deref().and_then(|folder| std::fs::read_dir(folder).ok());
+        files.into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum()
     }
 }
 
-fn show_run(events: &dyn Events, state: &RunState) {
-    events.send("run-update", serde_json::json!(state));
+fn show_run(journal: &Journal, state: &RunState) {
+    journal.send("run-update", serde_json::json!(state));
 }
 
-async fn finish_run(run: &Run, status: String) {
-    let mut slot = run.active.lock().await;
+async fn finish_run(pool: &SqlitePool, journal: &Journal, active: &ActiveRunHandle, status: String) {
+    let mut slot = active.lock().await;
     let Some(mut active) = slot.take() else { return };
     active.state.status = status;
     active.state.current_node = None;
@@ -415,10 +650,10 @@ async fn finish_run(run: &Run, status: String) {
         .filter(|r| active.state.status == "failed" && r.status == NodeStatus::Failed)
         .min_by_key(|r| r.finished_at.clone())
         .map(|r| r.node_id.as_str());
-    if let Err(e) = db::update_run_status(&run.pool, &run.id, &active.state.status, failed).await {
+    if let Err(e) = db::update_run_status(pool, &active.state.run_id, &active.state.status, failed).await {
         log::error!("{}", e);
     }
-    show_run(&*run.events, &active.state);
+    show_run(journal, &active.state);
 }
 
 /// The current version of the pipeline that ran. If it no longer exists: as it was.

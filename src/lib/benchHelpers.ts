@@ -83,6 +83,9 @@ export function makeRunRow(i: number): RunRow {
     resumed_from: null,
     failed_node_id: i % 3 === 0 ? "n0" : null,
     failed_step: null,
+    steps: 6,
+    failed_steps: 0,
+    cost_usd: 0.06,
   };
 }
 

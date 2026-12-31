@@ -8,6 +8,7 @@ import {
   Check, ChevronsUpDown, Folder, FolderPlus, FolderX, Lock, Play, Redo2, Sparkles, Square, Undo2,
 } from "lucide-react";
 import { chooseProject, saveCurrent, switchProject } from "../../lib/actions";
+import { useStudioRunning } from "../../hooks/useStudioRun";
 import { requestRun } from "../../lib/requestRun";
 import { logError, addToast } from "../../lib/errorReporter";
 import { cn } from "../../lib/utils";
@@ -31,7 +32,7 @@ export default function TopBar() {
   const redo = usePipelineStore((s) => s.redo);
   const canUndo = usePipelineStore((s) => s.canUndo);
   const canRedo = usePipelineStore((s) => s.canRedo);
-  const running = useRunStore((s) => s.running);
+  const running = useStudioRunning();
   const startRun = useRunStore((s) => s.startRun);
   const settings = useSettingsStore((s) => s.settings);
   const mode = useSettingsStore((s) => s.local.mode);
@@ -192,7 +193,7 @@ export default function TopBar() {
             <Button onClick={() => void saveCurrent()}>Save</Button>
           </>
         )}
-        {(inStudio || running) && (
+        {inStudio && (
           <Button
             variant={running ? "danger" : "primary"}
             disabled={!running && !currentPipeline}
