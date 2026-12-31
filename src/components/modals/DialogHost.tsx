@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
+import { Dialog as DialogPrimitive } from "radix-ui";
 import { useUIStore } from "../../stores/uiStore";
+import { Button } from "../ui/button";
+import { DialogFooter, dialogBox, dialogOverlay } from "../ui/dialog";
+import { cn } from "../../lib/utils";
 import DiffList from "./DiffList";
 
-const STYLES = {
-  primary: "bg-violet-600 text-white hover:bg-violet-500",
-  danger: "bg-red-600/20 text-red-300 hover:bg-red-600/30",
-  default: "bg-zinc-800 text-zinc-300 hover:bg-zinc-700",
-};
+const VARIANTS = { primary: "primary", danger: "destructive", default: "outline" } as const;
 
 /** Shows the question raised by `useUIStore.ask`. `window.confirm` cannot be used: Tauri makes it async. */
 export default function DialogHost() {
@@ -14,69 +14,62 @@ export default function DialogHost() {
   const answer = useUIStore((s) => s.answer);
   const ref = useRef<HTMLDivElement>(null);
 
+  // Keep the app's shortcuts (save, undo, delete…) from acting behind the dialog.
   useEffect(() => {
     if (!dialog) return;
-    const previous = document.activeElement as HTMLElement | null;
-    const buttons = () => [...(ref.current?.querySelectorAll("button") ?? [])];
-    buttons()[0]?.focus(); // the first choice changes nothing
-
-    // Keep the app's shortcuts (save, undo, delete…) from acting behind the dialog.
-    const onKeyDown = (e: KeyboardEvent) => {
-      e.stopPropagation();
-      if (e.key === "Escape") answer(null);
-      if (e.key === "Tab") {
-        e.preventDefault();
-        const all = buttons();
-        const step = e.shiftKey ? all.length - 1 : 1;
-        all[(all.indexOf(document.activeElement as HTMLButtonElement) + step) % all.length]?.focus();
-      }
+    const outside = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" && !ref.current?.contains(e.target as Node)) e.stopPropagation();
     };
-    window.addEventListener("keydown", onKeyDown, true);
+    const inside = (e: KeyboardEvent) => e.stopPropagation(); // once the dialog itself has seen the key
+    window.addEventListener("keydown", outside, true);
+    document.addEventListener("keydown", inside);
     return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      previous?.focus();
+      window.removeEventListener("keydown", outside, true);
+      document.removeEventListener("keydown", inside);
     };
-  }, [dialog, answer]);
+  }, [dialog]);
 
   if (!dialog) return null;
+  const hasPrimary = dialog.buttons.some((b) => b.style === "primary");
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60"
-      onMouseDown={(e) => e.target === e.currentTarget && answer(null)}
-    >
-      <div
-        ref={ref}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="dialog-title"
-        aria-describedby="dialog-message"
-        className="w-full max-w-md rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl"
-      >
-        <h2 id="dialog-title" className="text-sm font-semibold text-zinc-100">{dialog.title}</h2>
-        <p id="dialog-message" className="mt-2 text-sm break-words text-zinc-400">{dialog.message}</p>
-        {dialog.preview && (
-          <pre className="mt-3 max-h-60 overflow-auto rounded bg-black/40 p-2 font-mono text-[11px] break-all whitespace-pre-wrap text-zinc-300">
-            {dialog.preview}
-          </pre>
-        )}
-        {dialog.changes && (
-          <div className="mt-3 max-h-60 overflow-y-auto">
-            <DiffList entries={dialog.changes} />
+    <DialogPrimitive.Root open onOpenChange={(open) => !open && answer(null)}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className={cn(dialogOverlay, "z-[80]")} />
+        <DialogPrimitive.Content
+          key={`${dialog.title}\n${dialog.message}`}
+          ref={ref}
+          role="alertdialog"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            ref.current?.querySelector<HTMLElement>("[data-answers] button")?.focus(); // the first choice changes nothing
+          }}
+          className={cn(dialogBox, "z-[80] max-w-md")}
+        >
+          <div className="min-h-0 overflow-y-auto px-5 pt-5 pb-5">
+            <DialogPrimitive.Title className="text-sm font-semibold text-foreground">{dialog.title}</DialogPrimitive.Title>
+            <DialogPrimitive.Description className="mt-1.5 text-sm break-words text-muted">{dialog.message}</DialogPrimitive.Description>
+            {dialog.preview && (
+              <pre className="mt-3 max-h-60 overflow-auto rounded-md border border-border bg-background p-2.5 font-mono text-2xs break-all whitespace-pre-wrap text-secondary">
+                {dialog.preview}
+              </pre>
+            )}
+            {dialog.changes && (
+              <div className="mt-3 max-h-60 overflow-y-auto">
+                <DiffList entries={dialog.changes} />
+              </div>
+            )}
           </div>
-        )}
-        <div className="mt-5 flex justify-end gap-2">
-          {dialog.buttons.map((b) => (
-            <button
-              key={b.value}
-              onClick={() => answer(b.value)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:outline-none ${STYLES[b.style ?? "default"]}`}
-            >
-              {b.label}
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
+          <DialogFooter data-answers className="flex-wrap">
+            {dialog.buttons.map((b) => (
+              // One filled button at most: next to a main action, a dangerous one is only outlined
+              <Button key={b.value} variant={b.style === "danger" && hasPrimary ? "danger" : VARIANTS[b.style ?? "default"]} onClick={() => answer(b.value)}>
+                {b.label}
+              </Button>
+            ))}
+          </DialogFooter>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

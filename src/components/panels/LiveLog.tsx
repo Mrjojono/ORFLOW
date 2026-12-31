@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRunStore } from "../../stores/runStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -6,6 +6,12 @@ import { useProjectStore } from "../../stores/projectStore";
 import { canResume, type ApprovalRequest, type NodeResult, type NodeStatus } from "../../types/run";
 import { addToast } from "../../lib/errorReporter";
 import { formatDuration } from "../../lib/format";
+import { ArrowDown, ChevronRight, ShieldQuestionMark, SquarePlay } from "lucide-react";
+import { cn } from "../../lib/utils";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { EmptyState } from "../ui/sheet";
+import { Status, StatusIcon } from "../ui/status";
 import VirtualLogPane from "./VirtualLogPane";
 
 /** Hook that returns elapsed seconds since `startIso`, ticking every second while active. */
@@ -31,24 +37,6 @@ function formatElapsed(secs: number): string {
   const s = secs % 60;
   return `${m}m ${s}s`;
 }
-
-const statusColors: Record<NodeStatus, string> = {
-  Pending: "text-zinc-500",
-  Running: "text-blue-400",
-  Success: "text-green-400",
-  Failed: "text-red-400",
-  Skipped: "text-zinc-600",
-  Cancelled: "text-yellow-400",
-};
-
-const statusIcons: Record<NodeStatus, string> = {
-  Pending: "\u25CB",
-  Running: "\u25CF",
-  Success: "\u2713",
-  Failed: "\u2717",
-  Skipped: "\u2014",
-  Cancelled: "\u25A0",
-};
 
 function formatCost(cost: number): string {
   if (cost < 0.01) return `$${cost.toFixed(4)}`;
@@ -78,23 +66,32 @@ function LoopProgress({ logs, totalCost, loopStartCost }: { logs: string[]; tota
   const estimatedTotal = costPerIter * total;
 
   return (
-    <div className="flex items-center gap-3 px-4 py-1.5 text-xs border-b border-zinc-800/50 bg-pink-500/5">
-      <span className="text-pink-400 font-medium">Iteration {current}/{total}</span>
-      <span className="text-zinc-400">{formatCost(loopCost)} spent</span>
-      {current > 1 && (
-        <>
-          <span className="text-zinc-500">~{formatCost(costPerIter)}/iter</span>
-          <span className="text-amber-400">~{formatCost(estimatedTotal)} est. total</span>
-        </>
-      )}
-      <div className="flex-1">
-        <div className="h-1 rounded-full bg-zinc-800 overflow-hidden">
-          <div
-            className="h-full rounded-full bg-pink-500/60 transition-all duration-300"
-            style={{ width: `${Math.min(100, (current / total) * 100)}%` }}
-          />
-        </div>
+    <div className="px-4 pb-2">
+      <div className="flex items-center gap-3 text-2xs text-subtle tabular-nums">
+        <span className="font-medium text-secondary">Iteration {current}/{total}</span>
+        <span>{formatCost(loopCost)} spent</span>
+        {current > 1 && (
+          <>
+            <span>~{formatCost(costPerIter)}/iter</span>
+            <span>~{formatCost(estimatedTotal)} est. total</span>
+          </>
+        )}
       </div>
+      <div className="mt-1 h-1 overflow-hidden rounded-full bg-field">
+        <div
+          className="h-full rounded-full bg-info transition-all duration-300"
+          style={{ width: `${Math.min(100, (current / total) * 100)}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function LogBox({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="rounded-md border border-border bg-background px-2.5 py-2">
+      <div className="mb-1 text-2xs font-medium text-subtle">{title}</div>
+      {children}
     </div>
   );
 }
@@ -125,62 +122,41 @@ const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive
   const elapsed = useElapsed(result?.started_at, isRunning);
 
   return (
-    <div className="border-b border-zinc-800" data-node-id={nodeId}>
+    <div className="border-b border-border-subtle" data-node-id={nodeId}>
       {/* Node header - clickable to expand */}
       <div
         onClick={() => hasDetails && onToggle(nodeId)}
-        className={`flex items-center gap-2 px-4 py-2 ${
-          isHighlighted ? "bg-violet-500/15 ring-1 ring-inset ring-violet-500/30" : isActive ? "bg-zinc-800/50" : ""
-        } ${hasDetails ? "cursor-pointer hover:bg-zinc-800/30" : ""}`}
-      >
-        {hasDetails && (
-          <span className="text-[10px] text-zinc-600">
-            {isExpanded ? "\u25BC" : "\u25B6"}
-          </span>
+        className={cn(
+          "flex min-h-9 items-center gap-2 px-3 py-1.5 transition-colors duration-100",
+          isHighlighted ? "bg-hover" : isActive && "bg-elevated",
+          hasDetails && "cursor-pointer hover:bg-hover",
         )}
-        <span
-          className={`text-sm ${statusColors[status]} ${
-            status === "Running" ? "animate-pulse" : ""
-          }`}
+      >
+        <button
+          type="button"
+          aria-label={isExpanded ? "Hide details" : "Show details"}
+          aria-expanded={isExpanded}
+          disabled={!hasDetails}
+          onClick={(e) => { e.stopPropagation(); onToggle(nodeId); }}
+          className={cn("flex size-4 shrink-0 items-center justify-center rounded-sm text-subtle", !hasDetails && "invisible")}
         >
-          {statusIcons[status]}
-        </span>
-        <span className="text-xs font-medium text-zinc-300">
+          <ChevronRight className={cn("size-3.5 transition-transform duration-100", isExpanded && "rotate-90")} />
+        </button>
+        <StatusIcon status={status} />
+        <span className={cn("min-w-0 truncate text-xs font-medium", hasDetails ? "text-foreground" : "text-subtle")}>
           {name}
         </span>
-        {/* Completed duration */}
-        {result?.started_at && result?.finished_at && (
-          <span className="text-[10px] text-zinc-500">
-            {formatDuration(result.started_at, result.finished_at)}
-          </span>
-        )}
-        {/* Live elapsed timer while running */}
-        {isRunning && elapsed != null && (
-          <span className="text-[10px] tabular-nums text-blue-400/70">
-            {formatElapsed(elapsed)}
-          </span>
-        )}
-        {result?.exit_code !== null &&
-          result?.exit_code !== undefined && (
-            <span className="text-[10px] text-zinc-600">
-              exit: {result.exit_code}
-            </span>
+        <span className="ml-auto flex shrink-0 items-center gap-2.5 text-2xs text-subtle tabular-nums">
+          {nodeLogs.some((l) => l.includes("Using cached result")) && <Badge>cached</Badge>}
+          {result?.attempt && result.attempt > 1 && <span>attempt {result.attempt}</span>}
+          {result?.exit_code !== null && result?.exit_code !== undefined && <span>exit: {result.exit_code}</span>}
+          {/* Completed duration, or live timer while running */}
+          {result?.started_at && result?.finished_at && <span>{formatDuration(result.started_at, result.finished_at)}</span>}
+          {isRunning && elapsed != null && <span className="text-info">{formatElapsed(elapsed)}</span>}
+          {result?.cost_usd != null && result.cost_usd > 0 && (
+            <span className="font-medium text-secondary">{formatCost(result.cost_usd)}</span>
           )}
-        {result?.attempt && result.attempt > 1 && (
-          <span className="text-[10px] text-zinc-600">
-            attempt {result.attempt}
-          </span>
-        )}
-        {result?.cost_usd != null && result.cost_usd > 0 && (
-          <span className="text-[10px] text-violet-400">
-            {formatCost(result.cost_usd)}
-          </span>
-        )}
-        {nodeLogs.some((l) => l.includes("Using cached result")) && (
-          <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-medium text-emerald-400">
-            cached
-          </span>
-        )}
+        </span>
       </div>
 
       {/* Loop progress indicator */}
@@ -190,52 +166,42 @@ const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive
 
       {/* Expanded details */}
       {isExpanded && (
-        <>
+        <div className="flex flex-col gap-2 px-3 pb-3">
           {/* Structured output */}
           {result?.output && status !== "Running" && (
-            <div className="bg-zinc-900/50 px-4 py-2">
-              <div className="mb-1 text-[10px] font-medium uppercase text-zinc-500">Output</div>
-              <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-zinc-300">
+            <LogBox title="Output">
+              <pre className="max-h-32 overflow-y-auto font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-secondary">
                 {result.output}
               </pre>
-            </div>
+            </LogBox>
           )}
 
           {/* Log output */}
-          <div className="bg-zinc-950 px-4 py-2">
-            {nodeLogs.length > 0 && (
-              <>
-                <div className="mb-1 text-[10px] font-medium uppercase text-zinc-500">Logs</div>
-                {nodeLogs.length > 500 ? (
-                  <VirtualLogPane lines={nodeLogs} isRunning={isRunning} activeLogRef={activeLogRef} />
-                ) : (
-                  <pre
-                    ref={isActive ? activeLogRef : undefined}
-                    className={`${isRunning ? "max-h-96" : "max-h-60"} overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-zinc-400`}
-                  >
-                    {nodeLogs.join("\n")}
-                  </pre>
-                )}
-              </>
-            )}
-
-            {/* Loading indicator for running nodes */}
-            {isRunning && (
-              <div className="flex items-center gap-2 py-2">
-                <span className="flex gap-1">
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-400 [animation-delay:-0.3s]" />
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-400 [animation-delay:-0.15s]" />
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-blue-400" />
-                </span>
-                <span className="text-[11px] text-zinc-500">
+          {(nodeLogs.length > 0 || isRunning) && (
+            <LogBox title="Logs">
+              {nodeLogs.length > 500 ? (
+                <VirtualLogPane lines={nodeLogs} isRunning={isRunning} activeLogRef={activeLogRef} />
+              ) : nodeLogs.length > 0 && (
+                <pre
+                  ref={isActive ? activeLogRef : undefined}
+                  className={cn(
+                    "overflow-y-auto font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-muted",
+                    isRunning ? "max-h-96" : "max-h-60",
+                  )}
+                >
+                  {nodeLogs.join("\n")}
+                </pre>
+              )}
+              {isRunning && (
+                <p className={cn("text-2xs text-subtle", nodeLogs.length > 0 && "mt-1.5")}>
                   {nodeLogs.length === 0
                     ? "Waiting for output..."
                     : "Processing..."}
-                </span>
-              </div>
-            )}
-          </div>
-        </>
+                </p>
+              )}
+            </LogBox>
+          )}
+        </div>
       )}
     </div>
   );
@@ -381,9 +347,7 @@ export default memo(function LiveLog() {
 
   if (!runState || !runBelongsToPipeline) {
     return (
-      <div className="flex h-full items-center justify-center p-4 text-sm text-zinc-500">
-        No active run. Click Run to start a pipeline.
-      </div>
+      <EmptyState icon={<SquarePlay />} title="No active run. Click Run to start a pipeline." />
     );
   }
 
@@ -407,119 +371,81 @@ export default memo(function LiveLog() {
     }
   };
 
+  const budget = currentPipeline?.max_cost_usd;
+
   return (
     <div className="flex h-full flex-col">
       {/* Run status header */}
-      <div className="border-b border-zinc-700 px-4 py-2">
-        <div className="flex items-center justify-between">
+      <div className="flex min-h-12 shrink-0 items-center gap-3 border-b border-border px-4 py-2">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span
-              className={`text-xs font-medium ${
-                runState.status === "running"
-                  ? "text-blue-400"
-                  : runState.status === "success"
-                    ? "text-green-400"
-                    : runState.status === "failed"
-                      ? "text-red-400"
-                      : runState.status === "budget_exceeded"
-                        ? "text-amber-400"
-                        : "text-zinc-400"
-              }`}
-            >
-              {runState.status === "budget_exceeded" ? "BUDGET EXCEEDED" : runState.status.toUpperCase()}
-            </span>
-            <span className="text-xs text-zinc-600">
-              {runState.pipeline_name}
-            </span>
-            {runState.total_cost_usd > 0 && (
-              <span className="text-xs text-violet-400">
-                {formatCost(runState.total_cost_usd)}
-                {currentPipeline?.max_cost_usd != null && (
-                  <span className="text-zinc-500"> / ${currentPipeline.max_cost_usd.toFixed(2)} budget</span>
-                )}
-              </span>
-            )}
-            {runState.total_cost_usd === 0 && currentPipeline?.max_cost_usd != null && (
-              <span className="text-xs text-zinc-500">
-                Budget: ${currentPipeline.max_cost_usd.toFixed(2)}
-              </span>
-            )}
+            <Status
+              status={runState.status}
+              label={runState.status === "budget_exceeded" ? "BUDGET EXCEEDED" : runState.status.toUpperCase()}
+            />
+            <span className="min-w-0 truncate text-xs text-subtle">{runState.pipeline_name}</span>
           </div>
-          <div className="flex items-center gap-2">
-            {!running && runState.status !== "running" && (
-              <button
-                onClick={handleExport}
-                className="rounded bg-zinc-700/50 px-2 py-0.5 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-                title="Copy run report to clipboard"
-              >
-                Export
-              </button>
-            )}
-            {canResume(runState.status) && !running && (
-              <button
-                onClick={handleResume}
-                className="rounded bg-blue-600/20 px-2 py-0.5 text-xs text-blue-400 hover:bg-blue-600/30"
-              >
-                Resume
-              </button>
-            )}
-            {running && (
-              <button
-                onClick={() => cancelRun()}
-                className="rounded bg-red-600/20 px-2 py-0.5 text-xs text-red-400 hover:bg-red-600/30"
-              >
-                Cancel
-              </button>
-            )}
-          </div>
+          {runState.total_cost_usd > 0 ? (
+            <div className="mt-0.5 text-xs text-subtle tabular-nums">
+              <span className="font-medium text-secondary">{formatCost(runState.total_cost_usd)}</span>
+              {budget != null && <> / ${budget.toFixed(2)} budget</>}
+            </div>
+          ) : budget != null && (
+            <div className="mt-0.5 text-xs text-subtle tabular-nums">Budget: ${budget.toFixed(2)}</div>
+          )}
         </div>
+        {!running && runState.status !== "running" && (
+          <Button variant="ghost" size="sm" onClick={handleExport} title="Copy run report to clipboard">
+            Export
+          </Button>
+        )}
+        {canResume(runState.status) && !running && (
+          <Button size="sm" onClick={handleResume}>Resume</Button>
+        )}
+        {running && (
+          <Button variant="danger" size="sm" onClick={() => cancelRun()}>Cancel</Button>
+        )}
       </div>
 
-      {/* Approval request banner */}
-      {approvalRequests.map((request) => (
-        <div key={request.request_id} className="border-b border-yellow-500/30 bg-yellow-500/10 px-4 py-3">
-          <div className="mb-2 text-sm text-yellow-300">
-            Approval required for: <strong>{request.name}</strong>
-          </div>
-          {request.command && (
-            <div className="mb-2 text-xs text-yellow-200/80">
-              This command {request.reason}:
-              <pre className="mt-1 max-h-40 overflow-auto rounded bg-black/40 p-2 font-mono break-all whitespace-pre-wrap text-zinc-200">
-                {request.command}
-              </pre>
+      {/* Approval requests */}
+      {approvalRequests.length > 0 && (
+        <div className="flex max-h-[60%] shrink-0 flex-col gap-2 overflow-y-auto border-b border-border p-3">
+          {approvalRequests.map((request) => (
+            <div key={request.request_id} role="group" aria-label={`Approval: ${request.name}`} className="shrink-0 rounded-lg border border-border-strong bg-elevated p-3">
+              <div className="flex items-start gap-2 text-sm text-secondary">
+                <ShieldQuestionMark className="mt-0.5 size-4 shrink-0 text-warning" />
+                <span className="min-w-0 break-words">
+                  Approval required for: <strong className="font-semibold text-foreground">{request.name}</strong>
+                </span>
+              </div>
+              {request.command && (
+                <div className="mt-2 text-xs text-muted">
+                  This command {request.reason}:
+                  <pre className="mt-1 max-h-40 overflow-auto rounded-md border border-border bg-background p-2 font-mono text-2xs break-all whitespace-pre-wrap text-secondary">
+                    {request.command}
+                  </pre>
+                </div>
+              )}
+              <div className="mt-3 flex justify-end gap-2">
+                <Button variant="danger" size="sm" onClick={() => answer(request, false)}>Reject</Button>
+                <Button variant="primary" size="sm" onClick={() => answer(request, true)}>Approve</Button>
+              </div>
             </div>
-          )}
-          <div className="flex gap-2">
-            <button
-              onClick={() => answer(request, true)}
-              className="rounded bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-500"
-            >
-              Approve
-            </button>
-            <button
-              onClick={() => answer(request, false)}
-              className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-500"
-            >
-              Reject
-            </button>
-          </div>
+          ))}
         </div>
-      ))}
+      )}
 
       {/* Approval response confirmation */}
       {approvalResponse && approvalRequests.length === 0 && (
-        <div className={`border-b px-4 py-2 text-xs font-medium ${
-          approvalResponse === "approved"
-            ? "border-green-500/30 bg-green-500/10 text-green-400"
-            : "border-red-500/30 bg-red-500/10 text-red-400"
-        }`}>
+        <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-4 py-2 text-xs text-secondary">
+          <StatusIcon status={approvalResponse === "approved" ? "success" : "failed"} />
           Gate {approvalResponse === "approved" ? "approved" : "rejected"}
         </div>
       )}
 
       {/* Node results list */}
       <div className="relative flex-1">
-        <div ref={scrollContainerRef} className="absolute inset-0 overflow-y-auto">
+        <div ref={scrollContainerRef} className="absolute inset-0 overflow-y-auto pb-14">
           {nodeOrder.map((nodeId) => (
             <NodeRow
               key={nodeId}
@@ -540,13 +466,10 @@ export default memo(function LiveLog() {
         </div>
 
         {/* Floating scroll-to-latest button */}
-        <button
-          onClick={scrollToLatest}
-          className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5 rounded-full bg-zinc-700/80 px-3 py-1.5 text-xs font-medium text-zinc-300 shadow-lg hover:bg-zinc-600"
-        >
-          <span className="text-[10px]">{"\u25BC"}</span>
+        <Button size="sm" onClick={scrollToLatest} className="absolute right-3 bottom-3 z-10 bg-elevated">
+          <ArrowDown />
           Latest
-        </button>
+        </Button>
       </div>
     </div>
   );

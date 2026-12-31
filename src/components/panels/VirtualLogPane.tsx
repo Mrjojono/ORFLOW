@@ -70,7 +70,7 @@ export default function VirtualLogPane({ lines, isRunning, activeLogRef }: Virtu
               transform: `translateY(${virtualRow.start}px)`,
             }}
           >
-            <span className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-zinc-400">
+            <span className="whitespace-pre-wrap break-words font-mono text-2xs leading-relaxed text-muted">
               {lines[virtualRow.index]}
             </span>
           </div>

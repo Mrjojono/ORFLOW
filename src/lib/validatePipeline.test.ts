@@ -502,194 +502,14 @@ describe("sub-pipeline validation", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 5. Dead-end detection
+// 5. Final steps
 // ---------------------------------------------------------------------------
 
-describe("dead-end detection", () => {
-  it("should not warn when there is exactly one terminal node", () => {
-    const a = makeNode({ name: "Start" });
-    const b = makeNode({ name: "End" });
-    const errors = validatePipeline(
-      makePipeline([a, b], [makeEdge(a.id, b.id)]),
-    );
-    expect(errorsBySeverity(errors, "warning")).toHaveLength(0);
-  });
-
-  it("should warn when there are multiple terminal nodes", () => {
-    const a = makeNode({ name: "Start" });
-    const b = makeNode({ name: "DeadEnd1" });
-    const c = makeNode({ name: "DeadEnd2" });
-    const errors = validatePipeline(
-      makePipeline(
-        [a, b, c],
-        [makeEdge(a.id, b.id), makeEdge(a.id, c.id)],
-      ),
-    );
-    const warnings = errorsBySeverity(errors, "warning");
-    expect(warnings.length).toBe(2);
-    expect(warnings.some((w) => w.message.includes('"DeadEnd1"'))).toBe(true);
-    expect(warnings.some((w) => w.message.includes('"DeadEnd2"'))).toBe(true);
-  });
-
-  it("should skip comment nodes from dead-end analysis", () => {
-    const a = makeNode({ name: "Start" });
-    const b = makeNode({ name: "End" });
-    const comment = makeNode({ name: "Note", type: "comment" });
-    const errors = validatePipeline(
-      makePipeline([a, b, comment], [makeEdge(a.id, b.id)]),
-    );
-    expect(errors.some((e) => e.nodeId === comment.id)).toBe(false);
-  });
-
-  it("should not flag a source node (no incoming) as a dead end", () => {
-    const a = makeNode({ name: "Source" });
-    const b = makeNode({ name: "Middle" });
-    const c = makeNode({ name: "End" });
-    const errors = validatePipeline(
-      makePipeline([a, b, c], [makeEdge(a.id, b.id), makeEdge(b.id, c.id)]),
-    );
-    // Source has outgoing but no incoming — should not be flagged
-    expect(errors.some((w) => w.nodeId === a.id && w.severity === "warning")).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 5b. Dead-end detection: parallel groups
-// ---------------------------------------------------------------------------
-
-describe("dead-end detection for parallel groups", () => {
-  it("should NOT flag a parallel group as dead end when its children have outgoing edges", () => {
-    // Mimics ticket-to-pr: parallel group -> children -> downstream
-    const parallelGroup = makeNode({
-      name: "Run Tests",
-      type: "parallel",
-      instructions: "",
-      children: ["child-1", "child-2"],
-    });
-    const child1 = makeNode({ id: "child-1", name: "Backend Tests", type: "shell" });
-    const child2 = makeNode({ id: "child-2", name: "Frontend Tests", type: "shell" });
-    const downstream = makeNode({ name: "Fix Failures" });
-    const report = makeNode({ name: "Report Results" });
-
-    // Realistic: start -> parallel group, children -> fix-failures, fix-failures -> report
-    const start = makeNode({ name: "Start" });
-    const pipeline = makePipeline(
-      [start, parallelGroup, child1, child2, downstream, report],
-      [
-        makeEdge(start.id, parallelGroup.id),
-        // Children have outgoing edges
-        makeEdge(child1.id, downstream.id),
-        makeEdge(child2.id, downstream.id),
-        makeEdge(downstream.id, report.id),
-      ],
-    );
-
-    const errors = validatePipeline(pipeline);
-    const warnings = errorsBySeverity(errors, "warning");
-    // The parallel group should NOT be flagged as a dead end
-    expect(warnings.some((w) => w.nodeId === parallelGroup.id && w.message.includes("dead end"))).toBe(false);
-  });
-
-  it("should flag a parallel group as dead end when neither it nor its children have outgoing edges", () => {
-    const parallelGroup = makeNode({
-      name: "Run Tests",
-      type: "parallel",
-      instructions: "",
-      children: ["child-1", "child-2"],
-    });
-    const child1 = makeNode({ id: "child-1", name: "Backend Tests", type: "shell" });
-    const child2 = makeNode({ id: "child-2", name: "Frontend Tests", type: "shell" });
-    const start = makeNode({ name: "Start" });
-    const otherEnd = makeNode({ name: "Other End" });
-
-    const pipeline = makePipeline(
-      [start, parallelGroup, child1, child2, otherEnd],
-      [
-        makeEdge(start.id, parallelGroup.id),
-        makeEdge(start.id, otherEnd.id),
-        // No outgoing edges from children or from the group itself
-      ],
-    );
-
-    const errors = validatePipeline(pipeline);
-    const warnings = errorsBySeverity(errors, "warning");
-    // Both parallelGroup and otherEnd are terminal, so both flagged
-    expect(warnings.some((w) => w.nodeId === parallelGroup.id)).toBe(true);
-    expect(warnings.some((w) => w.nodeId === otherEnd.id)).toBe(true);
-  });
-
-  it("should not flag parallel group when only some children have outgoing edges", () => {
-    const parallelGroup = makeNode({
-      name: "Run Tests",
-      type: "parallel",
-      instructions: "",
-      children: ["child-1", "child-2"],
-    });
-    const child1 = makeNode({ id: "child-1", name: "Backend Tests", type: "shell" });
-    const child2 = makeNode({ id: "child-2", name: "Frontend Tests", type: "shell" });
-    const start = makeNode({ name: "Start" });
-    const next = makeNode({ name: "Next" });
-
-    const pipeline = makePipeline(
-      [start, parallelGroup, child1, child2, next],
-      [
-        makeEdge(start.id, parallelGroup.id),
-        // Only child1 has outgoing edge
-        makeEdge(child1.id, next.id),
-      ],
-    );
-
-    const errors = validatePipeline(pipeline);
-    const warnings = errorsBySeverity(errors, "warning");
-    // Parallel group should NOT be flagged (at least one child has outgoing)
-    expect(warnings.some((w) => w.nodeId === parallelGroup.id && w.message.includes("dead end"))).toBe(false);
-  });
-
-  it("should handle parallel group with empty children array", () => {
-    const parallelGroup = makeNode({
-      name: "Empty Group",
-      type: "parallel",
-      instructions: "",
-      children: [],
-    });
-    const start = makeNode({ name: "Start" });
-    const otherEnd = makeNode({ name: "Other End" });
-
-    const pipeline = makePipeline(
-      [start, parallelGroup, otherEnd],
-      [
-        makeEdge(start.id, parallelGroup.id),
-        makeEdge(start.id, otherEnd.id),
-      ],
-    );
-
-    const errors = validatePipeline(pipeline);
-    const warnings = errorsBySeverity(errors, "warning");
-    // No children with edges, so group is a dead end (along with otherEnd)
-    expect(warnings.some((w) => w.nodeId === parallelGroup.id)).toBe(true);
-  });
-
-  it("should handle parallel group with undefined children", () => {
-    const parallelGroup = makeNode({
-      name: "No Children",
-      type: "parallel",
-      instructions: "",
-      // children is undefined
-    });
-    const start = makeNode({ name: "Start" });
-    const otherEnd = makeNode({ name: "Other End" });
-
-    const pipeline = makePipeline(
-      [start, parallelGroup, otherEnd],
-      [
-        makeEdge(start.id, parallelGroup.id),
-        makeEdge(start.id, otherEnd.id),
-      ],
-    );
-
-    const errors = validatePipeline(pipeline);
-    const warnings = errorsBySeverity(errors, "warning");
-    expect(warnings.some((w) => w.nodeId === parallelGroup.id)).toBe(true);
+describe("final steps", () => {
+  it("accepts any number of them: each branch has its own", () => {
+    const [start, commit, undo] = ["Start", "Commit", "Undo"].map((name) => makeNode({ name }));
+    const edges = [makeEdge(start.id, commit.id), makeEdge(start.id, undo.id)];
+    expect(validatePipeline(makePipeline([start, commit, undo], edges))).toHaveLength(0);
   });
 });
 
@@ -798,7 +618,6 @@ describe("edge cases", () => {
     );
     // Should have: empty instructions on emptyAi, no pipeline_ref on subNoRef, disconnected on disconnected
     expect(errorsBySeverity(errors, "error").length).toBeGreaterThanOrEqual(2);
-    expect(errorsBySeverity(errors, "warning").length).toBeGreaterThanOrEqual(1);
   });
 
   it("should include nodeId on all node-specific errors", () => {
@@ -809,21 +628,6 @@ describe("edge cases", () => {
       if (err.message.includes("cycle")) continue; // cycle errors are pipeline-level
       expect(err.nodeId).toBeDefined();
     }
-  });
-
-  it("should not flag the only terminal node as a dead end even with complex upstream", () => {
-    const a = makeNode({ name: "A" });
-    const b = makeNode({ name: "B" });
-    const c = makeNode({ name: "C" });
-    const d = makeNode({ name: "Terminal" });
-    // A -> B -> D, A -> C -> D (diamond, single terminal)
-    const errors = validatePipeline(
-      makePipeline(
-        [a, b, c, d],
-        [makeEdge(a.id, b.id), makeEdge(a.id, c.id), makeEdge(b.id, d.id), makeEdge(c.id, d.id)],
-      ),
-    );
-    expect(errorsBySeverity(errors, "warning")).toHaveLength(0);
   });
 });
 

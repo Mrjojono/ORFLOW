@@ -1,8 +1,12 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import { detectClaudeCliDetailed } from "../../lib/tauri";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { Check, ExternalLink, Folder, Loader, X } from "lucide-react";
+import { Button, ButtonLink } from "../ui/button";
+import { Dialog, DialogBody } from "../ui/dialog";
+import { cn } from "../../lib/utils";
 
 interface SetupWizardProps {
   open: boolean;
@@ -22,64 +26,20 @@ const STEP_LABELS = [
 ] as const;
 
 const AUTO_ADVANCE_MS = 1000;
+const INSTALL_GUIDE = "https://docs.anthropic.com/en/docs/claude-code/getting-started";
 
-function CheckIcon({ className = "" }: { className?: string }) {
+/** The state of a check, in a flat square. */
+function StepIcon({ status, waiting }: { status: StepStatus; waiting?: ReactNode }) {
   return (
-    <svg
-      className={`h-5 w-5 ${className}`}
-      fill="none"
-      viewBox="0 0 24 24"
-      stroke="currentColor"
-      strokeWidth={2.5}
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M4.5 12.75l6 6 9-13.5"
-      />
-    </svg>
-  );
-}
-
-function Spinner() {
-  return (
-    <svg
-      className="h-5 w-5 animate-spin text-violet-400"
-      fill="none"
-      viewBox="0 0 24 24"
-    >
-      <circle
-        className="opacity-25"
-        cx="12"
-        cy="12"
-        r="10"
-        stroke="currentColor"
-        strokeWidth="4"
-      />
-      <path
-        className="opacity-75"
-        fill="currentColor"
-        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-      />
-    </svg>
-  );
-}
-
-function XIcon() {
-  return (
-    <svg
-      className="h-5 w-5 text-red-400"
-      fill="none"
-      viewBox="0 0 24 24"
-      stroke="currentColor"
-      strokeWidth={2}
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M6 18L18 6M6 6l12 12"
-      />
-    </svg>
+    <div className="flex size-11 items-center justify-center rounded-lg border border-border bg-elevated [&_svg]:size-5">
+      {status === "passed" ? (
+        <Check className="text-success" />
+      ) : status === "failed" ? (
+        waiting ?? <X className="text-danger" />
+      ) : (
+        <Loader className="animate-spin text-muted" />
+      )}
+    </div>
   );
 }
 
@@ -245,357 +205,190 @@ export default function SetupWizard({
     onComplete();
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      onClick={onCancel}
-    >
-      <div
-        className="w-full max-w-lg rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-zinc-700 px-6 py-4">
-          <h2 className="text-sm font-semibold text-zinc-100">
-            Setup Required
-          </h2>
-          <button
-            onClick={onCancel}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-          >
-            <svg
-              className="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-          </button>
-        </div>
-
-        {/* Step indicators */}
-        <div className="flex items-center justify-center gap-2 border-b border-zinc-800 px-6 py-3">
-          {STEP_LABELS.map((label, i) => {
-            const isCompleted = i < step;
-            const isActive = i === step;
-            return (
-              <div key={label} className="flex items-center gap-2">
-                <div className="flex flex-col items-center gap-1">
-                  <div
-                    className={`h-2.5 w-2.5 rounded-full transition-colors ${
-                      isCompleted
-                        ? "bg-green-500"
-                        : isActive
-                          ? "bg-violet-500"
-                          : "bg-zinc-600"
-                    }`}
-                  />
-                  <span
-                    className={`text-[10px] ${
-                      isActive
-                        ? "font-medium text-zinc-200"
-                        : isCompleted
-                          ? "text-green-400"
-                          : "text-zinc-500"
-                    }`}
-                  >
-                    {label}
-                  </span>
-                </div>
-                {i < STEP_LABELS.length - 1 && (
-                  <div
-                    className={`mb-3 h-px w-8 ${
-                      isCompleted ? "bg-green-500/50" : "bg-zinc-700"
-                    }`}
-                  />
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Step content */}
-        <div className="px-6 py-5">
-          {/* ---- Step 0: CLI Detection ---- */}
-          {step === 0 && (
-            <div className="flex flex-col items-center gap-4 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-zinc-800">
-                {cliStatus === "checking" && <Spinner />}
-                {cliStatus === "passed" && (
-                  <CheckIcon className="text-green-400" />
-                )}
-                {cliStatus === "failed" && <XIcon />}
-                {cliStatus === "pending" && <Spinner />}
-              </div>
-              <div>
-                <h3 className="text-sm font-medium text-zinc-100">
-                  Claude Code CLI
-                </h3>
-                {cliStatus === "checking" && (
-                  <p className="mt-1 text-xs text-zinc-400">
-                    Detecting Claude Code CLI...
-                  </p>
-                )}
-                {cliStatus === "passed" && (
-                  <div className="mt-1">
-                    <p className="text-xs text-green-400">
-                      Found at {cliPathDetected}
-                    </p>
-                    {cliVersion && (
-                      <p className="mt-0.5 text-xs text-zinc-500">
-                        Version {cliVersion}
-                      </p>
-                    )}
-                  </div>
-                )}
-                {cliStatus === "failed" && (
-                  <div className="mt-2 flex flex-col items-center gap-3">
-                    <p className="text-xs text-zinc-400">
-                      Claude Code CLI was not found on this system.
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <a
-                        href="https://docs.anthropic.com/en/docs/claude-code/getting-started"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500"
-                      >
-                        Install Claude Code
-                      </a>
-                      <button
-                        onClick={() => {
-                          setCliStatus("pending");
-                          checkCli();
-                        }}
-                        className="rounded-lg border border-zinc-600 px-4 py-2 text-xs font-medium text-zinc-300 hover:border-zinc-500 hover:bg-zinc-800"
-                      >
-                        I've installed it
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+    <Dialog
+      open={isOpen}
+      onClose={onCancel}
+      title="Setup Required"
+      className="max-w-xl"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onCancel} className="mr-auto">Cancel</Button>
+          {step > 0 && step < 3 && (
+            <Button variant="outline" onClick={() => setStep((s) => s - 1)}>Back</Button>
           )}
+          {step < 3 ? (
+            <Button
+              variant="primary"
+              onClick={() => setStep((s) => s + 1)}
+              disabled={
+                (step === 0 && cliStatus !== "passed") ||
+                (step === 1 && authStatus !== "passed") ||
+                (step === 2 && projectStatus !== "passed")
+              }
+            >
+              Next
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={handleStartPipeline}>Start Pipeline</Button>
+          )}
+        </>
+      }
+    >
+      {/* Step indicators */}
+      <ol className="flex shrink-0 items-center gap-2 border-b border-border px-5 py-3">
+        {STEP_LABELS.map((label, i) => {
+          const done = i < step;
+          const active = i === step;
+          return (
+            <li key={label} aria-current={active ? "step" : undefined} className="flex items-center gap-2 [&:not(:last-child)]:flex-1">
+              <span
+                className={cn(
+                  "flex size-5 shrink-0 items-center justify-center rounded-full border text-2xs tabular-nums",
+                  active ? "border-ring text-foreground" : "border-border text-subtle",
+                )}
+              >
+                {done ? <Check className="size-3 text-success" /> : i + 1}
+              </span>
+              <span className={cn("text-xs whitespace-nowrap", active ? "font-medium text-foreground" : "text-subtle")}>{label}</span>
+              {i < STEP_LABELS.length - 1 && <span className="h-px min-w-2 flex-1 bg-border" />}
+            </li>
+          );
+        })}
+      </ol>
 
-          {/* ---- Step 1: Authentication ---- */}
-          {step === 1 && (
-            <div className="flex flex-col items-center gap-4 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-zinc-800">
-                {authStatus === "checking" && <Spinner />}
-                {authStatus === "passed" && (
-                  <CheckIcon className="text-green-400" />
-                )}
-                {authStatus === "failed" && <XIcon />}
-                {authStatus === "pending" && <Spinner />}
-              </div>
-              <div>
-                <h3 className="text-sm font-medium text-zinc-100">
-                  Authentication
-                </h3>
-                {authStatus === "checking" && (
-                  <p className="mt-1 text-xs text-zinc-400">
-                    Checking authentication...
+      <DialogBody className="py-8">
+        {/* ---- Step 0: CLI Detection ---- */}
+        {step === 0 && (
+          <div className="flex flex-col items-center gap-4 text-center">
+            <StepIcon status={cliStatus} />
+            <div>
+              <h3 className="text-sm font-medium text-foreground">Claude Code CLI</h3>
+              {cliStatus === "checking" && (
+                <p className="mt-1 text-xs text-muted">Detecting Claude Code CLI...</p>
+              )}
+              {cliStatus === "passed" && (
+                <>
+                  <p className="mt-1 text-xs break-all text-muted">Found at {cliPathDetected}</p>
+                  {cliVersion && <p className="mt-0.5 text-xs text-subtle">Version {cliVersion}</p>}
+                </>
+              )}
+              {cliStatus === "failed" && (
+                <>
+                  <p className="mt-1 text-xs text-muted">Claude Code CLI was not found on this system.</p>
+                  <div className="mt-4 flex items-center justify-center gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setCliStatus("pending");
+                        checkCli();
+                      }}
+                    >
+                      I've installed it
+                    </Button>
+                    <ButtonLink href={INSTALL_GUIDE} target="_blank" rel="noopener noreferrer">
+                      Install Claude Code
+                      <ExternalLink className="!size-3.5" />
+                    </ButtonLink>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ---- Step 1: Authentication ---- */}
+        {step === 1 && (
+          <div className="flex flex-col items-center gap-4 text-center">
+            <StepIcon status={authStatus} />
+            <div>
+              <h3 className="text-sm font-medium text-foreground">Authentication</h3>
+              {authStatus === "checking" && (
+                <p className="mt-1 text-xs text-muted">Checking authentication...</p>
+              )}
+              {authStatus === "passed" && (
+                <p className="mt-1 text-xs text-muted">Authenticated and ready</p>
+              )}
+              {authStatus === "failed" && (
+                <>
+                  <p className="mt-1 text-xs text-muted">
+                    Claude Code does not appear to be signed in. Please sign in via the CLI first.
                   </p>
-                )}
-                {authStatus === "passed" && (
-                  <p className="mt-1 text-xs text-green-400">
-                    Authenticated and ready
-                  </p>
-                )}
-                {authStatus === "failed" && (
-                  <div className="mt-2 flex flex-col items-center gap-3">
-                    <p className="text-xs text-zinc-400">
-                      Claude Code does not appear to be signed in. Please sign in
-                      via the CLI first.
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <a
-                        href="https://docs.anthropic.com/en/docs/claude-code/getting-started"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500"
-                      >
-                        Sign in to Claude
-                      </a>
-                      <button
-                        onClick={async () => {
-                          setAuthStatus("checking");
-                          try {
-                            const result = await detectClaudeCliDetailed();
-                            if (result.version) {
-                              setCliVersion(result.version);
-                              setAuthStatus("passed");
-                            } else {
-                              setAuthStatus("failed");
-                            }
-                          } catch {
+                  <div className="mt-4 flex items-center justify-center gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={async () => {
+                        setAuthStatus("checking");
+                        try {
+                          const result = await detectClaudeCliDetailed();
+                          if (result.version) {
+                            setCliVersion(result.version);
+                            setAuthStatus("passed");
+                          } else {
                             setAuthStatus("failed");
                           }
-                        }}
-                        className="rounded-lg border border-zinc-600 px-4 py-2 text-xs font-medium text-zinc-300 hover:border-zinc-500 hover:bg-zinc-800"
-                      >
-                        I've signed in
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ---- Step 2: Project Selection ---- */}
-          {step === 2 && (
-            <div className="flex flex-col items-center gap-4 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-zinc-800">
-                {projectStatus === "checking" && <Spinner />}
-                {projectStatus === "passed" && (
-                  <CheckIcon className="text-green-400" />
-                )}
-                {projectStatus === "failed" && (
-                  <svg
-                    className="h-5 w-5 text-zinc-400"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth={1.5}
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z"
-                    />
-                  </svg>
-                )}
-                {projectStatus === "pending" && <Spinner />}
-              </div>
-              <div>
-                <h3 className="text-sm font-medium text-zinc-100">
-                  Project Selection
-                </h3>
-                {projectStatus === "passed" && selectedProjectName && (
-                  <div className="mt-1">
-                    <p className="text-xs text-green-400">
-                      {selectedProjectName}
-                    </p>
-                    <p className="mt-0.5 text-[10px] text-zinc-500 truncate max-w-xs">
-                      {selectedProjectPath}
-                    </p>
-                  </div>
-                )}
-                {projectStatus === "failed" && (
-                  <div className="mt-2 flex flex-col items-center gap-3">
-                    <p className="text-xs text-zinc-400">
-                      Which project folder should AgentFlow work on?
-                    </p>
-                    <button
-                      onClick={handleSelectProject}
-                      className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500"
+                        } catch {
+                          setAuthStatus("failed");
+                        }
+                      }}
                     >
-                      <svg
-                        className="h-4 w-4"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth={2}
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M3.75 9.776c.112-.017.227-.026.344-.026h15.812c.117 0 .232.009.344.026m-16.5 0a2.25 2.25 0 00-1.883 2.542l.857 6a2.25 2.25 0 002.227 1.932H19.05a2.25 2.25 0 002.227-1.932l.857-6a2.25 2.25 0 00-1.883-2.542m-16.5 0V6A2.25 2.25 0 016 3.75h3.879a1.5 1.5 0 011.06.44l2.122 2.12a1.5 1.5 0 001.06.44H18A2.25 2.25 0 0120.25 9v.776"
-                        />
-                      </svg>
-                      Choose Folder
-                    </button>
+                      I've signed in
+                    </Button>
+                    <ButtonLink href={INSTALL_GUIDE} target="_blank" rel="noopener noreferrer">
+                      Sign in to Claude
+                      <ExternalLink className="!size-3.5" />
+                    </ButtonLink>
                   </div>
-                )}
-              </div>
+                </>
+              )}
             </div>
-          )}
-
-          {/* ---- Step 3: Confirmation ---- */}
-          {step === 3 && (
-            <div className="flex flex-col gap-4">
-              <div className="flex items-center justify-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-green-500/10">
-                  <CheckIcon className="text-green-400" />
-                </div>
-              </div>
-              <h3 className="text-center text-sm font-medium text-zinc-100">
-                Ready to Run
-              </h3>
-              <div className="rounded-lg border border-zinc-700 bg-zinc-800 p-4">
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-start gap-3">
-                    <span className="mt-0.5 text-xs font-medium text-zinc-500">
-                      CLI
-                    </span>
-                    <span className="text-xs text-zinc-300 break-all">
-                      {cliPathDetected ?? "Not detected"}
-                    </span>
-                  </div>
-                  <div className="h-px bg-zinc-700" />
-                  <div className="flex items-start gap-3">
-                    <span className="mt-0.5 text-xs font-medium text-zinc-500">
-                      Project
-                    </span>
-                    <span className="text-xs text-zinc-300 break-all">
-                      {selectedProjectPath ?? "Not selected"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={handleStartPipeline}
-                className="w-full rounded-lg bg-violet-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-violet-500"
-              >
-                Start Pipeline
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Footer navigation */}
-        <div className="flex items-center justify-between border-t border-zinc-800 px-6 py-3">
-          <button
-            onClick={onCancel}
-            className="text-xs text-zinc-500 hover:text-zinc-300"
-          >
-            Cancel
-          </button>
-          <div className="flex items-center gap-2">
-            {step > 0 && step < 3 && (
-              <button
-                onClick={() => setStep((s) => s - 1)}
-                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-500 hover:bg-zinc-800"
-              >
-                Back
-              </button>
-            )}
-            {step < 3 && (
-              <button
-                onClick={() => setStep((s) => s + 1)}
-                disabled={
-                  (step === 0 && cliStatus !== "passed") ||
-                  (step === 1 && authStatus !== "passed") ||
-                  (step === 2 && projectStatus !== "passed")
-                }
-                className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Next
-              </button>
-            )}
           </div>
-        </div>
-      </div>
-    </div>
+        )}
+
+        {/* ---- Step 2: Project Selection ---- */}
+        {step === 2 && (
+          <div className="flex flex-col items-center gap-4 text-center">
+            <StepIcon status={projectStatus} waiting={<Folder className="text-muted" />} />
+            <div>
+              <h3 className="text-sm font-medium text-foreground">Project Selection</h3>
+              {projectStatus === "passed" && selectedProjectName && (
+                <>
+                  <p className="mt-1 text-xs text-muted">{selectedProjectName}</p>
+                  <p className="mt-0.5 max-w-xs truncate text-2xs text-subtle">{selectedProjectPath}</p>
+                </>
+              )}
+              {projectStatus === "failed" && (
+                <>
+                  <p className="mt-1 text-xs text-muted">Which project folder should AgentFlow work on?</p>
+                  <Button onClick={handleSelectProject} className="mt-4">
+                    <Folder />
+                    Choose Folder
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ---- Step 3: Confirmation ---- */}
+        {step === 3 && (
+          <div className="flex flex-col items-center gap-4">
+            <StepIcon status="passed" />
+            <h3 className="text-sm font-medium text-foreground">Ready to Run</h3>
+            <dl className="w-full divide-y divide-border-subtle rounded-lg border border-border bg-elevated text-xs">
+              {[
+                ["CLI", cliPathDetected ?? "Not detected"],
+                ["Project", selectedProjectPath ?? "Not selected"],
+              ].map(([name, value]) => (
+                <div key={name} className="flex gap-4 px-4 py-2.5">
+                  <dt className="w-14 shrink-0 text-subtle">{name}</dt>
+                  <dd className="min-w-0 break-all text-secondary">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
+      </DialogBody>
+    </Dialog>
   );
 }

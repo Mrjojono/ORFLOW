@@ -3,6 +3,18 @@ import { useErrorLogStore } from "../../stores/errorLogStore";
 import { useUIStore } from "../../stores/uiStore";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { addToast, buildGitHubIssueUrl, formatErrorsForExport } from "../../lib/errorReporter";
+import { Check, CircleCheck, CircleX, Copy, Info, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
+import { EmptyState, SheetBody } from "../ui/sheet";
+import { Tabs } from "../ui/tabs";
+
+function levelStyle(level: string): { icon: LucideIcon; color: string } {
+  const upper = level.toUpperCase();
+  if (upper.includes("ERROR")) return { icon: CircleX, color: "text-danger" };
+  if (upper.includes("WARN")) return { icon: TriangleAlert, color: "text-warning" };
+  return { icon: Info, color: "text-info" };
+}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -86,111 +98,68 @@ export default memo(function ErrorLog() {
     if (answer === "clear") clearLog();
   };
 
-  const levelBadge = (level: string) => {
-    const upper = level.toUpperCase();
-    if (upper.includes("ERROR"))
-      return "bg-red-500/20 text-red-400";
-    if (upper.includes("WARN"))
-      return "bg-amber-500/20 text-amber-400";
-    return "bg-blue-500/20 text-blue-400";
-  };
-
   return (
     <div className="flex h-full flex-col">
-      {/* Tabs */}
-      <div className="flex border-b border-zinc-700">
-        <button
-          onClick={() => setTab("session")}
-          className={`flex-1 px-3 py-2 text-xs font-medium ${
-            tab === "session"
-              ? "border-b-2 border-violet-400 text-zinc-200"
-              : "text-zinc-500 hover:text-zinc-300"
-          }`}
-        >
-          Session ({sessionErrors.length})
-        </button>
-        <button
-          onClick={() => setTab("file")}
-          className={`flex-1 px-3 py-2 text-xs font-medium ${
-            tab === "file"
-              ? "border-b-2 border-violet-400 text-zinc-200"
-              : "text-zinc-500 hover:text-zinc-300"
-          }`}
-        >
-          Log File
-        </button>
-      </div>
+      <Tabs
+        aria-label="Source"
+        value={tab}
+        onValueChange={setTab}
+        items={[
+          { value: "session", label: `Session (${sessionErrors.length})` },
+          { value: "file", label: "Log File" },
+        ]}
+        className="pt-1"
+      />
 
       {/* Actions */}
-      <div className="flex items-center gap-1 border-b border-zinc-800 px-3 py-2">
-        <button
-          onClick={handleCopy}
-          className="rounded px-2 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-        >
+      <div className="flex shrink-0 items-center gap-0.5 border-b border-border-subtle px-2 py-1.5">
+        <Button variant="ghost" size="xs" onClick={handleCopy}>
+          {copied ? <Check /> : <Copy />}
           {copied ? "Copied!" : "Copy"}
-        </button>
-        <button
-          onClick={handleCopyFullLog}
-          className="rounded px-2 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-        >
-          Copy Full Log
-        </button>
-        <button
-          onClick={handleGitHubIssue}
-          className="rounded px-2 py-1 text-[10px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-        >
-          GitHub Issue
-        </button>
-        <div className="flex-1" />
-        <button
-          onClick={handleClear}
-          className="rounded px-2 py-1 text-[10px] text-red-400/70 hover:bg-zinc-800 hover:text-red-400"
-        >
+        </Button>
+        <Button variant="ghost" size="xs" onClick={handleCopyFullLog}>Copy Full Log</Button>
+        <Button variant="ghost" size="xs" onClick={handleGitHubIssue}>GitHub Issue</Button>
+        <Button variant="ghost" size="xs" onClick={handleClear} className="ml-auto hover:enabled:text-danger">
+          <Trash2 />
           Clear
-        </button>
+        </Button>
       </div>
 
       {/* Log path info (file tab only) */}
       {tab === "file" && logPath && (
-        <div className="border-b border-zinc-800 px-3 py-1.5 text-[10px] text-zinc-600">
-          <div className="truncate">{logPath}</div>
-          <div>{formatSize(logSizeBytes)}</div>
+        <div className="flex shrink-0 gap-3 border-b border-border-subtle px-4 py-2 text-2xs text-subtle">
+          <span className="min-w-0 flex-1 truncate font-mono" title={logPath}>{logPath}</span>
+          <span className="shrink-0 tabular-nums">{formatSize(logSizeBytes)}</span>
         </div>
       )}
 
       {/* Entries */}
-      <div className="flex-1 overflow-y-auto">
-        {entries.length === 0 ? (
-          <div className="flex h-full items-center justify-center p-4 text-sm text-zinc-500">
-            {tab === "session"
-              ? "No errors this session."
-              : "No errors or warnings in log file."}
-          </div>
-        ) : (
-          entries.map((entry, i) => (
-            <div
-              key={`${entry.timestamp}-${i}`}
-              className="border-b border-zinc-800/50 px-3 py-2"
-            >
-              <div className="flex items-center gap-2">
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${levelBadge(entry.level)}`}
-                >
-                  {entry.level}
-                </span>
-                {entry.timestamp && (
-                  <span className="text-[10px] text-zinc-600">
-                    {entry.timestamp}
-                  </span>
-                )}
+      {entries.length === 0 ? (
+        <EmptyState
+          icon={<CircleCheck />}
+          title={tab === "session"
+            ? "No errors this session."
+            : "No errors or warnings in log file."}
+        />
+      ) : (
+        <SheetBody className="divide-y divide-border-subtle">
+          {entries.map((entry, i) => {
+            const { icon: Icon, color } = levelStyle(entry.level);
+            return (
+              <div key={`${entry.timestamp}-${i}`} className="flex gap-2.5 px-4 py-2.5">
+                <Icon aria-hidden className={cn("mt-px size-3.5 shrink-0", color)} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 text-2xs text-subtle">
+                    <span className="font-medium text-muted">{entry.level}</span>
+                    {entry.timestamp && <span className="truncate tabular-nums">{entry.timestamp}</span>}
+                  </div>
+                  <div className="mt-0.5 text-xs break-words text-secondary">{entry.message}</div>
+                </div>
               </div>
-              <div className="mt-1 text-xs text-zinc-400 break-all">
-                {entry.message}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
+            );
+          })}
+        </SheetBody>
+      )}
     </div>
   );
 });

@@ -1,5 +1,7 @@
 import { useUIStore } from "../../stores/uiStore";
 import ErrorBoundary from "../ErrorBoundary";
+import { CloseButton } from "../ui/button";
+import { cn } from "../../lib/utils";
 import AgentLibrary from "./AgentLibrary";
 import AgentEditor from "./AgentEditor";
 import Settings from "./Settings";
@@ -30,38 +32,21 @@ export default function SidePanel() {
   }[panelView ?? "library"];
 
   return (
-    <div
-      className={`absolute top-0 right-0 h-full border-l border-[var(--border)] bg-[var(--bg-secondary)] shadow-xl transition-[width] duration-200 ${
-        panelOpen ? "w-96" : "w-0 overflow-hidden border-l-0"
-      }`}
+    <aside
+      aria-label={panelOpen ? title : undefined}
+      className={cn(
+        "nokey absolute top-0 right-0 h-full border-border bg-surface transition-[width] duration-200",
+        panelOpen ? "w-100 border-l" : "w-0 overflow-hidden",
+      )}
     >
       {panelOpen && (
         <div className="flex h-full flex-col">
-          {/* Panel header */}
-          <div className="flex h-10 items-center justify-between border-b border-[var(--border)] px-4">
-            <span className="text-sm font-medium text-zinc-200">{title}</span>
-            <button
-              onClick={closePanel}
-              className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
-            >
-              <svg
-                className="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M6 18L18 6M6 6l12 12"
-                />
-              </svg>
-            </button>
+          <div className="flex h-12 shrink-0 items-center justify-between border-b border-border pr-2.5 pl-4">
+            <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+            <CloseButton onClick={closePanel} />
           </div>
 
-          {/* Panel content */}
-          <div className="flex-1 overflow-y-auto overflow-x-hidden">
+          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
             <ErrorBoundary>
               {panelView === "library" && <AgentLibrary />}
               {panelView === "editor" && <AgentEditor />}
@@ -77,6 +62,6 @@ export default function SidePanel() {
           </div>
         </div>
       )}
-    </div>
+    </aside>
   );
 }

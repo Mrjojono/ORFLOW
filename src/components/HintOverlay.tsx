@@ -1,5 +1,8 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
+import { CircleQuestionMark } from "lucide-react";
 import { useSettingsStore } from "../stores/settingsStore";
+import { CloseButton } from "./ui/button";
+import { Tooltip } from "./ui/tooltip";
 
 // ---------------------------------------------------------------------------
 // HintOverlay – contextual hint banner that can be permanently dismissed
@@ -45,81 +48,24 @@ export default function HintOverlay({
         visible ? "opacity-100" : "opacity-0"
       } ${className}`}
     >
-      <div className="flex items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2">
-        <p className="flex-1 text-xs text-violet-300">{content}</p>
-        <button
-          onClick={handleDismiss}
-          className="shrink-0 rounded p-0.5 text-violet-400 hover:text-violet-200"
-          aria-label="Dismiss hint"
-        >
-          <svg
-            className="h-3 w-3"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2}
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M6 18L18 6M6 6l12 12"
-            />
-          </svg>
-        </button>
+      <div className="flex items-center gap-2 rounded-lg border border-border bg-elevated py-2 pr-2 pl-3">
+        <p className="flex-1 text-xs text-secondary">{content}</p>
+        <CloseButton size="icon-xs" onClick={handleDismiss} aria-label="Dismiss hint" />
       </div>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// HelpIcon – small "?" circle that toggles a tooltip on click
+// HelpIcon – small "?" with an explanation
 // ---------------------------------------------------------------------------
 
-interface HelpIconProps {
-  text: string;
-}
-
-export function HelpIcon({ text }: HelpIconProps) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  const handleClickOutside = useCallback(
-    (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false);
-      }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    if (open) {
-      document.addEventListener("mousedown", handleClickOutside);
-      return () =>
-        document.removeEventListener("mousedown", handleClickOutside);
-    }
-  }, [open, handleClickOutside]);
-
+export function HelpIcon({ text }: { text: string }) {
   return (
-    <div ref={containerRef} className="relative inline-flex">
-      <button
-        onClick={() => setOpen((prev) => !prev)}
-        className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-zinc-600 text-[9px] leading-none text-zinc-500 hover:border-zinc-400 hover:text-zinc-300"
-        aria-label="Show help"
-      >
-        ?
+    <Tooltip text={text}>
+      <button type="button" className="flex size-4 items-center justify-center rounded-full text-subtle hover:text-foreground" aria-label="Show help">
+        <CircleQuestionMark className="size-3.5" />
       </button>
-
-      {open && (
-        <div className="absolute left-1/2 top-full z-50 mt-1 -translate-x-1/2 rounded border border-zinc-600 bg-zinc-800 px-2 py-1 text-[10px] leading-snug text-zinc-300 shadow-lg"
-          style={{ maxWidth: 200, minWidth: 100 }}
-        >
-          {text}
-        </div>
-      )}
-    </div>
+    </Tooltip>
   );
 }
