@@ -104,6 +104,50 @@ pub fn stop_all() {
     pids.into_iter().filter(|pid| is_alive(*pid)).for_each(kill);
 }
 
+/// In the environment of each command, and so of all it starts: which step it works for.
+pub const MARK: &str = "AGENTFLOW_STEP";
+
+pub fn mark(run_id: &str, step: &str) -> String {
+    format!("{}:{}", run_id, step)
+}
+
+/// Stop what these steps left behind when the app was killed, before they run again.
+/// Returns how many processes there were. Only done where the environment can be read.
+#[cfg(target_os = "linux")]
+pub fn stop_left_over(marks: &std::collections::HashSet<String>) -> usize {
+    let start = Instant::now();
+    let found = marked(marks);
+    let mut left = found.clone();
+    let mut signal = libc::SIGTERM;
+    while !left.is_empty() && start.elapsed() < GRACE * 2 {
+        for pid in &left {
+            // SAFETY: plain system call. `pid` comes from /proc, never 0 or negative.
+            unsafe { libc::kill(*pid, signal) };
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        signal = if start.elapsed() < GRACE { 0 } else { libc::SIGKILL };
+        left = marked(marks);
+    }
+    found.len()
+}
+#[cfg(target_os = "linux")]
+fn marked(marks: &std::collections::HashSet<String>) -> Vec<i32> {
+    let is_marked = |pid: &i32| {
+        let environment = std::fs::read(format!("/proc/{}/environ", pid)).unwrap_or_default();
+        environment.split(|b| *b == 0).any(|entry| {
+            let entry = String::from_utf8_lossy(entry);
+            entry.split_once('=').is_some_and(|(name, value)| name == MARK && marks.contains(value))
+        })
+    };
+    let all = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    let pids = all.filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
+    pids.filter(|pid| *pid != std::process::id() as i32).filter(is_marked).collect()
+}
+#[cfg(not(target_os = "linux"))]
+pub fn stop_left_over(_marks: &std::collections::HashSet<String>) -> usize {
+    0
+}
+
 // Each command leads its own process group, which its children join.
 #[cfg(unix)]
 fn signal(pid: u32, signal: i32) -> bool {

@@ -19,7 +19,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useProjectStore } from "../../stores/projectStore";
-import { useRunStore } from "../../stores/runStore";
+import { useStudioRunning } from "../../hooks/useStudioRun";
 import { useUIStore } from "../../stores/uiStore";
 import { logError, addToast } from "../../lib/errorReporter";
 import { NODE_H, NODE_W } from "../../lib/autoLayout";
@@ -80,7 +80,7 @@ export default function Canvas() {
   const selectedNodeId = usePipelineStore((s) => s.selectedNodeId);
   const selectedEdgeId = usePipelineStore((s) => s.selectedEdgeId);
   const currentProject = useProjectStore((s) => s.currentProject);
-  const running = useRunStore((s) => s.running);
+  const running = useStudioRunning();
   const inStudio = useUIStore((s) => s.page === "studio");
   const panelOpen = useUIStore((s) => s.panelOpen);
   const dockOpen = useUIStore((s) => s.dockOpen);

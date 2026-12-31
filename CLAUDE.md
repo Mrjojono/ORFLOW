@@ -31,7 +31,8 @@ agent-flow/
 │   └── hooks/              # Custom React hooks
 ├── src-tauri/
 │   ├── core/src/           # `agentflow-core`: the whole engine, without Tauri
-│   │   ├── engine.rs       # Start, resume, cancel, answer; run state; `Events` trait
+│   │   ├── engine.rs       # Runs in progress and in line: start, resume, cancel, answer, show; `Events` trait
+│   │   ├── journal.rs      # Everything that happens in a run, in `runs/<id>.jsonl`
 │   │   ├── runner.rs       # Scheduling, attempts, history, sessions, costs
 │   │   ├── graph.rs        # Execution order, link conditions, retry links (no I/O)
 │   │   ├── nodes/          # One file per kind of step, and the registry (`mod.rs`)
@@ -78,10 +79,14 @@ agent-flow/
 - **Secrets**: `secrets.rs` only. Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
 - **Projects**: a command that takes a path starts with `projects::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
 - **Rules**: `policy.rs` decides if a command runs, asks or is blocked. Claude gets the same rules through `claude_args`.
+- **Several runs**: `Engine` keeps them in a line, up to `max_runs` at once and never the same pipeline of a project twice. Anything about a run takes its id. Lock the line before a run, never the other way.
+- **Events of a run**: only through `run.journal`, which numbers, keeps and shows them, and always while holding the run when its state changes: `live()` relies on it. After a reload, `restoreRuns()` takes the views, then applies the events that follow them.
+- **Runs in the interface**: `runStore.runs`, by id. The studio shows the one of the open pipeline: `useStudioRun()`, `useStudioRunning()`, or `studioRun()` outside of a component. Other pages use `liveRuns()`, for all projects.
+- **After a crash**: `Engine::recover()`, once at startup. It stops what the unfinished steps left running, found by `AGENTFLOW_STEP` in their environment (Linux only).
 - **Starting a run**: only through `requestRun()` (`src/lib/requestRun.ts`).
 - **Navigation**: `uiStore.page` is the module shown, changed with `goTo()`. The studio stays mounted but `inert` behind the others: anything that listens to the whole window must check `page === "studio"`. `openPanel()` shows settings on the right, `openDock()` what happens, below; both go to the studio.
 - **Shared actions**: what several places can ask for (save, open, resume...) is in `src/lib/actions.ts`, and in the command palette.
-- **History**: `list_runs` and `get_usage_stats` take the project. For the first, none means the runs made before projects were recorded; for the second, all projects. `runStore.setProject()` empties and reloads it.
+- **History**: `list_runs` and `get_usage_stats` take the project. For the first, none means the runs made before projects were recorded; for the second, all projects. `runStore.setProject()` empties and reloads it. `Engine::past()` gives a whole run back, with its logs. `clean()` removes results and logs, never the runs.
 - **Markdown**: only through `renderMarkdown()` (`src/lib/markdown.ts`).
 - **Processes**: always start them with `process::run`, so cancelling and quitting stop everything they started.
 - **Claude sessions**: resumed by id, only when `shared_session` is on. Never use `--continue`.

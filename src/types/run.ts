@@ -22,10 +22,25 @@ export interface NodeResult {
 export interface RunState {
   run_id: string;
   pipeline_name: string;
+  pipeline_id?: string | null;
+  project_path?: string | null;
+  /** When it was asked for, then when it started. */
+  started_at?: string;
+  /** `queued`, `running`, or how it ended. */
   status: string;
   node_results: Record<string, NodeResult>;
   current_node: string | null;
   total_cost_usd: number;
+  seq?: number;
+}
+
+/** A run, with what is needed to show it from nothing. */
+export interface RunView {
+  state: RunState;
+  logs: Record<string, string[]>;
+  questions: ApprovalRequest[];
+  /** Number of the last event it contains. */
+  seq: number;
 }
 
 export interface RunStateDelta {
@@ -34,18 +49,22 @@ export interface RunStateDelta {
   current_node?: string | null;
   total_cost_usd?: number;
   node_result?: NodeResult;
+  /** Each run numbers its events. */
+  seq?: number;
 }
 
 export interface NodeLogEvent {
   run_id: string;
   node_id: string;
   line: string;
+  seq?: number;
 }
 
 export interface NodeLogBatchEvent {
   run_id: string;
   node_id: string;
   lines: string[];
+  seq?: number;
 }
 
 export interface ApprovalRequest {
@@ -56,6 +75,7 @@ export interface ApprovalRequest {
   /** For a command to confirm: why, and what would run. */
   reason?: string;
   command?: string;
+  seq?: number;
 }
 
 const FINISHED = ["success", "failed", "cancelled", "budget_exceeded", "interrupted"];
@@ -75,6 +95,10 @@ export interface RunRow {
   resumed_from: string | null;
   failed_node_id: string | null;
   failed_step: string | null;
+  /** Steps that ended, those that failed, and what they cost. */
+  steps: number;
+  failed_steps: number;
+  cost_usd: number;
 }
 
 export interface RunStepRow {

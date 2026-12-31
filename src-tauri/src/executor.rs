@@ -1,7 +1,8 @@
 //! Commands of the interface about runs. See `agentflow_core::engine`.
 
 use agentflow_core::db;
-use agentflow_core::engine::{estimate_run as estimate, Engine, Events, Request, RunEstimate, RunState};
+use agentflow_core::engine::{estimate_run as estimate, Engine, Events, Request, RunEstimate, RunView};
+use crate::settings::AppSettings;
 use agentflow_core::pipelines::Pipeline;
 use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -47,8 +48,22 @@ pub async fn resume_run(
 }
 
 #[tauri::command]
-pub async fn cancel_run(app: AppHandle) -> Result<(), String> {
-    engine(&app)?.cancel().await
+pub async fn cancel_run(app: AppHandle, run_id: String) -> Result<(), String> {
+    engine(&app)?.cancel(&run_id).await
+}
+
+/// What the settings change here. Results are cleaned aside: it can take a while.
+pub async fn apply(app: &AppHandle, settings: &AppSettings) {
+    let Ok(engine) = engine(app) else { return };
+    engine.set_limit(settings.max_runs).await;
+    if let Some(days) = settings.keep_days {
+        let engine = Engine::clone(&engine);
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = engine.clean(days).await {
+                log::error!("Old results were not deleted: {}", e);
+            }
+        });
+    }
 }
 
 pub async fn interrupt(app: &AppHandle) {
@@ -68,8 +83,18 @@ pub async fn respond_to_approval(
 }
 
 #[tauri::command]
-pub async fn get_run_state(app: AppHandle) -> Result<Option<RunState>, String> {
-    Ok(engine(&app)?.state().await)
+pub async fn list_live_runs(app: AppHandle) -> Result<Vec<RunView>, String> {
+    Ok(engine(&app)?.live().await)
+}
+
+#[tauri::command]
+pub async fn get_past_run(app: AppHandle, run_id: String) -> Result<RunView, String> {
+    engine(&app)?.past(&run_id).await
+}
+
+#[tauri::command]
+pub async fn get_logs_size(app: AppHandle) -> Result<u64, String> {
+    Ok(engine(&app)?.logs_size())
 }
 
 #[tauri::command]

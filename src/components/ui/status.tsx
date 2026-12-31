@@ -1,9 +1,10 @@
-import { Ban, Check, CircleDashed, CircleDollarSign, CircleDot, Minus, X, type LucideIcon } from "lucide-react";
+import { Ban, Check, CircleDashed, CircleDollarSign, CircleDot, Clock, Minus, X, type LucideIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
 
 /** How each state of a run or a step looks. The only place where state colours are chosen. */
 const STATES: Record<string, { icon: LucideIcon; color: string }> = {
   pending: { icon: CircleDashed, color: "text-subtle" },
+  queued: { icon: Clock, color: "text-subtle" },
   running: { icon: CircleDot, color: "text-info" },
   success: { icon: Check, color: "text-success" },
   failed: { icon: X, color: "text-danger" },

@@ -50,7 +50,7 @@
 | Tokens | — | Absente | |
 | Historique | ✓ | Partielle | 50 entrées, sans purge ni export |
 | Pause | — | Absente | |
-| Plusieurs exécutions | — | Absente | Une dans toute l'application (M10) |
+| Plusieurs exécutions | — | **Fonctionnelle** | M10 corrigé au sprint 6 : file d'attente, limite réglable, plusieurs projets |
 | Tableau de suivi des agents | — | Absente | Un panneau de logs seulement |
 
 ## Projets, agents, intégrations, plateforme

@@ -106,7 +106,7 @@ Corrigés : **D1, D2, D3, D4, D9, D10, D11**, et D7 pour les fichiers. D8 en par
 ### État après l'itération 6.1
 - **D5 corrigé** : chaque exécution appartient à un projet ; historique et coûts sont séparés. Le cache l'était déjà depuis le sprint 2, un test le garantit maintenant. Les exécutions sans projet connu sont à part (« Unsorted »).
 - **D6 corrigé** (`core/src/migrations.rs`) : changements numérotés dans `user_version`, appliqués entièrement ou pas du tout. Avant, la base est copiée dans `agentflow.v<numéro>.db`. Une base plus récente que l'application n'est ni lue ni modifiée.
-- **D8 en partie** : chaque question posée (approbation, commande sensible) est enregistrée avec sa réponse. Le workflow exécuté n'est gardé qu'une fois par version. Restent la purge et les logs complets (6.2.4), la pagination, les tokens.
+- **D8 en partie** : chaque question posée (approbation, commande sensible) est enregistrée avec sa réponse. Le workflow exécuté n'est gardé qu'une fois par version. Tous les événements et logs d'une exécution sont dans `runs/<id>.jsonl` (200 Mo au plus), relisibles depuis l'historique ; les anciens résultats peuvent être supprimés selon un réglage (6.2.4). Restent la pagination et les tokens.
 - **Sous-workflows** : une étape garde l'identité du workflow appelé (format de fichier 3). Le renommer met à jour ceux qui l'appellent encore par son nom. L'export remet les noms.
 - **SQLite** : version à jour, sans l'alerte RUSTSEC-2026-0459.
 

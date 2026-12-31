@@ -8,12 +8,22 @@ fn default_true() -> bool {
     true
 }
 
+fn default_limit() -> usize {
+    agentflow_core::engine::DEFAULT_LIMIT
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AppSettings {
     pub claude_cli_path: Option<String>,
     pub theme: String,
     #[serde(default = "default_true")]
     pub notifications_enabled: bool,
+    /// Runs at the same time. The others wait.
+    #[serde(default = "default_limit")]
+    pub max_runs: usize,
+    /// Days during which results and logs are kept. None: for ever.
+    #[serde(default)]
+    pub keep_days: Option<u32>,
 }
 
 impl Default for AppSettings {
@@ -22,6 +32,8 @@ impl Default for AppSettings {
             claude_cli_path: None,
             theme: "dark".to_string(),
             notifications_enabled: true,
+            max_runs: default_limit(),
+            keep_days: None,
         }
     }
 }
@@ -47,11 +59,13 @@ pub fn get_settings(app: AppHandle) -> Result<AppSettings, String> {
 }
 
 #[tauri::command]
-pub fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
+pub async fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
     let path = settings_path(&app);
     let json = serde_json::to_string_pretty(&settings)
         .map_err(|e| format!("Failed to serialize settings: {}", e))?;
-    agentflow_core::files::write_atomic(&path, json).map_err(|e| format!("Failed to save settings: {}", e))
+    agentflow_core::files::write_atomic(&path, json).map_err(|e| format!("Failed to save settings: {}", e))?;
+    crate::executor::apply(&app, &settings).await;
+    Ok(())
 }
 
 /// Verify a candidate path is an executable file.

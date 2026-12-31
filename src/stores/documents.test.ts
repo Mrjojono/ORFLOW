@@ -82,7 +82,7 @@ beforeEach(() => {
   questions = [];
   store().reset();
   useProjectStore.setState({ currentProject: null });
-  useRunStore.setState({ running: false });
+  useRunStore.setState({ runs: {}, shown: {} });
   useUIStore.setState({
     toasts: [],
     ask: async (d) => {
@@ -260,12 +260,22 @@ describe("switching project", () => {
     expect(step(path)).toBe("NEW");
   });
 
-  it("is refused during a run", async () => {
+  it("leaves its runs going on, and finds them again", async () => {
+    const { studioRun } = await import("../hooks/useStudioRun");
+    const [a, b] = [onDisk("/A", "same"), onDisk("/B", "same")];
     await open("/A");
-    useRunStore.setState({ running: true });
-    expect(await open("/B")).toBe(false);
-    await useProjectStore.getState().closeProject();
-    expect(useProjectStore.getState().currentProject?.path).toBe("/A");
+    await store().openPipeline(a);
+    useRunStore.getState().handleRunUpdate({
+      run_id: "r", pipeline_name: "same", pipeline_id: `id-${a}`, project_path: "/A", status: "running",
+      node_results: {}, current_node: null, total_cost_usd: 0,
+    });
+    expect(studioRun()?.state.run_id).toBe("r");
+    expect(await open("/B")).toBe(true);
+    await store().openPipeline(b);
+    expect(studioRun()).toBeUndefined();
+    await open("/A");
+    await store().openPipeline(a);
+    expect(studioRun()?.state.status).toBe("running");
   });
 });
 
@@ -425,6 +435,6 @@ describe("trusting a project", () => {
     await requestRun();
     expect(dialog()).toBeNull();
     await requestRun();
-    expect([dialog(), useRunStore.getState().running]).toEqual(["inputs", false]);
+    expect([dialog(), useRunStore.getState().runs]).toEqual(["inputs", {}]);
   });
 });

@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(count(&pool, "SELECT COUNT(*) FROM workflow_snapshots").await, 2);
         let source = db::get_run_source(&pool, "a1").await.unwrap().unwrap();
         assert_eq!((source.pipeline_json.as_deref(), source.project_path.as_deref()), (Some("{\"v\":1}"), Some("/a")));
-        assert_eq!(db::get_run(&pool, "a2").await.unwrap().unwrap().status, "interrupted");
+        assert_eq!(db::mark_interrupted_runs(&pool).await.unwrap(), ["a2"]);
         pool.close().await;
     }
 

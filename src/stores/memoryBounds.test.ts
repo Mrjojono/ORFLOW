@@ -86,13 +86,7 @@ describe("Memory bounds", () => {
       redoStack: [],
       dirty: false,
     });
-    useRunStore.setState({
-      runState: null,
-      running: false,
-      logs: {},
-      runHistory: [],
-      persistedHistory: [],
-    });
+    useRunStore.setState({ runs: {}, shown: {}, persistedHistory: [] });
   });
 
   describe("Undo stack", () => {
@@ -144,156 +138,43 @@ describe("Memory bounds", () => {
     });
   });
 
-  describe("Run history", () => {
-    it("caps at 10 entries", () => {
-      // Push 20 finished runs
-      for (let i = 0; i < 20; i++) {
-        const run = makeRunState("Pipeline " + i, 6);
-        useRunStore.getState().handleRunUpdate(run);
-      }
+  const runs = () => useRunStore.getState().runs;
+  const begin = (id: string) =>
+    useRunStore.getState().handleRunUpdate({ ...makeRunState("Test", 1), run_id: id, status: "running" });
 
-      const { runHistory } = useRunStore.getState();
-      expect(runHistory.length).toBeLessThanOrEqual(10);
+  describe("Finished runs", () => {
+    it("only keeps the last one of each pipeline, up to 10", () => {
+      for (let i = 0; i < 5; i++) useRunStore.getState().handleRunUpdate(makeRunState("Same", 6));
+      expect(Object.keys(runs())).toHaveLength(1);
+      for (let i = 0; i < 20; i++) useRunStore.getState().handleRunUpdate(makeRunState("Pipeline " + i, 6));
+      const names = Object.values(runs()).map((r) => r.state.pipeline_name);
+      expect(names).toHaveLength(10);
+      expect(names).toContain("Pipeline 19");
+      expect(Object.keys(useRunStore.getState().shown)).toHaveLength(10);
     });
 
-    it("strips output strings from history entries", () => {
-      const run = makeRunState("Test Pipeline", 6);
-      // Verify the original has output
-      const firstResult = Object.values(run.node_results)[0];
-      expect(firstResult.output.length).toBeGreaterThan(0);
-
-      useRunStore.getState().handleRunUpdate(run);
-
-      const { runHistory } = useRunStore.getState();
-      expect(runHistory.length).toBe(1);
-
-      // All outputs in history should be stripped
-      for (const result of Object.values(runHistory[0].node_results)) {
-        expect(result.output).toBe("");
-      }
-    });
-
-    it("preserves status and cost metadata in history", () => {
-      const run = makeRunState("Test Pipeline", 3);
-      useRunStore.getState().handleRunUpdate(run);
-
-      const stored = useRunStore.getState().runHistory[0];
-      expect(stored.pipeline_name).toBe("Test Pipeline");
-      expect(stored.status).toBe("success");
-      expect(stored.total_cost_usd).toBe(0.03);
-
-      for (const result of Object.values(stored.node_results)) {
-        expect(result.status).toBe("Success");
-        expect(result.cost_usd).toBe(0.01);
-      }
+    it("never forgets one in progress", () => {
+      begin("busy");
+      for (let i = 0; i < 20; i++) useRunStore.getState().handleRunUpdate(makeRunState("Pipeline " + i, 1));
+      expect(runs().busy.state.status).toBe("running");
     });
   });
 
   describe("Logs", () => {
-    it("caps at 2000 lines per node", () => {
-      // Simulate a running state first
-      useRunStore.setState({
-        runState: makeRunState("Test", 1),
-        running: true,
-      });
-
-      // Push 3000 log lines to one node
-      for (let i = 0; i < 3000; i++) {
-        useRunStore.getState().handleNodeLog({
-          run_id: "run-1",
-          node_id: "node-0",
-          line: `Log line ${i}: ${"x".repeat(100)}`,
-        });
-      }
-
-      const logs = useRunStore.getState().getNodeLogs("node-0");
-      expect(logs.length).toBeLessThanOrEqual(2000);
-    });
-
-    it("clears logs on new run start", async () => {
-      // Seed some logs
-      useRunStore.setState({
-        logs: { "node-0": ["line1", "line2", "line3"] },
-      });
-
-      expect(useRunStore.getState().logs["node-0"]?.length).toBe(3);
-
-      // startRun clears logs (mock the API call to avoid actual IPC)
-      useRunStore.setState({
-        running: true,
-        logs: {},
-      });
-
-      expect(Object.keys(useRunStore.getState().logs).length).toBe(0);
-    });
-  });
-
-  describe("Node log batch", () => {
-    it("caps at 2000 lines per node with batch events", () => {
-      useRunStore.setState({
-        runState: makeRunState("Test", 1),
-        running: true,
-      });
-
-      // Push a large batch
-      const lines = Array.from({ length: 3000 }, (_, i) => `Batch line ${i}`);
-      useRunStore.getState().handleNodeLogBatch({
-        run_id: "run-1",
-        node_id: "node-0",
-        lines,
-      });
-
-      const logs = useRunStore.getState().getNodeLogs("node-0");
-      expect(logs.length).toBeLessThanOrEqual(2000);
+    it("caps at 2000 lines per step, however they come", () => {
+      vi.useFakeTimers();
+      begin("r");
+      const { handleNodeLog, handleNodeLogBatch } = useRunStore.getState();
+      for (let i = 0; i < 3000; i++) handleNodeLog({ run_id: "r", node_id: "a", line: `line ${i}` });
+      handleNodeLogBatch({ run_id: "r", node_id: "b", lines: Array.from({ length: 3000 }, (_, i) => `line ${i}`) });
+      vi.advanceTimersByTime(200);
+      vi.useRealTimers();
+      expect([runs().r.logs.a.length, runs().r.logs.b.length]).toEqual([2000, 2000]);
+      expect(runs().r.logs.a[1999]).toBe("line 2999");
     });
   });
 
   describe("Loop node", () => {
-    it("loop node logs cap at 2000 per child per iteration", () => {
-      useRunStore.setState({
-        runState: makeRunState("Test", 3),
-        running: true,
-      });
-
-      // Simulate logs from 3 loop children across multiple iterations
-      for (let child = 0; child < 3; child++) {
-        for (let iter = 0; iter < 10; iter++) {
-          for (let l = 0; l < 300; l++) {
-            useRunStore.getState().handleNodeLog({
-              run_id: "run-1",
-              node_id: `node-${child}`,
-              line: `[iter ${iter}] child ${child} line ${l}`,
-            });
-          }
-        }
-      }
-
-      // Each child should be capped at 2000 lines
-      for (let child = 0; child < 3; child++) {
-        const logs = useRunStore.getState().getNodeLogs(`node-${child}`);
-        expect(logs.length).toBeLessThanOrEqual(2000);
-      }
-    });
-
-    it("run history strips loop child outputs", () => {
-      // Create a run with results that simulate loop children
-      const run = makeRunState("Loop Pipeline", 5);
-      // Add extra output to simulate verbose loop iteration results
-      for (const result of Object.values(run.node_results)) {
-        result.output = "iteration output: " + "x".repeat(2000);
-      }
-
-      useRunStore.getState().handleRunUpdate(run);
-
-      const { runHistory } = useRunStore.getState();
-      expect(runHistory.length).toBe(1);
-
-      // All outputs in history should be stripped
-      for (const result of Object.values(runHistory[0].node_results)) {
-        expect(result.output).toBe("");
-      }
-    });
-
     it("loop pipeline with all fields in stress simulation", () => {
       // Simulate repeated loop pipeline runs exercising all loop fields
       for (let run = 0; run < 15; run++) {
@@ -371,16 +252,9 @@ describe("Memory bounds", () => {
       const rState = useRunStore.getState();
 
       expect(pState.undoStack.length).toBeLessThanOrEqual(30);
-      expect(rState.runHistory.length).toBeLessThanOrEqual(10);
-
-      // All outputs including _all accumulation keys should be stripped
-      for (const entry of rState.runHistory) {
-        for (const result of Object.values(entry.node_results)) {
-          expect(result.output).toBe("");
-        }
-      }
-
-      for (const lines of Object.values(rState.logs)) {
+      const kept = Object.values(rState.runs);
+      expect(kept.length).toBeLessThanOrEqual(3);
+      for (const lines of kept.flatMap((r) => Object.values(r.logs))) {
         expect(lines.length).toBeLessThanOrEqual(2000);
       }
     });
@@ -440,40 +314,6 @@ describe("Memory bounds", () => {
       expect(restored.loop_separator).toBe("comma");
       expect(restored.children).toEqual([childNode.id]);
     });
-
-    it("output accumulation _all keys stripped in history", () => {
-      const run = makeRunState("Accumulation Test", 3);
-      // Simulate _all accumulation outputs from loop iterations
-      for (let i = 0; i < 3; i++) {
-        run.node_results[`node-${i}_all`] = {
-          node_id: `node-${i}_all`,
-          status: "Success",
-          exit_code: 0,
-          output: Array.from({ length: 20 }, (_, j) => `iteration ${j}: ${"data".repeat(100)}`).join("\n"),
-          started_at: new Date().toISOString(),
-          finished_at: new Date().toISOString(),
-          attempt: 1,
-          cost_usd: 0.1,
-        };
-      }
-
-      useRunStore.getState().handleRunUpdate(run);
-
-      const { runHistory } = useRunStore.getState();
-      expect(runHistory.length).toBe(1);
-
-      // Both regular and _all outputs should be stripped
-      for (const [key, result] of Object.entries(runHistory[0].node_results)) {
-        expect(result.output).toBe("");
-        // Status and cost should be preserved
-        expect(result.status).toBe("Success");
-        if (key.endsWith("_all")) {
-          expect(result.cost_usd).toBe(0.1);
-        } else {
-          expect(result.cost_usd).toBe(0.01);
-        }
-      }
-    });
   });
 
   describe("Stress simulation", () => {
@@ -512,17 +352,9 @@ describe("Memory bounds", () => {
       const rState = useRunStore.getState();
 
       expect(pState.undoStack.length).toBeLessThanOrEqual(30);
-      expect(rState.runHistory.length).toBeLessThanOrEqual(10);
-
-      // Verify history entries have no output
-      for (const entry of rState.runHistory) {
-        for (const result of Object.values(entry.node_results)) {
-          expect(result.output).toBe("");
-        }
-      }
-
-      // Verify log lines per node are bounded
-      for (const lines of Object.values(rState.logs)) {
+      const kept = Object.values(rState.runs);
+      expect(kept.length).toBeLessThanOrEqual(3);
+      for (const lines of kept.flatMap((r) => Object.values(r.logs))) {
         expect(lines.length).toBeLessThanOrEqual(2000);
       }
     });

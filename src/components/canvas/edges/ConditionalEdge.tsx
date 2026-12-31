@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, useStore, type Edge, type EdgeProps } from "@xyflow/react";
-import { useNodeResult } from "../../../hooks/useNodeResult";
+import { useNodeResult } from "../../../hooks/useStudioRun";
 import type { LinkData } from "../../../lib/canvasGraph";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import { FAR } from "../nodes/BaseNode";

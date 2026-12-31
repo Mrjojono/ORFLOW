@@ -4,7 +4,7 @@ import { Activity, Folder, FolderKanban, FolderPlus, History, Maximize, Play, Pl
 import { useUIStore, type Page } from "../stores/uiStore";
 import { usePipelineStore } from "../stores/pipelineStore";
 import { useProjectStore } from "../stores/projectStore";
-import { useRunStore } from "../stores/runStore";
+import { useStudioRunning } from "../hooks/useStudioRun";
 import { chooseProject, openPipelineInStudio, saveCurrent, switchProject } from "../lib/actions";
 import { requestRun } from "../lib/requestRun";
 import { search } from "../lib/search";
@@ -36,10 +36,10 @@ function useCommands(): Command[] {
   const dirty = usePipelineStore((s) => s.dirty);
   const recent = useProjectStore((s) => s.recentProjects);
   const project = useProjectStore((s) => s.currentProject?.path);
-  const running = useRunStore((s) => s.running);
+  const running = useStudioRunning();
 
   const actions: (Command | false)[] = [
-    running && { group: "Actions", label: "Stop the run", icon: Square, run: () => void requestRun() },
+    running && { group: "Actions", label: "Stop this pipeline", icon: Square, run: () => void requestRun() },
     !running && open && { group: "Actions", label: "Run this pipeline", icon: Play, note: "Ctrl R", run: () => { goTo("studio"); void requestRun(); } },
     open && dirty && { group: "Actions", label: "Save", icon: Save, note: "Ctrl S", run: () => void saveCurrent() },
     open && { group: "Actions", label: "Show the output", icon: SquarePlay, run: () => openDock("liveLog") },

@@ -41,6 +41,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     claude_cli_path: null,
     theme: "dark",
     notifications_enabled: true,
+    max_runs: 3,
+    keep_days: null,
   },
   local: loadLocalSettings(),
   loading: false,

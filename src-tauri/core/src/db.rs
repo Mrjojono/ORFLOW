@@ -17,6 +17,10 @@ pub struct RunRow {
     pub failed_node_id: Option<String>,
     /// Name of that step.
     pub failed_step: Option<String>,
+    /// Steps that ended, how many failed, and what they cost.
+    pub steps: i64,
+    pub failed_steps: i64,
+    pub cost_usd: f64,
 }
 
 /// What a run was started with.
@@ -116,10 +120,6 @@ pub async fn open(data_dir: &Path) -> Result<SqlitePool, String> {
         .map_err(|e| format!("Failed to connect to DB: {}", e))?;
 
     migrations::run(&pool, data_dir).await?;
-    let interrupted = mark_interrupted_runs(&pool).await?;
-    if interrupted > 0 {
-        log::warn!("{} run(s) were interrupted when the app last stopped", interrupted);
-    }
     Ok(pool)
 }
 
@@ -148,7 +148,7 @@ async fn record_run(pool: &SqlitePool, run: &NewRun<'_>) -> Result<(), sqlx::Err
     }
     sqlx::query(
         "INSERT INTO runs (id, pipeline_name, started_at, status, trigger_input, resumed_from, snapshot_hash, project_id)
-         VALUES (?, ?, ?, 'running', ?, ?, ?, (SELECT id FROM projects WHERE path = ?))",
+         VALUES (?, ?, ?, 'queued', ?, ?, ?, (SELECT id FROM projects WHERE path = ?))",
     )
     .bind(run.id)
     .bind(run.pipeline_name)
@@ -160,6 +160,14 @@ async fn record_run(pool: &SqlitePool, run: &NewRun<'_>) -> Result<(), sqlx::Err
     .execute(&mut *all)
     .await?;
     all.commit().await
+}
+
+/// Its turn has come. Returns its start time.
+pub async fn start_run(pool: &SqlitePool, run_id: &str) -> Result<String, String> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let started = sqlx::query("UPDATE runs SET status = 'running', started_at = ? WHERE id = ?");
+    started.bind(&now).bind(run_id).execute(pool).await.map_err(|e| format!("start_run failed: {}", e))?;
+    Ok(now)
 }
 
 pub async fn get_run_source(pool: &SqlitePool, run_id: &str) -> Result<Option<RunSource>, String> {
@@ -185,14 +193,40 @@ async fn project_id(pool: &SqlitePool, path: &str) -> Result<i64, String> {
     Ok(id.map_err(|e| format!("project_id failed: {}", e))?.unwrap_or(0))
 }
 
-/// A run cannot outlive the app: at startup, one still "running" was cut short.
-/// Its end time is unknown, so it is left empty.
-pub(crate) async fn mark_interrupted_runs(pool: &SqlitePool) -> Result<u64, String> {
-    sqlx::query("UPDATE runs SET status = 'interrupted' WHERE status = 'running'")
-        .execute(pool)
+/// A run cannot outlive the app: at startup, one still "running" was cut short, and one still
+/// waiting never started. Their end time is unknown, so it is left empty. Returns their ids.
+pub async fn mark_interrupted_runs(pool: &SqlitePool) -> Result<Vec<String>, String> {
+    sqlx::query_scalar("UPDATE runs SET status = 'interrupted' WHERE status IN ('running', 'queued') RETURNING id")
+        .fetch_all(pool)
         .await
-        .map(|done| done.rows_affected())
         .map_err(|e| format!("mark_interrupted_runs failed: {}", e))
+}
+
+/// Forget what the steps of old runs gave. When they ran and what they cost stay.
+/// Returns the runs concerned.
+pub async fn forget_results(pool: &SqlitePool, before: &str) -> Result<Vec<String>, String> {
+    let failed = |e| format!("forget_results failed: {}", e);
+    let old = "SELECT id FROM runs WHERE started_at < ? AND status NOT IN ('running', 'queued')";
+    let ids = sqlx::query_scalar(old).bind(before).fetch_all(pool).await.map_err(failed)?;
+    let done = sqlx::query(
+        "UPDATE run_steps SET log_output = NULL WHERE log_output IS NOT NULL AND run_id IN
+         (SELECT id FROM runs WHERE started_at < ? AND status NOT IN ('running', 'queued'))",
+    );
+    done.bind(before).execute(pool).await.map_err(failed)?;
+    Ok(ids)
+}
+
+/// Give the room of what was deleted back to the disk, if it is worth it. Nothing else can
+/// use the database meanwhile.
+pub async fn compact(pool: &SqlitePool) -> Result<(), String> {
+    let failed = |e| format!("compact failed: {}", e);
+    let count = |what| sqlx::query_scalar::<_, i64>(what).fetch_one(pool);
+    let free = count("PRAGMA freelist_count").await.map_err(failed)?;
+    let all = count("PRAGMA page_count").await.map_err(failed)?;
+    if free > 0 && free * 5 > all {
+        sqlx::query("VACUUM").execute(pool).await.map_err(failed)?;
+    }
+    Ok(())
 }
 
 pub async fn update_run_status(
@@ -216,7 +250,10 @@ pub async fn update_run_status(
 }
 
 const RUN_COLUMNS: &str = "id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id,
-    (SELECT node_name FROM run_steps WHERE run_id = runs.id AND node_id = runs.failed_node_id LIMIT 1) AS failed_step";
+    (SELECT node_name FROM run_steps WHERE run_id = runs.id AND node_id = runs.failed_node_id LIMIT 1) AS failed_step,
+    (SELECT COUNT(DISTINCT node_id) FROM run_steps WHERE run_id = runs.id) AS steps,
+    (SELECT COUNT(DISTINCT node_id) FROM run_steps WHERE run_id = runs.id AND status = 'Failed') AS failed_steps,
+    (SELECT COALESCE(SUM(cost_usd), 0.0) FROM run_steps WHERE run_id = runs.id) AS cost_usd";
 
 fn run_row(r: &sqlx::sqlite::SqliteRow) -> RunRow {
     RunRow {
@@ -229,6 +266,9 @@ fn run_row(r: &sqlx::sqlite::SqliteRow) -> RunRow {
         resumed_from: r.get("resumed_from"),
         failed_node_id: r.get("failed_node_id"),
         failed_step: r.get("failed_step"),
+        steps: r.get("steps"),
+        failed_steps: r.get("failed_steps"),
+        cost_usd: r.get("cost_usd"),
     }
 }
 

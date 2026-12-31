@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Handle, Position, useStore, type Node, type NodeProps } from "@xyflow/react";
 import { Bot, Layers, Repeat } from "lucide-react";
-import { useNodeResult } from "../../../hooks/useNodeResult";
+import { useNodeResult } from "../../../hooks/useStudioRun";
 import type { StepData } from "../../../lib/canvasGraph";
 import { calledPipeline, MISSING_PIPELINE } from "../../../lib/calledPipeline";
 import { formatCost, formatDuration } from "../../../lib/format";

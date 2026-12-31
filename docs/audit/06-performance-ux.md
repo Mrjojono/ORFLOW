@@ -30,7 +30,7 @@ Le bouton Run valide le pipeline puis demande les entrées et montre le coût (`
 ### U3 — Navigation inadaptée à la cible (élevée) [Lu]
 Tout passe par un tiroir de 384 px qui affiche un seul des dix panneaux (`SidePanel.tsx`), piloté par une barre basse de 32 px. On ne peut pas voir la configuration d'un nœud et ses logs ensemble. Aucune place pour cinq modules.
 
-### U4 — Recharger la fenêtre fait perdre l'exécution (moyenne) [Lu]
+### U4 — Recharger la fenêtre fait perdre l'exécution (moyenne) [Lu] — corrigé au sprint 6
 `get_run_state` existe dans Rust et dans `tauri.ts`, mais n'est appelé nulle part. L'exécution continue sans que l'interface le sache.
 
 ### U5 — Thème et accessibilité (moyenne) [Exécuté : comptages]

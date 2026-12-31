@@ -2,17 +2,10 @@ import { create } from "zustand";
 import type { ProjectInfo, RecentProject } from "../types/project";
 import * as api from "../lib/tauri";
 import { usePipelineStore } from "./pipelineStore";
-import { useRunStore } from "./runStore";
 import { useUIStore } from "./uiStore";
 
-/** Can we leave the current project? Not during a run, nor without settling unsaved changes. */
-async function canLeave(): Promise<boolean> {
-  if (useRunStore.getState().running) {
-    useUIStore.getState().addToast("A pipeline is running. Stop it before switching project.", "warning");
-    return false;
-  }
-  return usePipelineStore.getState().leavePipeline();
-}
+/** Can we leave the current project? Not without settling unsaved changes. Its runs go on. */
+const canLeave = () => usePipelineStore.getState().leavePipeline();
 
 /** Resolves to null if the user gave no answer: they will be asked again. */
 async function askTrust(name: string, path: string): Promise<boolean | null> {

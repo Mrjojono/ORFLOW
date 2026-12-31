@@ -1,11 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useRunStore } from "../../stores/runStore";
+import { inProgress, useRunStore } from "../../stores/runStore";
+import { useStudioRun } from "../../hooks/useStudioRun";
+import { addToast } from "../../lib/errorReporter";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { canResume, type NodeResult, type NodeStatus } from "../../types/run";
 import { useElapsed } from "../../hooks/useElapsed";
 import { resume } from "../../lib/actions";
 import { formatCost, formatDuration } from "../../lib/format";
-import { ArrowDown, ChevronRight, SquarePlay } from "lucide-react";
+import { ArrowDown, ChevronRight, Clock, SquarePlay } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -199,15 +201,14 @@ const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive
 
 /* ── Main LiveLog component ── */
 
+const NOTHING: Record<string, string[]> = {};
+
 export default memo(function LiveLog() {
-  const runState = useRunStore((s) => s.runState);
-  const running = useRunStore((s) => s.running);
-  const logs = useRunStore((s) => s.logs);
-  const approvalRequests = useRunStore((s) => s.approvalRequests);
-  const cancelRun = useRunStore((s) => s.cancelRun);
+  const run = useStudioRun();
+  const runState = run?.state ?? null;
+  const logs = run?.logs ?? NOTHING;
+  const running = inProgress(run);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
-  const approvalResponse = useRunStore((s) => s.approvalResponse);
-  const loopCostSnapshot = useRunStore((s) => s.loopCostSnapshot);
   const logEndRef = useRef<HTMLDivElement>(null);
   const activeLogRef = useRef<HTMLPreElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -316,18 +317,24 @@ export default memo(function LiveLog() {
     await navigator.clipboard.writeText(report);
   };
 
-  // Hide run output when viewing a different pipeline than the one that ran
-  const runBelongsToPipeline =
-    runState != null &&
-    currentPipeline != null &&
-    runState.pipeline_name === currentPipeline.name;
-
-  if (!runState || !runBelongsToPipeline) {
+  if (!run || !runState) {
     return (
       <EmptyState icon={<SquarePlay />} title="No active run. Click Run to start a pipeline." />
     );
   }
 
+  const { questions, answered, loopCostSnapshot } = run;
+  const cancel = () => {
+    useRunStore.getState().cancelRun(runState.run_id).catch((e) => addToast(String(e), "warning"));
+  };
+  if (runState.status === "queued") {
+    return (
+      <EmptyState icon={<Clock />} title="Waiting for its turn">
+        <p>It starts as soon as one of the runs in progress is over.</p>
+        <Button size="sm" className="mt-3" onClick={cancel}>Cancel</Button>
+      </EmptyState>
+    );
+  }
   const budget = currentPipeline?.max_cost_usd;
 
   return (
@@ -351,7 +358,7 @@ export default memo(function LiveLog() {
             <div className="mt-0.5 text-xs text-subtle tabular-nums">Budget: ${budget.toFixed(2)}</div>
           )}
         </div>
-        {!running && runState.status !== "running" && (
+        {!running && (
           <Button variant="ghost" size="sm" onClick={handleExport} title="Copy run report to clipboard">
             Export
           </Button>
@@ -360,21 +367,21 @@ export default memo(function LiveLog() {
           <Button size="sm" onClick={() => void resume(runState.run_id)}>Resume</Button>
         )}
         {running && (
-          <Button variant="danger" size="sm" onClick={() => cancelRun()}>Cancel</Button>
+          <Button variant="danger" size="sm" onClick={cancel}>Cancel</Button>
         )}
       </div>
 
-      {approvalRequests.length > 0 && (
+      {questions.length > 0 && (
         <div className="max-h-[60%] shrink-0 overflow-y-auto border-b border-border p-3">
-          <Approvals />
+          <Approvals requests={questions} />
         </div>
       )}
 
       {/* Approval response confirmation */}
-      {approvalResponse && approvalRequests.length === 0 && (
+      {answered && questions.length === 0 && (
         <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-4 py-2 text-xs text-secondary">
-          <StatusIcon status={approvalResponse === "approved" ? "success" : "failed"} />
-          Gate {approvalResponse === "approved" ? "approved" : "rejected"}
+          <StatusIcon status={answered === "approved" ? "success" : "failed"} />
+          Gate {answered === "approved" ? "approved" : "rejected"}
         </div>
       )}
 

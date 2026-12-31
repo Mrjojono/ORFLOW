@@ -40,7 +40,9 @@ pub fn run() {
             executor::start_run,
             executor::cancel_run,
             executor::respond_to_approval,
-            executor::get_run_state,
+            executor::list_live_runs,
+            executor::get_past_run,
+            executor::get_logs_size,
             executor::list_run_history,
             executor::get_run_details,
             executor::resume_run,
@@ -91,7 +93,15 @@ pub fn run() {
             tauri::async_runtime::block_on(async move {
                 match db::open(&data_dir).await {
                     Ok(pool) => {
-                        handle.manage(Engine::new(pool, Arc::new(executor::Window(handle.clone()))));
+                        let engine = Engine::new(pool, Arc::new(executor::Window(handle.clone())), Some(data_dir.join("runs")));
+                        if let Err(e) = engine.recover().await {
+                            log::error!("{}", e);
+                        }
+                        handle.manage(engine);
+                        match settings::get_settings(handle.clone()) {
+                            Ok(settings) => executor::apply(&handle, &settings).await,
+                            Err(e) => log::error!("{}", e),
+                        }
                     }
                     Err(e) => {
                         log::error!("Failed to initialize database: {}", e);
