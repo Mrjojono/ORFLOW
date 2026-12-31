@@ -57,6 +57,8 @@ export interface PipelineVariables {
 }
 
 export interface Pipeline {
+  /** Stable identity, set by the backend on first save. */
+  id?: string;
   name: string;
   description: string;
   version: string;

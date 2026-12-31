@@ -21,6 +21,7 @@ import { usePipelineStore } from "../../stores/pipelineStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useRunStore } from "../../stores/runStore";
 import { useUIStore } from "../../stores/uiStore";
+import { logError, addToast } from "../../lib/errorReporter";
 import type { Viewport } from "@xyflow/react";
 import BaseNode from "./nodes/BaseNode";
 import ConditionalEdge from "./edges/ConditionalEdge";
@@ -382,7 +383,8 @@ function pipelineEdgesToFlow(
 export default function Canvas() {
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const currentPipelinePath = usePipelineStore((s) => s.currentPipelinePath);
-  const createFromTemplate = usePipelineStore((s) => s.createFromTemplate);
+  const pipelineCount = usePipelineStore((s) => s.pipelines.length);
+  const createPipeline = usePipelineStore((s) => s.createPipeline);
   const addNode = usePipelineStore((s) => s.addNode);
   const currentProject = useProjectStore((s) => s.currentProject);
   const addPipelineEdge = usePipelineStore((s) => s.addEdge);
@@ -671,7 +673,7 @@ export default function Canvas() {
     computeLayoutAsync(currentPipeline.nodes, currentPipeline.edges)
       .then((positions) => {
         if (cancelled) return;
-        updateAllNodePositions(positions);
+        updateAllNodePositions(positions, false);
         saveCachedLayout(currentPipelinePath, positions);
         setTimeout(() => reactFlowInstance.current?.fitView({ padding: 0.2, duration: 300 }), 50);
       })
@@ -803,7 +805,10 @@ export default function Canvas() {
       if (!currentProject) return;
       import("../../data/templates").then(({ TEMPLATES }) => {
         if (TEMPLATES.length > 0) {
-          createFromTemplate(currentProject.path, TEMPLATES[0].pipeline);
+          createPipeline(currentProject.path, TEMPLATES[0].pipeline).catch((e) => {
+            logError(`Could not create the sample: ${e}`, "Canvas");
+            addToast(`Could not create the sample: ${e}`);
+          });
         }
       });
     };
@@ -830,7 +835,7 @@ export default function Canvas() {
             <svg className="mx-auto mb-3 h-12 w-12 text-zinc-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />
             </svg>
-            {usePipelineStore.getState().pipelines.length === 0 ? (
+            {pipelineCount === 0 ? (
               <>
                 <p className="text-sm text-zinc-500">No pipelines yet</p>
                 <p className="mt-1 text-xs text-zinc-600">Get started by creating your first pipeline</p>

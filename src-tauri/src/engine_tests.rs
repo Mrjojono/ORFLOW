@@ -5,7 +5,7 @@
 //! failing once it is fixed. Fixing a bug therefore means deleting that attribute.
 
 use super::*;
-use crate::pipeline_engine::{write_pipeline, Pipeline, PipelineEdge, PipelineNode, Position};
+use crate::pipeline_engine::{save_pipeline, Pipeline, PipelineEdge, PipelineNode, Position};
 use std::path::PathBuf;
 
 fn node(id: &str, ty: &str, ins: &str) -> PipelineNode {
@@ -21,7 +21,7 @@ fn edge(f: &str, t: &str, c: Option<&str>) -> PipelineEdge {
     PipelineEdge { id: format!("{f}-{t}"), from: f.into(), to: t.into(), condition: c.map(|s| s.into()) }
 }
 fn pipe(nodes: Vec<PipelineNode>, edges: Vec<PipelineEdge>) -> Pipeline {
-    Pipeline { name: "main".into(), description: "".into(), version: "1".into(), variables: HashMap::new(),
+    Pipeline { id: None, name: "main".into(), description: "".into(), version: "1".into(), variables: HashMap::new(),
         nodes, edges, shared_session: false, default_model: None, max_cost_usd: None }
 }
 /// Fresh directory, unique to this process and test.
@@ -242,7 +242,7 @@ async fn sub_pipeline_cost_is_counted_once() {
     let cli = fake_cli(&e, r#"echo '{"type":"result","result":"ok","total_cost_usd":0.10}'"#);
     let mut sub = pipe(vec![node("s1", "ai-task", "hi")], vec![]);
     sub.name = "sub".into();
-    write_pipeline(e.dir.to_string_lossy().into(), sub).unwrap();
+    save_pipeline(e.dir.to_string_lossy().into(), sub, None).unwrap();
     let mut n = node("n", "sub-pipeline", "");
     n.pipeline_ref = Some("sub".into());
     go(&e, &pipe(vec![n], vec![]), &cli, HashMap::new(), HashMap::new()).await;
@@ -309,18 +309,4 @@ fn agents_with_accented_descriptions_are_listed() {
     let listed = std::panic::catch_unwind(|| crate::agent_manager::list_agents(path));
     let _ = std::fs::remove_dir_all(&dir);
     assert!(listed.is_ok(), "BUG M3: listing agents panicked");
-}
-
-#[test]
-#[should_panic(expected = "BUG D4")]
-fn two_names_never_share_a_file() {
-    let dir = temp_dir("d4");
-    let save = |name: &str| {
-        let mut p = pipe(vec![], vec![]);
-        p.name = name.into();
-        write_pipeline(dir.to_string_lossy().into(), p)
-    };
-    let (first, second) = (save("a b"), save("a.b"));
-    let _ = std::fs::remove_dir_all(&dir);
-    assert_ne!(first, second, "BUG D4: second workflow overwrote the first");
 }

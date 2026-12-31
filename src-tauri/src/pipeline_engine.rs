@@ -1,5 +1,6 @@
+use crate::files;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -68,12 +69,15 @@ pub struct PipelineEdge {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Pipeline {
+    /// Stable identity: survives renames. Older files get one on their next save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     #[serde(default)]
     pub description: String,
     #[serde(default = "default_version")]
     pub version: String,
-    #[serde(default)]
+    #[serde(default, serialize_with = "sorted")]
     pub variables: HashMap<String, String>,
     pub nodes: Vec<PipelineNode>,
     pub edges: Vec<PipelineEdge>,
@@ -83,6 +87,11 @@ pub struct Pipeline {
     pub default_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_cost_usd: Option<f64>,
+}
+
+/// Same content, same bytes: no noise in git, and files can be compared.
+fn sorted<S: serde::Serializer>(map: &HashMap<String, String>, s: S) -> Result<S::Ok, S::Error> {
+    map.iter().collect::<BTreeMap<_, _>>().serialize(s)
 }
 
 fn default_version() -> String {
@@ -101,45 +110,88 @@ pub struct PipelineInfo {
     pub node_count: usize,
 }
 
+#[derive(Debug, Serialize)]
+pub struct SavedPipeline {
+    pub path: String,
+    pub pipeline: Pipeline,
+}
+
+const FILE_SUFFIX: &str = ".pipeline.json";
+/// File systems stop at 255 bytes; leave room for prefixes and suffixes.
+const MAX_STEM_BYTES: usize = 120;
+
 fn pipelines_dir(project_path: &str) -> PathBuf {
     Path::new(project_path).join(".claude").join("pipelines")
 }
 
-#[tauri::command]
-pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String> {
-    let dir = pipelines_dir(&project_path);
+fn agents_dir(project_path: &str) -> PathBuf {
+    Path::new(project_path).join(".claude").join("agents")
+}
+
+/// `deploy` for `…/deploy.pipeline.json`.
+fn stem(path: &Path) -> Option<&str> {
+    path.file_name()?.to_str()?.strip_suffix(FILE_SUFFIX)
+}
+
+/// Every pipeline file of the project. An unreadable one is skipped, not fatal.
+fn pipeline_files(project_path: &str) -> Result<Vec<(PathBuf, serde_json::Value)>, String> {
+    let dir = pipelines_dir(project_path);
     if !dir.exists() {
         return Ok(vec![]);
     }
-
-    let mut pipelines = Vec::new();
     let entries = fs::read_dir(&dir).map_err(|e| format!("Failed to read pipelines dir: {}", e))?;
-
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
-        let path = entry.path();
-        if path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| n.ends_with(".pipeline.json"))
-            .unwrap_or(false)
-        {
-            let content =
-                fs::read_to_string(&path).map_err(|e| format!("Failed to read file: {}", e))?;
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                let name = val["name"].as_str().unwrap_or("").to_string();
-                let description = val["description"].as_str().unwrap_or("").to_string();
-                let node_count = val["nodes"].as_array().map_or(0, |a| a.len());
-                pipelines.push(PipelineInfo {
-                    name,
-                    path: path.to_string_lossy().to_string(),
-                    description,
-                    node_count,
-                });
-            }
+    let mut files = Vec::new();
+    for path in entries.flatten().map(|e| e.path()).filter(|p| stem(p).is_some()) {
+        let parsed = fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|c| serde_json::from_str(&c).map_err(|e| e.to_string()));
+        match parsed {
+            Ok(value) => files.push((path, value)),
+            Err(e) => log::warn!("Skipped unreadable pipeline {}: {}", path.display(), e),
         }
     }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(files)
+}
 
+/// First file for this name that no other pipeline uses, whatever the letter case.
+fn free_path(project_path: &str, name: &str) -> PathBuf {
+    let dir = pipelines_dir(project_path);
+    let taken: Vec<String> = fs::read_dir(&dir)
+        .map(|entries| {
+            entries.flatten().filter_map(|e| stem(&e.path()).map(str::to_lowercase)).collect()
+        })
+        .unwrap_or_default();
+    let base = sanitize_name(name);
+    let mut candidate = base.clone();
+    let mut n = 2;
+    while taken.contains(&candidate.to_lowercase()) {
+        candidate = format!("{}-{}", base, n);
+        n += 1;
+    }
+    dir.join(format!("{}{}", candidate, FILE_SUFFIX))
+}
+
+/// Guards against writing one project's pipeline into another.
+fn check_in_project(project_path: &str, path: &Path) -> Result<(), String> {
+    if path.parent() == Some(pipelines_dir(project_path).as_path()) && stem(path).is_some() {
+        Ok(())
+    } else {
+        Err(format!("{} is not a pipeline of this project", path.display()))
+    }
+}
+
+#[tauri::command]
+pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String> {
+    let mut pipelines: Vec<PipelineInfo> = pipeline_files(&project_path)?
+        .into_iter()
+        .map(|(path, val)| PipelineInfo {
+            name: val["name"].as_str().unwrap_or("").to_string(),
+            path: path.to_string_lossy().to_string(),
+            description: val["description"].as_str().unwrap_or("").to_string(),
+            node_count: val["nodes"].as_array().map_or(0, |a| a.len()),
+        })
+        .collect();
     pipelines.sort_by_key(|p| p.name.to_lowercase());
     Ok(pipelines)
 }
@@ -148,76 +200,114 @@ pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String>
 pub fn read_pipeline(path: String) -> Result<Pipeline, String> {
     let content =
         fs::read_to_string(&path).map_err(|e| format!("Failed to read pipeline: {}", e))?;
-    serde_json::from_str(&content).map_err(|e| format!("Failed to parse pipeline: {}", e))
+    serde_json::from_str(&content).map_err(|e| {
+        let hint = files::backup_path(Path::new(&path))
+            .filter(|b| b.exists())
+            .map(|b| format!(". The previous version is in {}", b.display()))
+            .unwrap_or_default();
+        format!("Failed to parse pipeline: {}{}", e, hint)
+    })
 }
 
+/// Save a pipeline and return it as written, with the file it now lives in.
+///
+/// `path` is the file it was opened from. Without one the pipeline is new: it gets
+/// its own identity, and a numbered name if that name is already used.
 #[tauri::command]
-pub fn write_pipeline(project_path: String, pipeline: Pipeline) -> Result<String, String> {
+pub fn save_pipeline(
+    project_path: String,
+    mut pipeline: Pipeline,
+    path: Option<String>,
+) -> Result<SavedPipeline, String> {
+    if pipeline.name.trim().is_empty() {
+        return Err("The pipeline needs a name".to_string());
+    }
     let dir = pipelines_dir(&project_path);
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create pipelines dir: {}", e))?;
 
-    let safe_name: String = pipeline
-        .name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
+    let current = path.map(PathBuf::from);
+    if let Some(current) = &current {
+        check_in_project(&project_path, current)?;
+    }
+    let existing = pipeline_files(&project_path)?;
+    let taken = |name: &str| {
+        existing.iter().any(|(p, v)| Some(p) != current.as_ref() && v["name"].as_str() == Some(name))
+    };
+
+    let target = match &current {
+        None => {
+            let base = pipeline.name.clone();
+            let mut n = 2;
+            while taken(&pipeline.name) {
+                pipeline.name = format!("{} ({})", base, n);
+                n += 1;
             }
-        })
-        .collect();
-
-    let file_path = dir.join(format!("{}.pipeline.json", safe_name));
-    let json = serde_json::to_string_pretty(&pipeline)
-        .map_err(|e| format!("Failed to serialize pipeline: {}", e))?;
-    fs::write(&file_path, &json).map_err(|e| format!("Failed to write pipeline file: {}", e))?;
-
-    // Auto-generate agent markdown with _pipeline-- prefix
-    let agents_dir = Path::new(&project_path).join(".claude").join("agents");
-    fs::create_dir_all(&agents_dir).ok();
-
-    // Migrate legacy (non-prefixed) auto-generated agent if present
-    migrate_legacy_agent_md(&agents_dir, &safe_name);
-
-    let md_content = generate_agent_markdown(&pipeline);
-    let md_path = agents_dir.join(format!("_pipeline--{}.md", safe_name));
-    fs::write(&md_path, md_content).ok();
-
-    Ok(file_path.to_string_lossy().to_string())
-}
-
-#[tauri::command]
-pub fn delete_pipeline(project_path: String, path: String) -> Result<(), String> {
-    // Delete the pipeline JSON
-    fs::remove_file(&path).map_err(|e| format!("Failed to delete pipeline: {}", e))?;
-
-    // Try to delete the auto-generated agent md too
-    if let Some(name) = Path::new(&path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(|n| n.strip_suffix(".pipeline.json"))
-    {
-        let md_path = Path::new(&project_path)
-            .join(".claude")
-            .join("agents")
-            .join(format!("_pipeline--{}.md", name));
-        fs::remove_file(&md_path).ok();
-        // Also clean up legacy (non-prefixed) auto-generated agent if present
-        let legacy_md_path = Path::new(&project_path)
-            .join(".claude")
-            .join("agents")
-            .join(format!("{}.md", name));
-        if legacy_md_path.exists() {
-            if let Ok(content) = fs::read_to_string(&legacy_md_path) {
-                if content.contains("auto-generated by AgentFlow") {
-                    fs::remove_file(&legacy_md_path).ok();
-                }
+            pipeline.id = None;
+            free_path(&project_path, &pipeline.name)
+        }
+        Some(current) => {
+            let old_name =
+                existing.iter().find(|(p, _)| p == current).and_then(|(_, v)| v["name"].as_str());
+            if old_name.map_or(true, |old| old == pipeline.name) {
+                current.clone()
+            } else if taken(&pipeline.name) {
+                return Err(format!("Another pipeline is already named '{}'", pipeline.name));
+            } else if stem(current).map(str::to_lowercase)
+                == Some(sanitize_name(&pipeline.name).to_lowercase())
+            {
+                current.clone()
+            } else {
+                free_path(&project_path, &pipeline.name)
             }
         }
+    };
+    pipeline.id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
+
+    let json = serde_json::to_string_pretty(&pipeline)
+        .map_err(|e| format!("Failed to serialize pipeline: {}", e))?;
+    if let Some(current) = &current {
+        files::backup(current).map_err(|e| format!("Failed to back up pipeline: {}", e))?;
+    }
+    files::write_atomic(&target, &json)
+        .map_err(|e| format!("Failed to write pipeline file: {}", e))?;
+
+    // The new file is safely written: the old name can go.
+    if let Some(current) = current.filter(|c| *c != target) {
+        fs::remove_file(&current)
+            .map_err(|e| format!("Saved as {}, but the old file remains: {}", target.display(), e))?;
+        remove_agent_markdown(&project_path, &current);
     }
 
+    let agents = agents_dir(&project_path);
+    fs::create_dir_all(&agents).ok();
+    let safe_name = stem(&target).unwrap_or_default();
+    migrate_legacy_agent_md(&agents, safe_name);
+    let md_path = agents.join(format!("_pipeline--{}.md", safe_name));
+    if let Err(e) = files::write_atomic(&md_path, generate_agent_markdown(&pipeline)) {
+        log::warn!("Failed to write {}: {}", md_path.display(), e);
+    }
+
+    Ok(SavedPipeline { path: target.to_string_lossy().to_string(), pipeline })
+}
+
+/// Delete a pipeline. Its last version stays in the backup folder.
+#[tauri::command]
+pub fn delete_pipeline(project_path: String, path: String) -> Result<(), String> {
+    let file = Path::new(&path);
+    check_in_project(&project_path, file)?;
+    files::backup(file).map_err(|e| format!("Failed to back up pipeline: {}", e))?;
+    fs::remove_file(file).map_err(|e| format!("Failed to delete pipeline: {}", e))?;
+    remove_agent_markdown(&project_path, file);
     Ok(())
+}
+
+/// Remove the agent file generated for this pipeline file.
+fn remove_agent_markdown(project_path: &str, pipeline_file: &Path) {
+    if let Some(name) = stem(pipeline_file) {
+        let agents = agents_dir(project_path);
+        fs::remove_file(agents.join(format!("_pipeline--{}.md", name))).ok();
+        migrate_legacy_agent_md(&agents, name);
+    }
 }
 
 /// If a legacy `{safe_name}.md` exists in the agents dir and contains the
@@ -234,82 +324,47 @@ fn migrate_legacy_agent_md(agents_dir: &Path, safe_name: &str) {
     }
 }
 
+/// File holding the pipeline with this name. Two names can share a sanitized form,
+/// so the name inside the file decides.
+fn find_by_name(project_path: &str, name: &str) -> Option<PathBuf> {
+    let files = pipeline_files(project_path).ok()?;
+    files.into_iter().find(|(_, v)| v["name"].as_str() == Some(name)).map(|(p, _)| p)
+}
+
 /// Load a pipeline by name from a project path.
 pub fn load_pipeline_by_name(project_path: &str, name: &str) -> Result<Pipeline, String> {
-    let safe_name = sanitize_name(name);
-    let path = pipelines_dir(project_path).join(format!("{}.pipeline.json", safe_name));
+    // Older references may hold the file name instead of the pipeline name.
+    let path = find_by_name(project_path, name).unwrap_or_else(|| {
+        pipelines_dir(project_path).join(format!("{}{}", sanitize_name(name), FILE_SUFFIX))
+    });
     let content = fs::read_to_string(&path)
         .map_err(|_| format!("Pipeline '{}' not found at {}", name, path.display()))?;
     serde_json::from_str(&content)
         .map_err(|e| format!("Failed to parse pipeline '{}': {}", name, e))
 }
 
-fn sanitize_name(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect()
+/// Base name shared by a pipeline's file and its generated agent.
+pub fn safe_name_of(project_path: &str, name: &str) -> String {
+    find_by_name(project_path, name)
+        .and_then(|p| stem(&p).map(str::to_string))
+        .unwrap_or_else(|| sanitize_name(name))
 }
 
-#[tauri::command]
-pub fn rename_pipeline(
-    project_path: String,
-    old_path: String,
-    new_name: String,
-) -> Result<String, String> {
-    // Read the existing pipeline
-    let content =
-        fs::read_to_string(&old_path).map_err(|e| format!("Failed to read pipeline: {}", e))?;
-    let mut pipeline: Pipeline =
-        serde_json::from_str(&content).map_err(|e| format!("Failed to parse pipeline: {}", e))?;
-
-    // Compute old safe name from the existing file
-    let old_safe_name = Path::new(&old_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(|n| n.strip_suffix(".pipeline.json"))
-        .ok_or_else(|| "Invalid pipeline path".to_string())?
-        .to_string();
-
-    let new_safe_name = sanitize_name(&new_name);
-
-    // Update the pipeline name
-    pipeline.name = new_name;
-
-    // Write new pipeline JSON
-    let dir = pipelines_dir(&project_path);
-    let new_path = dir.join(format!("{}.pipeline.json", new_safe_name));
-    let json = serde_json::to_string_pretty(&pipeline)
-        .map_err(|e| format!("Failed to serialize pipeline: {}", e))?;
-    fs::write(&new_path, &json).map_err(|e| format!("Failed to write pipeline file: {}", e))?;
-
-    // Delete old pipeline file (if name actually changed)
-    if old_safe_name != new_safe_name {
-        fs::remove_file(&old_path).ok();
+/// File-safe version of a name. Accents are kept.
+fn sanitize_name(name: &str) -> String {
+    let mut safe = String::new();
+    for c in name.trim().chars() {
+        let c = if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' };
+        if safe.len() + c.len_utf8() > MAX_STEM_BYTES {
+            break;
+        }
+        safe.push(c);
     }
-
-    // Handle agent markdown files
-    let agents_dir = Path::new(&project_path).join(".claude").join("agents");
-    if agents_dir.exists() {
-        // Delete old prefixed agent md
-        let old_md = agents_dir.join(format!("_pipeline--{}.md", old_safe_name));
-        fs::remove_file(&old_md).ok();
-        // Also clean up legacy non-prefixed if present
-        migrate_legacy_agent_md(&agents_dir, &old_safe_name);
+    if safe.chars().any(char::is_alphanumeric) {
+        safe
+    } else {
+        "pipeline".to_string()
     }
-
-    // Write new prefixed agent md
-    fs::create_dir_all(&agents_dir).ok();
-    let md_content = generate_agent_markdown(&pipeline);
-    let new_md = agents_dir.join(format!("_pipeline--{}.md", new_safe_name));
-    fs::write(&new_md, md_content).ok();
-
-    Ok(new_path.to_string_lossy().to_string())
 }
 
 const PIPELINE_SCHEMA_PROMPT: &str = r#"You are a pipeline generator. Given a user description, produce a JSON pipeline object. Respond with ONLY valid JSON — no markdown fences, no explanation, no extra text.
@@ -552,7 +607,7 @@ fn generate_agent_markdown(pipeline: &Pipeline) -> String {
 
     if !pipeline.variables.is_empty() {
         md.push_str("## Variables\n\n");
-        for (key, value) in &pipeline.variables {
+        for (key, value) in pipeline.variables.iter().collect::<BTreeMap<_, _>>() {
             md.push_str(&format!("- `{}`: {}\n", key, value));
         }
         md.push('\n');
@@ -560,3 +615,7 @@ fn generate_agent_markdown(pipeline: &Pipeline) -> String {
 
     md
 }
+
+#[cfg(test)]
+#[path = "pipeline_tests.rs"]
+mod tests;

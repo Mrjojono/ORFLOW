@@ -1,5 +1,6 @@
-import { useState, useEffect, memo } from "react";
-import { usePipelineStore } from "../../stores/pipelineStore";
+import { useState, useEffect, useMemo, memo } from "react";
+import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
+import { useDraft } from "../../hooks/useDraft";
 import { useProjectStore } from "../../stores/projectStore";
 import { listSecrets, setSecret, deleteSecret } from "../../lib/tauri";
 import type { PipelineVariables } from "../../types/pipeline";
@@ -9,6 +10,7 @@ export default memo(function PipelineSettings() {
   const updatePipelineMeta = usePipelineStore((s) => s.updatePipelineMeta);
   const currentProject = useProjectStore((s) => s.currentProject);
 
+  const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [defaultModel, setDefaultModel] = useState("");
   const [maxCostUsd, setMaxCostUsd] = useState("");
@@ -22,14 +24,30 @@ export default memo(function PipelineSettings() {
   const [newSecretValue, setNewSecretValue] = useState("");
   const [revealedSecrets, setRevealedSecrets] = useState<Set<string>>(new Set());
 
+  // Same reference as long as none of the values shown here changes.
+  const saved = useMemo(
+    () => currentPipeline ?? undefined,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      currentPipeline?.name,
+      currentPipeline?.description,
+      currentPipeline?.default_model,
+      currentPipeline?.max_cost_usd,
+      currentPipeline?.variables,
+    ],
+  );
+  const [loaded, setLoaded] = useState<typeof saved>();
+
   useEffect(() => {
-    if (currentPipeline) {
-      setDescription(currentPipeline.description);
-      setDefaultModel(currentPipeline.default_model || "");
-      setMaxCostUsd(currentPipeline.max_cost_usd != null ? String(currentPipeline.max_cost_usd) : "");
-      setVariables(Object.entries(currentPipeline.variables || {}));
+    setLoaded(saved);
+    if (saved) {
+      setName(saved.name);
+      setDescription(saved.description);
+      setDefaultModel(saved.default_model || "");
+      setMaxCostUsd(saved.max_cost_usd != null ? String(saved.max_cost_usd) : "");
+      setVariables(Object.entries(saved.variables || {}));
     }
-  }, [currentPipeline]);
+  }, [saved]);
 
   useEffect(() => {
     if (!currentProject) return;
@@ -39,6 +57,23 @@ export default memo(function PipelineSettings() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [currentProject]);
+
+  const vars: PipelineVariables = {};
+  variables.forEach(([k, v]) => {
+    if (k.trim()) vars[k.trim()] = v;
+  });
+  const parsedCost = parseFloat(maxCostUsd);
+  useDraft(
+    loaded === saved ? saved : undefined,
+    {
+      name: name.trim(),
+      description,
+      variables: vars,
+      default_model: defaultModel || undefined,
+      max_cost_usd: !isNaN(parsedCost) && parsedCost > 0 ? parsedCost : undefined,
+    },
+    (changes) => updatePipelineMeta(changes),
+  );
 
   if (!currentPipeline) {
     return (
@@ -75,31 +110,21 @@ export default memo(function PipelineSettings() {
     );
   };
 
-  const handleSave = () => {
-    const vars: PipelineVariables = {};
-    variables.forEach(([k, v]) => {
-      if (k.trim()) vars[k.trim()] = v;
-    });
-    const parsedCost = parseFloat(maxCostUsd);
-    updatePipelineMeta({
-      description,
-      variables: vars,
-      default_model: defaultModel || undefined,
-      max_cost_usd: !isNaN(parsedCost) && parsedCost > 0 ? parsedCost : undefined,
-    });
-  };
-
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-col gap-4 overflow-y-auto p-4">
         {/* Pipeline name */}
         <div>
-          <label className="mb-1 block text-xs font-medium text-zinc-400">
-            Pipeline
+          <label htmlFor="pipeline-name" className="mb-1 block text-xs font-medium text-zinc-400">
+            Name
           </label>
-          <div className="text-sm font-medium text-zinc-200">
-            {currentPipeline.name}
-          </div>
+          <input
+            id="pipeline-name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
+          />
         </div>
 
         {/* Description */}
@@ -229,7 +254,7 @@ export default memo(function PipelineSettings() {
 
         {/* Apply */}
         <button
-          onClick={handleSave}
+          onClick={flushDraft}
           className="rounded bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500"
         >
           Apply Changes

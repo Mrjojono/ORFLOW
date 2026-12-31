@@ -47,7 +47,7 @@ Le passage à dark-n8n demande donc de vrais composants, pas un simple changemen
 ### U6 — États d'interface irréguliers (moyenne) [Lu]
 Plusieurs erreurs sont avalées : création de pipeline (`pipelineStore.ts`, `catch { // ignore }`), projets récents, réglages. Trois confirmations utilisent la fenêtre système `confirm()`.
 
-### U9 — « No pipelines yet » alors qu'il y en a (moyenne) [Exécuté]
+### U9 — « No pipelines yet » alors qu'il y en a (moyenne) [Exécuté] — corrigé au sprint 1
 À l'ouverture d'un projet contenant un workflow, l'écran central annonce qu'il n'y en a aucun. `Canvas.tsx:833` lit la liste une seule fois, sans s'y abonner, avant qu'elle soit chargée. Trouvé au lancement réel (sprint 0), corrigé en 1.2.6.
 
 ### U7 — Modifications de nœud faciles à perdre (moyenne) [Lu]

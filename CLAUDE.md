@@ -51,7 +51,8 @@ agent-flow/
 
 - **Tauri IPC**: Frontend calls Rust via `invoke()` from `@tauri-apps/api/core`. Backend exposes `#[tauri::command]` functions.
 - **State management**: Zustand stores with actions that call Tauri commands. No Redux.
-- **Error handling**: Use `logError()` / `logWarning()` from `src/lib/errorReporter.ts` + `addToast()` from `uiStore`. Never use `alert()`.
+- **Error handling**: Use `logError()` / `logWarning()` from `src/lib/errorReporter.ts` + `addToast()` from `uiStore`. Never use `alert()` or `confirm()`: Tauri makes `confirm()` async, so it is always truthy. Ask with `useUIStore.getState().ask()`.
+- **Saving**: every pipeline write goes through `save_pipeline` (Rust), other files through `files::write_atomic`. Side panels declare unapplied edits with `useDraft`.
 - **Styling**: Tailwind utility classes. Dark theme (zinc/violet palette). No CSS modules or styled-components.
 - **Pipeline data**: JSON files in `.claude/pipelines/`. Agent markdown in `.claude/agents/`. Both are git-trackable.
 

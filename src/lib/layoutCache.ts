@@ -81,6 +81,15 @@ export function updateCachedNodePosition(
   saveAll(all);
 }
 
+/** Follow a pipeline whose file was renamed. */
+export function moveCachedLayout(from: string, to: string) {
+  const all = getAll();
+  if (from === to || !all[from]) return;
+  all[to] = all[from];
+  delete all[from];
+  saveAll(all);
+}
+
 /**
  * Remove cached layout for a pipeline.
  */

@@ -88,6 +88,19 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
     }
   }
 
+  // Children that no longer exist
+  const ids = new Set(pipeline.nodes.map((n) => n.id));
+  for (const node of pipeline.nodes) {
+    const missing = (node.children ?? []).filter((id) => !ids.has(id)).length;
+    if (missing > 0) {
+      errors.push({
+        nodeId: node.id,
+        severity: "error",
+        message: `Group "${node.name}" refers to ${missing} deleted step${missing > 1 ? "s" : ""}`,
+      });
+    }
+  }
+
   // 5. Dead-end warnings (nodes with incoming but no outgoing, that aren't the last in chain)
   // Helper: check if a node (or its children for parallel groups) has outgoing edges
   const hasEffectiveOutgoing = (nodeId: string): boolean => {

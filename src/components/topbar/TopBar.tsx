@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useProjectStore } from "../../stores/projectStore";
-import { usePipelineStore } from "../../stores/pipelineStore";
+import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
 import { useRunStore } from "../../stores/runStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -33,6 +33,7 @@ export default function TopBar() {
   const setModeRaw = useSettingsStore((s) => s.setMode);
 
   const handleModeSwitch = (newMode: "simple" | "advanced") => {
+    flushDraft();
     if (newMode === "simple" && currentPipeline) {
       const hasAdvancedSyntax = currentPipeline.nodes.some((n) =>
         /\{output\.\w+\}|\$[A-Z_]+/.test(n.instructions),
@@ -55,7 +56,7 @@ export default function TopBar() {
   const [diffOpen, setDiffOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const savedPipeline = usePipelineStore((s) => s.savedPipeline);
-  const loadGeneratedPipeline = usePipelineStore((s) => s.loadGeneratedPipeline);
+  const createPipeline = usePipelineStore((s) => s.createPipeline);
   const switcherRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,18 +72,25 @@ export default function TopBar() {
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
+  const switchTo = async (path: string) => {
+    setSwitcherOpen(false);
+    try {
+      await openProject(path);
+    } catch (e) {
+      logError(`Failed to open project: ${e}`, "TopBar");
+      addToast(`Failed to open project: ${e}`);
+    }
+  };
+
   const handleOpenProject = async () => {
     const selected = await open({ directory: true, multiple: false });
-    if (selected) {
-      await openProject(selected as string);
-      setSwitcherOpen(false);
-    }
+    if (selected) await switchTo(selected as string);
   };
 
   const handleSave = async () => {
     if (!currentProject || !currentPipeline) return;
     try {
-      await savePipeline(currentProject.path);
+      await savePipeline();
     } catch (e) {
       logError(`Save failed: ${e}`, "TopBar");
       addToast(`Save failed: ${e}`);
@@ -90,6 +98,8 @@ export default function TopBar() {
   };
 
   const handleRunClick = async () => {
+    flushDraft();
+    const { currentPipeline } = usePipelineStore.getState();
     if (!currentPipeline) return;
     if (running) {
       cancelRun();
@@ -234,10 +244,7 @@ export default function TopBar() {
                     {recentProjects.map((p) => (
                       <button
                         key={p.path}
-                        onClick={() => {
-                          openProject(p.path);
-                          setSwitcherOpen(false);
-                        }}
+                        onClick={() => switchTo(p.path)}
                         className="flex w-full items-center justify-between rounded px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-700"
                       >
                         <span className="truncate">{p.name}</span>
@@ -326,7 +333,10 @@ export default function TopBar() {
           <>
             {savedPipeline && (
               <button
-                onClick={() => setDiffOpen(true)}
+                onClick={() => {
+                  flushDraft();
+                  setDiffOpen(true);
+                }}
                 className="rounded bg-zinc-700/50 px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
                 title="Review changes before saving"
               >
@@ -436,7 +446,7 @@ export default function TopBar() {
           setGenerateOpen(false);
           if (currentProject) {
             try {
-              await loadGeneratedPipeline(currentProject.path, pipeline);
+              await createPipeline(currentProject.path, pipeline);
             } catch (e) {
               logError(`Failed to load generated pipeline: ${e}`, "TopBar");
               addToast(`Failed to load generated pipeline: ${e}`);

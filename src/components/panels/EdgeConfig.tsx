@@ -1,5 +1,6 @@
 import { useState, useEffect, memo } from "react";
-import { usePipelineStore } from "../../stores/pipelineStore";
+import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
+import { useDraft } from "../../hooks/useDraft";
 
 export default memo(function EdgeConfig() {
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
@@ -11,13 +12,21 @@ export default memo(function EdgeConfig() {
 
   const [condition, setCondition] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [loadedEdge, setLoadedEdge] = useState<typeof edge>();
 
   useEffect(() => {
+    setLoadedEdge(edge);
     if (edge) {
       setCondition(edge.condition || "");
       setConfirmDelete(false);
     }
   }, [edge]);
+
+  useDraft(
+    loadedEdge === edge ? edge : undefined,
+    { condition: condition || undefined },
+    (changes) => edge && updateEdge(edge.id, changes),
+  );
 
   if (!edge) {
     return (
@@ -29,12 +38,6 @@ export default memo(function EdgeConfig() {
 
   const sourceNode = currentPipeline?.nodes.find((n) => n.id === edge.from);
   const targetNode = currentPipeline?.nodes.find((n) => n.id === edge.to);
-
-  const handleSave = () => {
-    updateEdge(edge.id, {
-      condition: condition || undefined,
-    });
-  };
 
   const handleDelete = () => {
     removeEdge(edge.id);
@@ -94,7 +97,7 @@ export default memo(function EdgeConfig() {
 
         {/* Apply */}
         <button
-          onClick={handleSave}
+          onClick={flushDraft}
           className="rounded bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500"
         >
           Apply Changes

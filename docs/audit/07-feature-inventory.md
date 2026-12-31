@@ -7,12 +7,12 @@
 | Fonction | Annoncé | État | Remarque |
 |---|:-:|---|---|
 | Canvas, zoom, déplacement, minimap | ✓ | **Fonctionnelle** | Lent à partir de 250 nœuds (C1) |
-| Ajout, suppression, configuration de nœuds | ✓ | **Fonctionnelle** | Référence fantôme après suppression (C6) |
+| Ajout, suppression, configuration de nœuds | ✓ | **Fonctionnelle** | C6 et D11 corrigés au sprint 1 |
 | Sélection multiple, copier-coller | ✓ | Partielle | Copie d'un seul nœud |
-| Annuler, rétablir | ✓ | Partielle | **Peut écraser un autre pipeline** (D2) |
+| Annuler, rétablir | ✓ | **Fonctionnelle** | D2 corrigé au sprint 1 |
 | Disposition automatique | ✓ | **Fonctionnelle** | |
 | Validation avant exécution | ✓ | Partielle | Contournée par Ctrl+R (U2) |
-| Sauvegarde | ✓ | Partielle | **Perte avec les noms accentués** (D1) |
+| Sauvegarde | ✓ | **Fonctionnelle** | D1, D4, D7 corrigés au sprint 1 |
 | Modèles de départ | ✓ (5) | **Fonctionnelle** | 8 présents |
 | Import, export JSON | — | Partielle | Import sans validation complète, écrase sans prévenir |
 | Génération de pipeline par IA | — | À vérifier | Non lancée, demande un appel Claude |
@@ -57,9 +57,9 @@
 
 | Fonction | Annoncé | État | Remarque |
 |---|:-:|---|---|
-| Changement de projet | ✓ | Partielle | **Sauvegarde dans le mauvais projet** (D3) |
+| Changement de projet | ✓ | **Fonctionnelle** | D3 corrigé au sprint 1 |
 | Bibliothèque et éditeur d'agents | ✓ | Partielle | Peut planter sur une description accentuée (M3) |
-| Surveillance des fichiers | ✓ | **Fonctionnelle** | Sans gestion de conflit (D9) |
+| Surveillance des fichiers | ✓ | **Fonctionnelle** | Conflits gérés depuis le sprint 1 (D9) |
 | Variables secrètes dans le trousseau | ✓ | **Non fonctionnelle** | S1 |
 | Journal d'erreurs dans l'application | ✓ | **Non fonctionnelle sous Linux** | U1 |
 | Thème clair | ✓ en 0.2.0, retiré en 0.2.2 | Absente | CSS resté dans le code |

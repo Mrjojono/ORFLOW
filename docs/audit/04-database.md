@@ -92,6 +92,17 @@ Ouvrir B après A ne vide pas l'historique d'annulation. Ctrl+Z affiche alors le
 ### D9 — Modification externe d'un pipeline ouvert (moyenne) [Lu]
 Après un `git pull`, la liste est rafraîchie mais pas le pipeline ouvert : la prochaine sauvegarde écrase la version récupérée.
 
+### D10 — « Annuler » n'annule pas (critique) [Lu, trouvé au sprint 1]
+Le greffon de dialogue de Tauri remplace `window.confirm` par une fonction asynchrone. Son résultat, une promesse, est toujours « vrai » : supprimer un workflow, vider les journaux ou abandonner des modifications se faisait quelle que soit la réponse.
+→ Boîte de dialogue de l'application (`useUIStore.ask`). Ne plus jamais utiliser `confirm()`.
+
+### D11 — Texte affiché mais pas enregistré (critique) [Exécuté, trouvé au sprint 1]
+Les panneaux gardaient un brouillon jusqu'au clic sur « Apply Changes ». Ctrl+S, l'exécution, un clic sur un autre nœud ou la fermeture du panneau l'ignoraient ou le perdaient.
+→ `useDraft` : le brouillon est appliqué avant toute action.
+
+### État après le sprint 1
+Corrigés : **D1, D2, D3, D4, D9, D10, D11**, et D7 pour les fichiers. Restent D5, D6, D8 et la partie SQLite de D7 (sprint 6).
+
 ## Schéma cible proposé
 
 Les pipelines **restent des fichiers JSON** (KEEP : c'est un atout). SQLite gère les projets, l'exécution et l'historique.

@@ -2,7 +2,7 @@
 
 Liste complète des tâches prévues. Plan validé le 31 décembre 2026. Chaque sprint attend ton accord avant de démarrer.
 
-**Avancement :** sprint 0 terminé en local ; reste 0.1.1, la création du fork sur GitHub.
+**Avancement :** sprints 0 et 1 terminés, en attente de fusion dans `main`. Les vérifications automatiques n'ont pas encore tourné sur GitHub.
 
 ## Méthode
 
@@ -72,7 +72,15 @@ flowchart LR
 | 1.2.5 | Tests de sauvegarde et rechargement avec accents, emoji et noms longs | D1 | P0 | S |
 | 1.2.6 | Afficher les workflows existants à l'ouverture d'un projet | U9 | P1 | S |
 
-**Sortie :** D1 à D4 corrigés, vérifiés dans l'application.
+**Ajouté en cours de sprint**
+| ID | Tâche | Réf. | P | T |
+|---|---|---|---|---|
+| 1.2.7 | Vraie boîte de confirmation : « Annuler » n'annulait rien | D10 | P0 | S |
+| 1.2.8 | Ne plus perdre le texte saisi dans un panneau sans cliquer sur « Apply » | D11 | P0 | M |
+| 1.2.9 | Champ de nom : l'application ne permettait pas de renommer | D1 | P1 | S |
+| 1.2.10 | Demander avant de fermer la fenêtre s'il reste des modifications | D3 | P0 | S |
+
+**Sortie :** D1 à D4 corrigés, vérifiés dans l'application. **Atteinte** (17 vérifications dans l'application réelle sous Linux).
 
 ## Sprint 2 — Un moteur qui dit la vérité
 **But :** chaque nœud s'exécute une fois, et « success » signifie succès.
@@ -186,6 +194,7 @@ flowchart LR
 | 6.1.2 | Schéma cible : projets, instantanés, événements, approbations | D5, D8 | P0 | L |
 | 6.1.3 | Reprise des anciennes exécutions dans « Non classé » | D5 | P0 | S |
 | 6.1.4 | Cache et coûts séparés par projet | D5 | P0 | S |
+| 6.1.6 | Sous-workflows référencés par identifiant : renommer un workflow casse encore ceux qui l'appellent par son nom | D1 | P1 | S |
 | 6.1.5 | Passer à une version de `sqlx` avec un SQLite à jour | S10 | P1 | M |
 
 **Itération 6.2 — Exécutions**

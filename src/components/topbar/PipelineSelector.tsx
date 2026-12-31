@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
-import { usePipelineStore } from "../../stores/pipelineStore";
+import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
 import { useProjectStore } from "../../stores/projectStore";
+import { useUIStore } from "../../stores/uiStore";
 import { logError, addToast } from "../../lib/errorReporter";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
@@ -10,7 +11,6 @@ export default function PipelineSelector() {
   const pipelines = usePipelineStore((s) => s.pipelines);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const currentPipelinePath = usePipelineStore((s) => s.currentPipelinePath);
-  const dirty = usePipelineStore((s) => s.dirty);
   const loadPipelines = usePipelineStore((s) => s.loadPipelines);
   const openPipeline = usePipelineStore((s) => s.openPipeline);
   const createPipeline = usePipelineStore((s) => s.createPipeline);
@@ -18,17 +18,22 @@ export default function PipelineSelector() {
   const closePipeline = usePipelineStore((s) => s.closePipeline);
   const currentProject = useProjectStore((s) => s.currentProject);
 
-  const confirmUnsaved = (): boolean => {
-    if (!dirty) return true;
-    return confirm("You have unsaved changes. Discard them?");
+  const leavePipeline = usePipelineStore((s) => s.leavePipeline);
+
+  /** Run an action and report its failure instead of dropping it. */
+  const attempt = async (label: string, action: () => Promise<unknown>) => {
+    try {
+      await action();
+    } catch (e) {
+      logError(`${label} failed: ${e}`, "PipelineSelector");
+      addToast(`${label} failed: ${e}`);
+    }
   };
   const [open, setOpen] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
   const [generateOpen, setGenerateOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
-  const loadGeneratedPipeline = usePipelineStore((s) => s.loadGeneratedPipeline);
-  const createFromTemplate = usePipelineStore((s) => s.createFromTemplate);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -50,18 +55,27 @@ export default function PipelineSelector() {
 
   const handleCreate = () => {
     if (!currentProject || !newName.trim()) return;
-    if (!confirmUnsaved()) return;
-    createPipeline(currentProject.path, newName.trim());
+    const { path } = currentProject;
+    const name = newName.trim();
+    void attempt("Create", () => createPipeline(path, { name }));
     setNewName("");
     setShowCreate(false);
     setOpen(false);
   };
 
-  const handleDelete = async (path: string, e: React.MouseEvent) => {
+  const handleDelete = async (path: string, name: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!currentProject) return;
-    if (confirm("Delete this pipeline?")) {
-      await deletePipeline(currentProject.path, path);
+    const answer = await useUIStore.getState().ask({
+      title: "Delete pipeline",
+      message: `Delete "${name}"? Its last saved version stays in .claude/pipelines/.backup.`,
+      buttons: [
+        { value: "cancel", label: "Cancel" },
+        { value: "delete", label: "Delete", style: "danger" },
+      ],
+    });
+    if (answer === "delete") {
+      await attempt("Delete", () => deletePipeline(currentProject.path, path));
     }
   };
 
@@ -118,9 +132,8 @@ export default function PipelineSelector() {
                 >
                   <button
                     onClick={() => {
-                      if (!confirmUnsaved()) return;
-                      openPipeline(p.path);
                       setOpen(false);
+                      void attempt("Open", () => openPipeline(p.path));
                     }}
                     className="flex-1 text-left"
                   >
@@ -132,7 +145,7 @@ export default function PipelineSelector() {
                     </div>
                   </button>
                   <button
-                    onClick={(e) => handleDelete(p.path, e)}
+                    onClick={(e) => handleDelete(p.path, p.name, e)}
                     className="ml-2 rounded p-1 text-zinc-600 opacity-0 hover:bg-zinc-600 hover:text-zinc-300 group-hover:opacity-100"
                   >
                     <svg
@@ -261,13 +274,8 @@ export default function PipelineSelector() {
                   const text = await readTextFile(selected as string);
                   const pipeline = JSON.parse(text);
                   if (pipeline.name && pipeline.nodes) {
-                    const { writePipeline } = await import("../../lib/tauri");
-                    await writePipeline(currentProject.path, pipeline);
-                    loadPipelines(currentProject.path);
-                    openPipeline(
-                      `${currentProject.path}/.claude/pipelines/${pipeline.name}.pipeline.json`,
-                    );
                     setOpen(false);
+                    await createPipeline(currentProject.path, pipeline);
                     addToast("Pipeline imported successfully", "info");
                   } else {
                     addToast("Invalid pipeline file: missing name or nodes");
@@ -303,7 +311,8 @@ export default function PipelineSelector() {
                       filters: [{ name: "Pipeline JSON", extensions: ["json"] }],
                     });
                     if (!dest) return;
-                    const json = JSON.stringify(currentPipeline, null, 2);
+                    flushDraft();
+                    const json = JSON.stringify(usePipelineStore.getState().currentPipeline, null, 2);
                     await writeTextFile(dest, json);
                     setOpen(false);
                     addToast("Pipeline exported successfully", "info");
@@ -336,10 +345,9 @@ export default function PipelineSelector() {
             <>
               <div className="border-t border-zinc-700 p-2">
                 <button
-                  onClick={() => {
-                    if (!confirmUnsaved()) return;
-                    closePipeline();
+                  onClick={async () => {
                     setOpen(false);
+                    if (await leavePipeline()) closePipeline();
                   }}
                   className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
                 >
@@ -356,12 +364,7 @@ export default function PipelineSelector() {
         onGenerated={async (pipeline) => {
           setGenerateOpen(false);
           if (currentProject) {
-            try {
-              await loadGeneratedPipeline(currentProject.path, pipeline);
-            } catch (e) {
-              logError(`Failed to load generated pipeline: ${e}`, "PipelineSelector");
-              addToast(`Failed to load generated pipeline: ${e}`);
-            }
+            await attempt("Create", () => createPipeline(currentProject.path, pipeline));
           }
         }}
         onCancel={() => setGenerateOpen(false)}
@@ -372,7 +375,7 @@ export default function PipelineSelector() {
         onSelect={(template) => {
           setTemplateOpen(false);
           if (currentProject) {
-            createFromTemplate(currentProject.path, template.pipeline);
+            void attempt("Create", () => createPipeline(currentProject.path, template.pipeline));
           }
         }}
       />

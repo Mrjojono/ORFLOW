@@ -97,7 +97,7 @@ export default function WelcomeScreen() {
   const openProject = useProjectStore((s) => s.openProject);
   const initProject = useProjectStore((s) => s.initProject);
   const removeRecent = useProjectStore((s) => s.removeRecent);
-  const createFromTemplate = usePipelineStore((s) => s.createFromTemplate);
+  const createPipeline = usePipelineStore((s) => s.createPipeline);
   const currentProject = useProjectStore((s) => s.currentProject);
 
   /** Open a directory picker, optionally init .claude/, and return the project path. */
@@ -111,8 +111,7 @@ export default function WelcomeScreen() {
       // Auto-init the .claude directory structure for a smoother onboarding
       await initProject(path);
     }
-    await openProject(path);
-    return path;
+    return (await openProject(path)) ? path : null;
   };
 
   /** Handle "Open Project" (secondary button) */
@@ -139,7 +138,7 @@ export default function WelcomeScreen() {
         }
       }
 
-      await createFromTemplate(projectPath, template.pipeline);
+      await createPipeline(projectPath, template.pipeline);
     } catch (e) {
       logError(`Failed to load template: ${e}`, "WelcomeScreen");
       addToast(`Failed to load template "${template.name}": ${e}`);

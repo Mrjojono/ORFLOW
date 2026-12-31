@@ -44,7 +44,7 @@ Une entrée et une sortie implicites ; rien n'empêche de relier deux nœuds inc
 ### C5 — L'arête par défaut ignore l'échec (critique, voir M2) [Exécuté]
 Une arête tracée à la main n'a pas de condition et se déclenche même si l'étape précédente échoue.
 
-### C6 — Enfants fantômes (moyenne) [Exécuté]
+### C6 — Enfants fantômes (moyenne) [Exécuté] — corrigé au sprint 1
 Supprimer un nœud enfant laisse son identifiant dans `children` du groupe ; la validation ne signale rien (0 erreur). → Nettoyer dans `removeNode`, et le signaler dans `validatePipeline`.
 
 ### C7 — Édition limitée (moyenne) [Lu]

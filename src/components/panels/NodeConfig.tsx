@@ -1,11 +1,12 @@
 import { useState, useEffect, useMemo, useRef, memo } from "react";
-import { usePipelineStore } from "../../stores/pipelineStore";
+import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
 import { useAgentStore } from "../../stores/agentStore";
 import { useSettingsStore } from "../../stores/settingsStore";
-import type { NodeType, RetryPolicy } from "../../types/pipeline";
+import type { NodeType, PipelineNode, RetryPolicy } from "../../types/pipeline";
 import { NODE_TYPE_META } from "../../types/pipeline";
 import NodeIcon from "../canvas/nodes/NodeIcons";
 import { HelpIcon } from "../HintOverlay";
+import { useDraft } from "../../hooks/useDraft";
 
 const isSubPipeline = (type: string) => type === "sub-pipeline";
 const isComment = (type: string) => type === "comment";
@@ -58,6 +59,8 @@ export default memo(function NodeConfig() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [simpleRetry, setSimpleRetry] = useState(false);
+  /** The node the fields above were filled from. */
+  const [loadedNode, setLoadedNode] = useState<PipelineNode>();
 
   // Lazy-load marked for markdown preview (avoids bundling it eagerly)
   const markedRef = useRef<typeof import("marked")["marked"] | null>(null);
@@ -90,9 +93,9 @@ export default memo(function NodeConfig() {
   }, [nodes, nodeId, nodeType]);
 
   // Filtered agents (exclude self-referencing pipeline agents)
-  const pipelineName = currentPipeline?.name;
+  const pipelinePath = usePipelineStore((s) => s.currentPipelinePath);
   const filteredAgents = useMemo(() => {
-    const safeName = pipelineName?.replace(/[^a-zA-Z0-9\-_]/g, "-").toLowerCase();
+    const safeName = pipelinePath?.split(/[\\/]/).pop()?.replace(".pipeline.json", "").toLowerCase();
     return agents.filter((a) => {
       if (!safeName) return true;
       const aNameLower = a.name.toLowerCase();
@@ -101,9 +104,10 @@ export default memo(function NodeConfig() {
       if (a.origin === "pipeline" && (a.display_name ?? "").toLowerCase() === safeName) return false;
       return true;
     });
-  }, [agents, pipelineName]);
+  }, [agents, pipelinePath]);
 
   useEffect(() => {
+    setLoadedNode(node);
     if (node) {
       setName(node.name);
       setInstructions(node.instructions);
@@ -140,17 +144,7 @@ export default memo(function NodeConfig() {
     return markedRef.current ? (markedRef.current.parse(instructions) as string) : instructions;
   }, [instructions, node, markedReady]);
 
-  if (!node) {
-    return (
-      <div className="flex h-full items-center justify-center p-4 text-sm text-zinc-500">
-        Select a node on the canvas to configure it
-      </div>
-    );
-  }
-
-  const meta = NODE_TYPE_META[node.type as NodeType];
-
-  const handleSave = () => {
+  const getUpdates = (node: PipelineNode): Partial<PipelineNode> => {
     let effectiveRetryMax = retryMax;
     let effectiveRetryDelay = retryDelay;
     if (isSimple) {
@@ -165,7 +159,7 @@ export default memo(function NodeConfig() {
       .map((s) => s.trim())
       .filter(Boolean);
 
-    updateNode(node.id, {
+    return {
       name,
       instructions,
       agent: agent || undefined,
@@ -188,8 +182,24 @@ export default memo(function NodeConfig() {
       loop_separator: isLoop(node.type) ? loopSeparator : undefined,
       max_iterations: isLoop(node.type) ? Math.max(1, Math.min(1000, maxIterations || 100)) : undefined,
       loop_timeout: isLoop(node.type) && loopTimeout > 0 ? loopTimeout : undefined,
-    });
+    };
   };
+
+  useDraft(
+    loadedNode === node ? node : undefined,
+    node ? getUpdates(node) : null,
+    (changes) => node && updateNode(node.id, changes),
+  );
+
+  if (!node) {
+    return (
+      <div className="flex h-full items-center justify-center p-4 text-sm text-zinc-500">
+        Select a node on the canvas to configure it
+      </div>
+    );
+  }
+
+  const meta = NODE_TYPE_META[node.type as NodeType];
 
   const handleDelete = () => {
     removeNode(node.id);
@@ -724,7 +734,7 @@ export default memo(function NodeConfig() {
 
         {/* Apply */}
         <button
-          onClick={handleSave}
+          onClick={flushDraft}
           className="rounded bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500"
         >
           Apply Changes

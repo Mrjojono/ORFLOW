@@ -134,7 +134,7 @@ pub fn add_recent_project(app: AppHandle, project_path: String) -> Result<(), St
 
     let json =
         serde_json::to_string_pretty(&recent).map_err(|e| format!("Failed to serialize: {}", e))?;
-    fs::write(&file_path, json).map_err(|e| format!("Failed to save recent projects: {}", e))
+    crate::files::write_atomic(&file_path, json).map_err(|e| format!("Failed to save recent projects: {}", e))
 }
 
 #[tauri::command]
@@ -150,7 +150,7 @@ pub fn remove_recent_project(app: AppHandle, project_path: String) -> Result<(),
 
     let json =
         serde_json::to_string_pretty(&recent).map_err(|e| format!("Failed to serialize: {}", e))?;
-    fs::write(&file_path, json).map_err(|e| format!("Failed to save recent projects: {}", e))
+    crate::files::write_atomic(&file_path, json).map_err(|e| format!("Failed to save recent projects: {}", e))
 }
 
 #[tauri::command]
