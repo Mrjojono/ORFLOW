@@ -11,7 +11,7 @@
 | Sélection multiple, copier-coller | ✓ | Partielle | Copie d'un seul nœud |
 | Annuler, rétablir | ✓ | **Fonctionnelle** | D2 corrigé au sprint 1 |
 | Disposition automatique | ✓ | **Fonctionnelle** | |
-| Validation avant exécution | ✓ | Partielle | Contournée par Ctrl+R (U2) |
+| Validation avant exécution | ✓ | **Fonctionnelle** | U2 corrigé au sprint 3 |
 | Sauvegarde | ✓ | **Fonctionnelle** | D1, D4, D7 corrigés au sprint 1 |
 | Modèles de départ | ✓ (5) | **Fonctionnelle** | 8 présents |
 | Import, export JSON | — | Partielle | Import sans validation complète, écrase sans prévenir |
@@ -26,12 +26,12 @@
 | Nœud du cahier des charges | Existant | État |
 |---|---|---|
 | AI Agent | `ai-task` | Fonctionnelle avec le CLI Claude seulement ; non testée avec le vrai CLI |
-| Shell | `shell` | Fonctionnelle, dangereuse (S2) |
+| Shell | `shell` | **Fonctionnelle**, S2 corrigé au sprint 3 |
 | Git | `git` | Partielle : simple alias de Shell |
 | Parallel | `parallel` | **Fonctionnelle**, M1 corrigé au sprint 2 |
 | Loop | `loop` | **Fonctionnelle**, M1 corrigé au sprint 2 |
 | Approval | `approval-gate` | **Fonctionnelle**, M4 et M5 corrigés au sprint 2 |
-| Sub-workflow | `sub-pipeline` | Partielle : secrets absents (coût corrigé au sprint 2) |
+| Sub-workflow | `sub-pipeline` | **Fonctionnelle**, coût corrigé au sprint 2, secrets au sprint 3 |
 | Condition | conditions sur arêtes | Partielle : succès, échec ou toujours, pas d'expression |
 | LLM, HTTP Request, Webhook, Trigger | — | Absente |
 | — | `comment` | Fonctionnelle |

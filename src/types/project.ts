@@ -3,6 +3,8 @@ export interface ProjectInfo {
   name: string;
   has_claude_dir: boolean;
   agent_count: number;
+  /** null: the user has never been asked. Without trust, nothing runs. */
+  trusted: boolean | null;
 }
 
 export interface RecentProject {

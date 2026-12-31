@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, memo } from "react";
+import { useState, useEffect, useMemo, memo } from "react";
 import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
 import { useAgentStore } from "../../stores/agentStore";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -62,16 +62,11 @@ export default memo(function NodeConfig() {
   /** The node the fields above were filled from. */
   const [loadedNode, setLoadedNode] = useState<PipelineNode>();
 
-  // Lazy-load marked for markdown preview (avoids bundling it eagerly)
-  const markedRef = useRef<typeof import("marked")["marked"] | null>(null);
-  const [markedReady, setMarkedReady] = useState(false);
+  // Loaded on first use: most sessions never open the preview
+  const [render, setRender] = useState<((text: string) => string) | null>(null);
   useEffect(() => {
-    if (markedRef.current) return;
-    import("marked").then((m) => {
-      markedRef.current = m.marked;
-      setMarkedReady(true);
-    });
-  }, []);
+    if (showPreview && !render) import("../../lib/markdown").then((m) => setRender(() => m.renderMarkdown));
+  }, [showPreview, render]);
 
   // Compute upstream nodes for "Use output from" dropdown
   const edges = currentPipeline?.edges;
@@ -141,8 +136,8 @@ export default memo(function NodeConfig() {
         .replace(/>/g, "&gt;");
       return `<pre class="code-preview"><code>${escaped}</code></pre>`;
     }
-    return markedRef.current ? (markedRef.current.parse(instructions) as string) : instructions;
-  }, [instructions, node, markedReady]);
+    return render ? render(instructions) : "";
+  }, [instructions, node, render]);
 
   const getUpdates = (node: PipelineNode): Partial<PipelineNode> => {
     let effectiveRetryMax = retryMax;

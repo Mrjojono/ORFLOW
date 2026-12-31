@@ -2,7 +2,7 @@
 
 Liste complète des tâches prévues. Plan validé le 31 décembre 2026. Chaque sprint attend ton accord avant de démarrer.
 
-**Avancement :** sprints 0 et 1 fusionnés dans `main` (PR 1 et 2, vérifications GitHub réussies sous Linux, Windows et macOS). Sprint 2 terminé sur la branche `sprint-2/moteur`, en attente de fusion.
+**Avancement :** sprints 0, 1 et 2 fusionnés dans `main` (PR 1 à 3, vérifications GitHub réussies sous Linux, Windows et macOS). Sprint 3 terminé sur la branche `sprint-3/securite`, en attente de relecture et de fusion.
 
 ## Méthode
 
@@ -179,6 +179,7 @@ flowchart LR
 | ID | Tâche | Réf. | P | T |
 |---|---|---|---|---|
 | 5.1.1 | Crate `core` indépendant de Tauri | A3 | P0 | L |
+| 5.1.4 | Isoler les étapes d'un projet (worktree Git, bac à sable) : à évaluer | S5 | P2 | L |
 | 5.1.2 | `ProcessManager` commun Linux, macOS, Windows | M6 | P0 | M |
 | 5.1.3 | Format de workflow versionné avec conversion automatique | A1 | P0 | M |
 

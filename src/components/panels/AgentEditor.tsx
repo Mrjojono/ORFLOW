@@ -1,5 +1,5 @@
 import { useState, useEffect, memo } from "react";
-import { marked } from "marked";
+import { renderMarkdown } from "../../lib/markdown";
 import { useAgentStore } from "../../stores/agentStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -126,7 +126,7 @@ export default memo(function AgentEditor() {
           <div className="w-1/2 overflow-y-auto border-l border-zinc-700 p-4">
             <div
               className="prose prose-invert prose-sm max-w-none"
-              dangerouslySetInnerHTML={{ __html: marked.parse(content) as string }}
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
             />
           </div>
         )}

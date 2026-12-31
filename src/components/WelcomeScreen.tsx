@@ -2,7 +2,6 @@ import { useState } from "react";
 import { TEMPLATES, type PipelineTemplate } from "../data/templates";
 import { useProjectStore } from "../stores/projectStore";
 import { usePipelineStore } from "../stores/pipelineStore";
-import { scanProject } from "../lib/tauri";
 import { open } from "@tauri-apps/plugin-dialog";
 import { logError, addToast } from "../lib/errorReporter";
 import AboutModal from "./AboutModal";
@@ -95,22 +94,16 @@ export default function WelcomeScreen() {
   const [loadingTemplateId, setLoadingTemplateId] = useState<string | null>(null);
   const recentProjects = useProjectStore((s) => s.recentProjects);
   const openProject = useProjectStore((s) => s.openProject);
-  const initProject = useProjectStore((s) => s.initProject);
   const removeRecent = useProjectStore((s) => s.removeRecent);
   const createPipeline = usePipelineStore((s) => s.createPipeline);
   const currentProject = useProjectStore((s) => s.currentProject);
 
-  /** Open a directory picker, optionally init .claude/, and return the project path. */
+  /** Open a directory picker and return the project path. */
   const pickProject = async (): Promise<string | null> => {
     const selected = await open({ directory: true, multiple: false });
     if (!selected) return null;
 
     const path = selected as string;
-    const info = await scanProject(path);
-    if (!info.has_claude_dir) {
-      // Auto-init the .claude directory structure for a smoother onboarding
-      await initProject(path);
-    }
     return (await openProject(path)) ? path : null;
   };
 

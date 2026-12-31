@@ -25,6 +25,7 @@ const MemoSidePanel = memo(SidePanel);
 
 export default function App() {
   const currentProject = useProjectStore((s) => s.currentProject);
+  const projectPath = currentProject?.path;
   const projectLoading = useProjectStore((s) => s.loading);
   const loadRecentProjects = useProjectStore((s) => s.loadRecentProjects);
   const detectFromCwd = useProjectStore((s) => s.detectFromCwd);
@@ -109,15 +110,15 @@ export default function App() {
   // Start file watcher and load data when project changes.
   // Use getState() inside the effect so the function refs don't trigger re-runs.
   useEffect(() => {
-    if (!currentProject) return;
+    if (!projectPath) return;
 
     const refreshData = () => {
-      useAgentStore.getState().loadAgents(currentProject.path);
-      usePipelineStore.getState().loadPipelines(currentProject.path);
+      useAgentStore.getState().loadAgents(projectPath);
+      usePipelineStore.getState().loadPipelines(projectPath);
     };
 
     refreshData();
-    startWatching(currentProject.path).catch(() => {});
+    startWatching(projectPath).catch(() => {});
 
     // Listen for file changes and refresh (debounced to prevent rapid-fire)
     const unlisten = listen("file-changed", () => {
@@ -133,7 +134,7 @@ export default function App() {
       stopWatching().catch(() => {});
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [currentProject]);
+  }, [projectPath]);
 
   if (projectLoading) {
     return (

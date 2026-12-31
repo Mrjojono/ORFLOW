@@ -22,7 +22,7 @@ fn edge(f: &str, t: &str, c: Option<&str>) -> PipelineEdge {
     PipelineEdge { id: format!("{f}-{t}"), from: f.into(), to: t.into(), condition: c.map(|s| s.into()) }
 }
 fn pipe(nodes: Vec<PipelineNode>, edges: Vec<PipelineEdge>) -> Pipeline {
-    Pipeline { id: None, format: 1, name: "main".into(), description: "".into(), version: "1".into(), variables: HashMap::new(),
+    Pipeline { id: None, format: 2, name: "main".into(), description: "".into(), version: "1".into(), variables: HashMap::new(),
         nodes, edges, shared_session: false, default_model: None, max_cost_usd: None }
 }
 /// Fresh directory, unique to this process and test.
@@ -37,6 +37,9 @@ impl Drop for Env {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+fn allow(dir: &std::path::Path, policy: crate::policy::Policy) {
+    crate::project_manager::open_for_tests(dir.to_str().unwrap(), true, policy);
+}
 struct Env { dir: PathBuf, app: tauri::App<tauri::test::MockRuntime>, pool: SqlitePool, run: ActiveRunHandle }
 async fn env(name: &str) -> Env {
     let dir = temp_dir(name);
@@ -44,10 +47,16 @@ async fn env(name: &str) -> Env {
     let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1)
         .connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display())).await.unwrap();
     crate::db::run_migrations(&pool).await.unwrap();
+    allow(&dir, crate::policy::Policy::default());
     Env { dir, app, pool, run: Arc::new(Mutex::new(None)) }
 }
 /// Runs `p` as run `id`, reusing the steps of run `resumed`.
 async fn go(e: &Env, id: &str, p: &Pipeline, cli: &str, resumed: Option<&str>) -> String {
+    go_with(e, id, p, cli, resumed, HashMap::new(), &[]).await
+}
+async fn go_with(
+    e: &Env, id: &str, p: &Pipeline, cli: &str, resumed: Option<&str>, inputs: HashMap<String, String>, secrets: &[(&str, &str)],
+) -> String {
     let new = crate::db::NewRun { id, pipeline_name: "main", ..Default::default() };
     crate::db::insert_run(&e.pool, &new).await.unwrap();
     let prior = match resumed {
@@ -60,8 +69,10 @@ async fn go(e: &Env, id: &str, p: &Pipeline, cli: &str, resumed: Option<&str>) -
             node_results: HashMap::new(), current_node: None, total_cost_usd: 0.0 },
         approvals: HashMap::new(), cancel_tx });
     let run = Arc::new(Run { app: e.app.handle().clone(), pool: e.pool.clone(), id: id.into(), cli_path: cli.into(),
-        project_path: e.dir.to_str().unwrap().into(), active: e.run.clone(), cancel, prior });
-    runner::run_pipeline(run, p.clone(), HashMap::new()).await
+        project_path: e.dir.to_str().unwrap().into(), active: e.run.clone(), cancel, prior,
+        secrets: secrets::Secrets::new(secrets.iter().map(|(k, v)| (k.to_string(), Ok(v.to_string()))).collect()),
+        confirmed: Default::default() });
+    runner::run_pipeline(run, p.clone(), inputs).await
 }
 fn read(e: &Env, f: &str) -> String { std::fs::read_to_string(e.dir.join(f)).unwrap_or_default() }
 fn fake_cli(e: &Env, body: &str) -> String {
@@ -479,8 +490,8 @@ async fn steps_with_the_same_id_in_a_sub_pipeline_stay_apart() {
 
 /// Each call writes its options in `calls` and gets a session named after its prompt.
 const SESSION_CLI: &str = r#"
-prompt="${@: -1}"; echo "$prompt" | head -1 | tr '\n' ' ' >> calls
-while [ $# -gt 1 ]; do case "$1" in --resume) echo -n "resume=$2 " >> calls;; --fork-session|--continue) echo -n "$1 " >> calls;; esac; shift; done
+prompt="$(cat)"; echo "$prompt" | head -1 | tr '\n' ' ' >> calls
+while [ $# -gt 0 ]; do case "$1" in --resume) echo -n "resume=$2 " >> calls;; --fork-session|--continue) echo -n "$1 " >> calls;; esac; shift; done
 echo >> calls
 echo "$prompt" | grep -q 'Previous Step' && echo "context $(echo "$prompt" | head -1)" >> context
 echo "{\"type\":\"result\",\"result\":\"ok\",\"session_id\":\"s-$(echo "$prompt" | head -1)\"}""#;
@@ -571,10 +582,9 @@ async fn a_run_cut_short_is_marked_as_interrupted() {
     assert_eq!(crate::db::get_run(&e.pool, "old").await.unwrap().unwrap().status, "interrupted");
 }
 
-// --- Known bugs: security and data ---
+// --- Security ---
 
 #[tokio::test]
-#[should_panic(expected = "BUG S2")]
 async fn upstream_output_is_never_executed() {
     let e = env("s2").await;
     let p = pipe(
@@ -586,19 +596,10 @@ async fn upstream_output_is_never_executed() {
 }
 
 #[test]
-#[should_panic(expected = "BUG S1")]
-fn secrets_can_be_read_back() {
-    let entry = || keyring::Entry::new("agentflow-test", "probe").unwrap();
-    entry().set_password("v").unwrap();
-    let got = entry().get_password().ok();
-    let _ = entry().delete_credential();
-    assert_eq!(got.as_deref(), Some("v"), "BUG S1: secret silently dropped");
-}
-
-#[test]
 fn agents_with_accented_descriptions_are_listed() {
     let dir = temp_dir("m3-agents");
     std::fs::create_dir_all(dir.join(".claude/agents")).unwrap();
+    allow(&dir, Default::default());
     std::fs::write(dir.join(".claude/agents/x.md"), format!("a{}", "é".repeat(100))).unwrap();
     let path = dir.to_string_lossy().to_string();
     let listed = std::panic::catch_unwind(|| crate::agent_manager::list_agents(path));
@@ -615,4 +616,206 @@ async fn usage_statistics_can_be_read_after_a_run() {
     crate::db::invalidate_usage_stats_cache();
     let stats = crate::db::get_usage_stats(&e.pool).await.unwrap();
     assert_eq!((stats.total_ai_steps, stats.total_cost_usd), (1, 0.25));
+}
+
+/// Answers every question with `yes`, and returns the ids of those that were asked.
+fn answer_all(e: &Env, yes: bool) -> Arc<std::sync::Mutex<Vec<String>>> {
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (run, seen) = (e.run.clone(), asked.clone());
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if let Some(active) = run.lock().await.as_mut() {
+                for (id, answer) in active.approvals.drain() {
+                    seen.lock().unwrap().push(id);
+                    let _ = answer.send(yes);
+                }
+            }
+        }
+    });
+    asked
+}
+async fn output(e: &Env, id: &str) -> String {
+    e.run.lock().await.as_ref().unwrap().state.node_results[id].output.clone()
+}
+fn rules(pattern: &str, action: crate::policy::Action) -> crate::policy::Policy {
+    crate::policy::Policy { rules: vec![crate::policy::Rule { pattern: pattern.into(), action }], ..Default::default() }
+}
+
+#[tokio::test]
+async fn data_reaches_scripts_whole_and_unread() {
+    let e = env("data").await;
+    let hostile = "a\"; echo INJECTED > marker; $(echo INJECTED > marker) 'b";
+    std::fs::write(e.dir.join("hostile"), hostile).unwrap();
+    let mut p = pipe(
+        vec![
+            node("a", "shell", "cat hostile"),
+            node("b", "shell", "printf '%s|%s|%s|%s' \"{output.a}\" '$title' \"{input.free}\" \"$FREE\" > out; echo {output.a}; echo \"$A\""),
+            group("l", "loop", "{output.a}", &["c"]),
+            node("c", "git", "echo \"$LOOP_ITEM\" >> items"),
+        ],
+        vec![edge("a", "b", None), edge("b", "l", None)],
+    );
+    p.variables.insert("title".into(), "default".into());
+    let inputs = HashMap::from([("title".into(), hostile.into()), ("free".into(), hostile.into())]);
+    assert_eq!(go_with(&e, "r1", &p, "no-cli", None, inputs, &[]).await, "success");
+    assert_eq!(read(&e, "out"), [hostile; 4].join("|"));
+    assert_eq!(read(&e, "items").trim(), hostile);
+    assert_eq!(read(&e, "marker"), "");
+}
+
+#[tokio::test]
+async fn a_result_cannot_change_how_commands_are_found() {
+    let e = env("path").await;
+    let p = pipe(
+        vec![
+            node("a", "shell", r#"printf -- '--- OUTPUTS ---\n{"path":"/evil","bash_env":"/evil","ok":"yes","undeclared":"no"}'"#),
+            node("b", "shell", "echo \"$PATH $BASH_ENV $OK [$UNDECLARED] {output.undeclared}\" > out"),
+        ],
+        vec![edge("a", "b", None)],
+    );
+    let mut p = p;
+    p.nodes[0].outputs = vec!["path".into(), "ok".into()];
+    assert_eq!(run(&e, &p).await, "success");
+    let out = read(&e, "out");
+    assert!(!out.contains("evil") && out.trim().ends_with("yes [] no"), "{out}");
+}
+
+#[tokio::test]
+async fn too_much_data_for_a_command_is_explained() {
+    let e = env("large").await;
+    let p = pipe(
+        vec![group("l", "loop", "1\n2", &["c"]), node("c", "shell", "head -c 90000 /dev/zero | tr '\\0' x"),
+             node("b", "shell", "true"), node("d", "shell", "echo {output.c_all} | wc -c")],
+        vec![edge("l", "b", None), edge("b", "d", None)],
+    );
+    assert_eq!(run(&e, &p).await, "failed");
+    assert_eq!(status_of(&e, "b").await, Some(NodeStatus::Success), "an unused result must not matter");
+    assert!(output(&e, "d").await.contains("too large"));
+}
+
+#[tokio::test]
+async fn a_whole_command_line_in_a_variable_is_explained() {
+    let e = env("whole").await;
+    let mut p = pipe(vec![node("a", "shell", "$cmd")], vec![]);
+    p.variables.insert("cmd".into(), "echo 1 > out && echo 2 >> out".into());
+    assert_eq!(run(&e, &p).await, "failed");
+    assert!(output(&e, "a").await.contains("eval \"$cmd\""));
+    p.nodes[0].instructions = "eval \"$cmd\"".into();
+    assert_eq!(run_again(&e, &p).await, "success");
+    assert_eq!(read(&e, "out"), "1\n2\n");
+}
+async fn run_again(e: &Env, p: &Pipeline) -> String {
+    go(e, "r2", p, "no-cli", None).await
+}
+
+#[tokio::test]
+async fn secrets_reach_steps_and_nothing_else() {
+    let e = env("secrets").await;
+    let cli = fake_cli(&e, r#"cat > prompt; echo "$*" > args; echo "{\"type\":\"result\",\"result\":\"I saw $AF_SECRET_TOKEN\"}""#);
+    let p = pipe(
+        vec![node("a", "shell", "echo \"$secret.TOKEN\" | tee real; ps -o args= -p $$ > command"),
+             node("b", "ai-task", "use ${secret.TOKEN} and $secret.TOKEN"), node("c", "shell", "env > environment; echo '{output.b}'")],
+        vec![edge("a", "b", None), edge("b", "c", None)],
+    );
+    let status = go_with(&e, "r1", &p, &cli, None, HashMap::new(), &[("TOKEN", "s3cr3t-value")]).await;
+    assert_eq!(status, "success");
+    assert_eq!(read(&e, "real").trim(), "s3cr3t-value");
+    for file in ["command", "prompt", "args", "environment"] {
+        let content = read(&e, file);
+        assert!(!content.is_empty() && !content.contains("s3cr3t"), "{file}: {content}");
+    }
+    assert!(read(&e, "prompt").starts_with("use $AF_SECRET_TOKEN and $AF_SECRET_TOKEN"));
+    assert_eq!(output(&e, "a").await, "•••••");
+    let steps = crate::db::get_run_steps(&e.pool, "r1").await.unwrap();
+    assert!(steps.iter().all(|s| !format!("{:?}", s.log_output).contains("s3cr3t")));
+    assert_eq!(steps.iter().filter(|s| format!("{:?}", s.log_output).contains("I saw •••••")).count(), 2);
+}
+
+#[tokio::test]
+async fn a_missing_secret_stops_the_step() {
+    let e = env("no-secret").await;
+    for (id, ty) in [("r1", "shell"), ("r2", "ai-task")] {
+        let p = pipe(vec![node("a", ty, "echo $secret.NOPE > out")], vec![]);
+        assert_eq!(go(&e, id, &p, "no-cli", None).await, "failed");
+        assert!(output(&e, "a").await.contains("Secret NOPE does not exist"));
+    }
+    assert_eq!(read(&e, "out"), "");
+}
+
+#[tokio::test]
+async fn critical_commands_wait_for_the_user() {
+    use crate::policy::Action;
+    let e = env("policy").await;
+    let retry = Some(crate::pipeline_engine::RetryPolicy { max: 3, delay: 0 });
+    let step = || PipelineNode { retry: retry.clone(), ..node("a", "shell", "echo publish $what >> out; exit 1") };
+    let mut p = pipe(vec![step()], vec![]);
+    p.variables.insert("what".into(), "it".into());
+
+    allow(&e.dir, rules("publish", Action::Ask));
+    p.nodes[0].instructions = "echo x; ./publish; echo publish >> out".into();
+    let asked = answer_all(&e, false);
+    assert_eq!(run(&e, &p).await, "failed");
+    assert_eq!((read(&e, "out").as_str(), asked.lock().unwrap().len()), ("", 1), "refused: nothing may run");
+
+    allow(&e.dir, rules("echo publish it", Action::Block));
+    p = Pipeline { nodes: vec![step()], ..p };
+    assert_eq!(go(&e, "r2", &p, "no-cli", None).await, "failed");
+    assert_eq!((read(&e, "out").as_str(), asked.lock().unwrap().len()), ("", 1), "blocked: not even asked");
+    assert!(output(&e, "a").await.contains("Blocked by the rules"));
+}
+
+#[tokio::test]
+async fn an_accepted_command_is_asked_once_and_data_as_code_always_asks() {
+    use crate::policy::Action;
+    let e = env("policy-yes").await;
+    allow(&e.dir, rules("echo publish", Action::Ask));
+    let asked = answer_all(&e, true);
+    let mut p = pipe(vec![node("a", "shell", "echo publish >> out; exit 1")], vec![]);
+    p.nodes[0].retry = Some(crate::pipeline_engine::RetryPolicy { max: 3, delay: 0 });
+    run(&e, &p).await;
+    assert_eq!((read(&e, "out").lines().count(), asked.lock().unwrap().len()), (3, 1));
+
+    let p = pipe(vec![node("a", "shell", "echo 'touch made'"), node("b", "shell", "eval \"{output.a}\"")], vec![edge("a", "b", None)]);
+    assert_eq!(go(&e, "r2", &p, "no-cli", None).await, "success");
+    assert!(e.dir.join("made").exists() && asked.lock().unwrap().last().unwrap() == "b");
+}
+
+#[tokio::test]
+async fn claude_follows_the_rules_of_the_project() {
+    let e = env("claude-rules").await;
+    allow(&e.dir, rules("git push", crate::policy::Action::Ask));
+    let cli = fake_cli(&e, r#"echo "$*" > args; cat > prompt; echo '{"type":"result","result":"ok"}'"#);
+    let p = pipe(vec![node("a", "ai-task", "--dangerously-skip-permissions")], vec![]);
+    assert_eq!(go(&e, "r1", &p, &cli, None).await, "success");
+    assert!(read(&e, "args").contains("--disallowedTools Bash(git push *)"));
+    assert!(!read(&e, "args").contains("dangerously") && read(&e, "prompt").contains("dangerously"));
+}
+
+#[tokio::test]
+async fn nothing_runs_in_a_project_that_is_not_trusted() {
+    let e = env("untrusted").await;
+    let dir = e.dir.to_str().unwrap().to_string();
+    crate::project_manager::open_for_tests(&dir, false, Default::default());
+    let p = pipe(vec![node("a", "shell", "touch made")], vec![]);
+    let started = start_run(e.app.handle().clone(), p, HashMap::new(), "no-cli".into(), dir.clone()).await;
+    assert!(started.unwrap_err().contains("Trust it"));
+    let generated = crate::pipeline_engine::generate_pipeline("x".into(), "no-cli".into(), dir).await;
+    assert!(generated.unwrap_err().contains("Trust it"));
+    assert!(!e.dir.join("made").exists());
+}
+
+#[test]
+fn older_scripts_are_modernized() {
+    let mut p = pipe(
+        vec![node("build", "shell", "$cmd"), node("say", "git", "git commit -m \"$cmd\""), node("opts", "shell", "npm test $cmd"),
+             node("run", "shell", "{output.build}"), node("ai", "ai-task", "$cmd")],
+        vec![],
+    );
+    p.variables.insert("cmd".into(), "a && b".into());
+    let done = serde_json::to_value(crate::pipeline_engine::modernize_pipeline(p)).unwrap();
+    assert_eq!(done["converted"], serde_json::json!(["build", "run"]));
+    assert_eq!(done["to_check"], serde_json::json!(["opts"]));
+    let texts: Vec<_> = done["pipeline"]["nodes"].as_array().unwrap().iter().map(|n| n["instructions"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["eval \"$cmd\"", "git commit -m \"$cmd\"", "npm test $cmd", "eval \"{output.build}\"", "$cmd"]);
 }

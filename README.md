@@ -6,7 +6,7 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 
 ![A workflow on the canvas: plan, write the code, run the checks, review, commit](docs/images/canvas.png)
 
-> **Work in progress.** This is an independent fork of [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) (MIT). **Do not open projects you do not trust, and do not rely on the secrets panel yet**: the result of a step is still pasted into the commands that use it, and secrets are not really saved. Both are being fixed in the current sprint. See [Status](#status).
+> **Work in progress.** This is an independent fork of [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) (MIT). Expect changes, and keep your projects in Git. See [Status](#status) and [Security](#security).
 
 ## What it does
 
@@ -54,7 +54,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 0 | Independent fork, automated tests | Done |
 | 1 | Never lose data | Done |
 | 2 | An engine that tells the truth | Done |
-| 3 | Security: secrets, permissions, commands | **In progress** |
+| 3 | Security: secrets, permissions, commands | Done |
 | 4 | New interface, inspired by n8n | Planned |
 | 5 to 11 | Extensible steps, several runs at once, agent monitor, project hub, integrations, release | Planned |
 
@@ -105,6 +105,7 @@ Outputs platform-specific installers in `src-tauri/target/release/bundle/`:
 ```bash
 npx tsc --noEmit                      # frontend types
 npm test                              # frontend tests
+npm run test:keychain                 # secrets, in a temporary keychain (Linux)
 npm run bench:canvas                  # canvas speed at 50 to 500 nodes (needs Chromium)
 cd src-tauri && cargo clippy && cargo test
 ```
@@ -127,6 +128,17 @@ Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expect
 | `{input.name}` | An input asked before the run |
 | `$NAME` | A variable of the pipeline |
 | `$LOOP_ITEM`, `$LOOP_INDEX`, `$LOOP_COUNT` | The current item, its position and the number of items |
+| `$secret.NAME` | A secret saved in the Variables panel |
+
+In Shell and Git steps, this data is given by the environment and never read as code. Quote it as you would any variable: `git commit -m "{output.plan}"`. To run a variable that holds a whole command, write `eval "$NAME"`.
+
+## Security
+
+- **Trust.** A project you open for the first time can be read, but nothing runs in it until you say that you trust it.
+- **Confirmations.** `git push`, recursive deletions, deployments and a few others show you the command and wait for your answer. Change the rules of each project in the settings: allowed, ask me, blocked. Claude Code gets the same rules, and is refused what would need an answer.
+- **Secrets** are kept in the keychain of your system. Only the steps that name a secret receive it, and its value is hidden in the logs and in the history.
+
+The rules prevent accidents. They do not stop a script written to get around them, and a step that runs has all your rights: only trust projects whose author you trust.
 
 ## File format
 
@@ -142,7 +154,7 @@ your-project/
 
 ```json
 {
-  "format": 1,
+  "format": 2,
   "name": "release",
   "description": "Test, then publish",
   "version": "1.0.0",

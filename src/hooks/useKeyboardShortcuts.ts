@@ -1,12 +1,11 @@
 import { useEffect } from "react";
 import { flushDraft, usePipelineStore } from "../stores/pipelineStore";
-import { useRunStore } from "../stores/runStore";
-import { useSettingsStore } from "../stores/settingsStore";
-import { useProjectStore } from "../stores/projectStore";
 import { useUIStore } from "../stores/uiStore";
+import { requestRun } from "../lib/requestRun";
+import { exportPipelineFile } from "../lib/tauri";
+import { addToast } from "../lib/errorReporter";
 
 export function useKeyboardShortcuts() {
-  const currentProject = useProjectStore((s) => s.currentProject);
   const savePipeline = usePipelineStore((s) => s.savePipeline);
   const selectedNodeId = usePipelineStore((s) => s.selectedNodeId);
   const removeNode = usePipelineStore((s) => s.removeNode);
@@ -15,12 +14,7 @@ export function useKeyboardShortcuts() {
   const redo = usePipelineStore((s) => s.redo);
   const copyNode = usePipelineStore((s) => s.copyNode);
   const pasteNode = usePipelineStore((s) => s.pasteNode);
-  const running = useRunStore((s) => s.running);
-  const startRun = useRunStore((s) => s.startRun);
-  const cancelRun = useRunStore((s) => s.cancelRun);
-  const settings = useSettingsStore((s) => s.settings);
   const closePanel = useUIStore((s) => s.closePanel);
-  const openPanel = useUIStore((s) => s.openPanel);
   const triggerFitView = useUIStore((s) => s.triggerFitView);
 
   useEffect(() => {
@@ -37,20 +31,7 @@ export function useKeyboardShortcuts() {
       // Ctrl+R — run pipeline
       if (isMod && e.key === "r") {
         e.preventDefault();
-        flushDraft();
-        const { currentPipeline } = usePipelineStore.getState();
-        if (!currentPipeline || !currentProject) return;
-        if (running) {
-          cancelRun();
-        } else {
-          openPanel("liveLog");
-          startRun(
-            currentPipeline,
-            {},
-            settings.claude_cli_path || "claude",
-            currentProject.path,
-          );
-        }
+        void requestRun();
         return;
       }
 
@@ -118,14 +99,7 @@ export function useKeyboardShortcuts() {
         flushDraft();
         const { currentPipeline } = usePipelineStore.getState();
         if (currentPipeline) {
-          const json = JSON.stringify(currentPipeline, null, 2);
-          const blob = new Blob([json], { type: "application/json" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `${currentPipeline.name}.pipeline.json`;
-          a.click();
-          URL.revokeObjectURL(url);
+          exportPipelineFile(currentPipeline).catch((e) => addToast(`Export failed: ${e}`));
         }
         return;
       }
@@ -134,17 +108,11 @@ export function useKeyboardShortcuts() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
-    currentProject,
-    running,
     selectedNodeId,
     savePipeline,
     removeNode,
     selectNode,
-    startRun,
-    cancelRun,
-    settings,
     closePanel,
-    openPanel,
     triggerFitView,
     undo,
     redo,

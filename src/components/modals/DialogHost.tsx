@@ -55,6 +55,11 @@ export default function DialogHost() {
       >
         <h2 id="dialog-title" className="text-sm font-semibold text-zinc-100">{dialog.title}</h2>
         <p id="dialog-message" className="mt-2 text-sm break-words text-zinc-400">{dialog.message}</p>
+        {dialog.preview && (
+          <pre className="mt-3 max-h-60 overflow-auto rounded bg-black/40 p-2 font-mono text-[11px] break-all whitespace-pre-wrap text-zinc-300">
+            {dialog.preview}
+          </pre>
+        )}
         {dialog.changes && (
           <div className="mt-3 max-h-60 overflow-y-auto">
             <DiffList entries={dialog.changes} />

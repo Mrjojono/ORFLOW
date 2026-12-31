@@ -7,20 +7,40 @@ Application de bureau locale. Trois entrées non fiables : **un dépôt cloné**
 
 ## Registre des risques
 
-| ID | Risque | Criticité | Preuve | Correctif |
-|---|---|---|---|---|
-| S1 | Les secrets ne sont jamais enregistrés | critique | Exécuté | Activer un vrai trousseau |
-| S2 | La sortie d'un agent est exécutée comme une commande | critique | Exécuté | Passer les données par l'environnement |
-| S3 | Un Markdown piégé peut mener à l'accès au disque | critique | Lu | Assainir, CSP, retirer les droits globaux |
-| S4 | Le fork s'installerait les mises à jour de l'auteur d'origine | élevée | Lu | Désactiver, puis clés propres |
-| S5 | Aucun contrôle avant une action critique | élevée | Lu | Confiance par projet, règles d'approbation |
-| S6 | Commandes internes acceptant n'importe quel chemin | élevée | Lu | Limiter aux projets ouverts |
-| S7 | Processus survivant à l'annulation | élevée | Exécuté | M6 |
-| S8 | Rapport de bogue envoyé vers un dépôt tiers public | moyenne | Lu | Corriger l'adresse, prévisualiser |
-| S9 | Entrées et sorties en clair dans SQLite | moyenne | Lu | Masquage, purge |
-| S10 | Dépendances de développement vulnérables | moyenne | Exécuté | Mise à jour |
+| ID | Risque | Criticité | Preuve | Correctif | État au sprint 3 |
+|---|---|---|---|---|---|
+| S1 | Les secrets ne sont jamais enregistrés | critique | Exécuté | Activer un vrai trousseau | **Corrigé** |
+| S2 | La sortie d'un agent est exécutée comme une commande | critique | Exécuté | Passer les données par l'environnement | **Corrigé** |
+| S3 | Un Markdown piégé peut mener à l'accès au disque | critique | Lu | Assainir, CSP, retirer les droits globaux | **Corrigé** |
+| S4 | Le fork s'installerait les mises à jour de l'auteur d'origine | élevée | Lu | Désactiver, puis clés propres | Désactivé (sprint 0) ; clés propres au sprint 11 |
+| S5 | Aucun contrôle avant une action critique | élevée | Lu | Confiance par projet, règles d'approbation | **Corrigé**, avec les limites ci-dessous |
+| S6 | Commandes internes acceptant n'importe quel chemin | élevée | Lu | Limiter aux projets ouverts | **Corrigé** |
+| S7 | Processus survivant à l'annulation | élevée | Exécuté | M6 | **Corrigé** (sprint 2), Windows non essayé |
+| S8 | Rapport de bogue envoyé vers un dépôt tiers public | moyenne | Lu | Corriger l'adresse, prévisualiser | **Corrigé** |
+| S9 | Entrées et sorties en clair dans SQLite | moyenne | Lu | Masquage, purge | Secrets masqués ; reste en clair, purge au sprint 6 |
+| S10 | Dépendances de développement vulnérables | moyenne | Exécuté | Mise à jour | **Corrigé** (sprint 0) |
 
-## Détail
+## Ce que le sprint 3 a changé
+
+**Données.** Un script lit les variables, entrées et résultats dans l'environnement : leur contenu n'est plus jamais relu comme une commande (`shell.rs`). Un résultat ne peut pas non plus remplacer `PATH` ou `BASH_ENV`. Le texte d'une étape IA passe par l'entrée standard : il n'est plus visible avec `ps` ni pris pour une option.
+
+**Secrets.** Vrai trousseau du système, relu après chaque écriture. Un secret n'est donné qu'aux étapes qui le nomment, dans une variable d'environnement. Sa valeur est remplacée par `•••••` dans les logs, les résultats et la base, donc aussi dans ce que reçoit l'étape suivante.
+
+**Fenêtre.** Markdown assaini, CSP stricte, plus aucun droit sur les fichiers ni sur l'ouverture de programmes. L'import et l'export passent par une fenêtre du système ouverte par Rust. Les commandes internes ne touchent que les fichiers `.claude/` des projets ouverts.
+
+**Confiance.** Un projet jamais vu s'ouvre après une question ; en lecture seule, rien ne s'y exécute, y compris la génération par IA. Le choix est gardé par l'application, pas dans le projet.
+
+**Règles.** Par projet : autorisé, à confirmer, interdit. `git push`, suppressions récursives, déploiements et publications demandent confirmation par défaut, avec la commande affichée. Exécuter comme commande le résultat d'une étape demande toujours confirmation. Claude reçoit les mêmes règles : comme personne ne peut lui répondre pendant une exécution, ce qui est « à confirmer » lui est refusé.
+
+### Limites à connaître
+- **Les règles évitent les accidents, pas un attaquant.** Un script peut cacher une commande (`x=push; git $x`), ou la lancer depuis un autre fichier. La protection contre un projet hostile est de ne pas lui faire confiance.
+- **La confiance porte sur le dossier.** Un `git pull` peut ensuite y apporter de nouvelles commandes.
+- **Un secret transformé n'est pas masqué**, par exemple encodé en base64 par une commande.
+- **Une étape autorisée a tous tes droits.** L'isolation (worktree, bac à sable) n'est pas faite.
+- **Les entrées et résultats restent en clair** dans la base locale (S9).
+- **Non essayés :** les trousseaux de Windows et de macOS, et l'effet des règles sur le vrai CLI Claude (la syntaxe vient de sa documentation).
+
+## Détail au moment de l'audit
 
 ### S1 — Les secrets sont perdus, alors que l'interface annonce le contraire (critique) [Exécuté]
 `Cargo.toml` demande `keyring = "3"` sans activer de trousseau. La bibliothèque utilise alors un stockage factice en mémoire. Observé : écriture « réussie », relecture `NoEntry`. `Cargo.lock` le confirme (`keyring` ne dépend que de `log` et `zeroize`). L'interface affiche « Stored in OS keychain ».

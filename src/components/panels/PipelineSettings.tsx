@@ -3,6 +3,7 @@ import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
 import { useDraft } from "../../hooks/useDraft";
 import { useProjectStore } from "../../stores/projectStore";
 import { listSecrets, setSecret, deleteSecret } from "../../lib/tauri";
+import { addToast } from "../../lib/errorReporter";
 import type { PipelineVariables } from "../../types/pipeline";
 
 export default memo(function PipelineSettings() {
@@ -23,7 +24,6 @@ export default memo(function PipelineSettings() {
   const [secrets, setSecrets] = useState<string[]>([]);
   const [newSecretKey, setNewSecretKey] = useState("");
   const [newSecretValue, setNewSecretValue] = useState("");
-  const [revealedSecrets, setRevealedSecrets] = useState<Set<string>>(new Set());
 
   // Same reference as long as none of the values shown here changes.
   const saved = useMemo(
@@ -60,6 +60,14 @@ export default memo(function PipelineSettings() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [currentProject]);
+
+  /** The list shown is what is really saved, whatever happened. */
+  const changeSecrets = async (change: () => Promise<void>): Promise<boolean> => {
+    if (!currentProject) return false;
+    const done = await change().then(() => true, (e) => { addToast(String(e)); return false; });
+    await listSecrets(currentProject.path).then(setSecrets, () => {});
+    return done;
+  };
 
   const vars: PipelineVariables = {};
   variables.forEach(([k, v]) => {
@@ -288,7 +296,8 @@ export default memo(function PipelineSettings() {
               Secrets
             </label>
             <p className="mb-2 text-[10px] text-zinc-600">
-              Stored in OS keychain. Use {"$secret.KEY_NAME"} in node instructions. Never saved in pipeline JSON.
+              Kept in the keychain of your system, never in the project. Write {"$secret.KEY_NAME"} in a step: the value
+              is given to its command only, and hidden in the logs.
             </p>
 
             <div className="flex flex-col gap-2">
@@ -297,27 +306,10 @@ export default memo(function PipelineSettings() {
                   <span className="w-28 truncate font-mono text-xs text-zinc-200">
                     {key}
                   </span>
-                  <span className="flex-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-400">
-                    {revealedSecrets.has(key) ? "(stored)" : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"}
-                  </span>
+                  <span className="flex-1 text-xs text-zinc-500">saved</span>
                   <button
-                    onClick={() => {
-                      setRevealedSecrets((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(key)) next.delete(key);
-                        else next.add(key);
-                        return next;
-                      });
-                    }}
-                    className="rounded px-1 text-[10px] text-zinc-500 hover:text-zinc-300"
-                  >
-                    {revealedSecrets.has(key) ? "hide" : "show"}
-                  </button>
-                  <button
-                    onClick={async () => {
-                      await deleteSecret(currentProject.path, key);
-                      setSecrets((s) => s.filter((k) => k !== key));
-                    }}
+                    aria-label={`Delete the secret ${key}`}
+                    onClick={() => changeSecrets(() => deleteSecret(currentProject.path, key))}
                     className="rounded px-1 text-xs text-zinc-500 hover:text-red-400"
                   >
                     x
@@ -343,9 +335,9 @@ export default memo(function PipelineSettings() {
                 />
                 <button
                   onClick={async () => {
-                    if (!newSecretKey.trim() || !newSecretValue) return;
-                    await setSecret(currentProject.path, newSecretKey.trim(), newSecretValue);
-                    setSecrets((s) => [...s.filter((k) => k !== newSecretKey.trim()), newSecretKey.trim()]);
+                    const key = newSecretKey.trim();
+                    if (!key || !newSecretValue) return;
+                    if (!(await changeSecrets(() => setSecret(currentProject.path, key, newSecretValue)))) return;
                     setNewSecretKey("");
                     setNewSecretValue("");
                   }}

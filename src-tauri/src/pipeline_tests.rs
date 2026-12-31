@@ -7,6 +7,7 @@ impl Project {
     fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("agentflow-save-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
+        projects::open_for_tests(&dir.to_string_lossy(), true, Default::default());
         Project(dir)
     }
     fn path(&self) -> String {
@@ -136,6 +137,11 @@ fn a_pipeline_is_never_written_into_another_project() {
     assert_eq!(a.names(), ["deploy"]);
 }
 
+fn backed_up(path: &Path) -> String {
+    let pipeline: Pipeline = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    pipeline.nodes[0].instructions.clone()
+}
+
 #[test]
 fn the_previous_version_is_kept() {
     let project = Project::new();
@@ -143,10 +149,10 @@ fn the_previous_version_is_kept() {
     p.pipeline.nodes[0].instructions = "second".into();
     project.save(&p.pipeline, &p.path).unwrap();
     let copy = files::backup_path(Path::new(&p.path)).unwrap();
-    assert_eq!(instructions(&copy.to_string_lossy()), "first");
+    assert_eq!(backed_up(&copy), "first");
 
     delete_pipeline(project.path(), p.path.clone()).unwrap();
-    assert_eq!(instructions(&copy.to_string_lossy()), "second");
+    assert_eq!(backed_up(&copy), "second");
     assert!(project.names().is_empty() && project.agents().is_empty());
 
     // A damaged file says where to find that version, and hides nothing else.

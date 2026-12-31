@@ -1,3 +1,4 @@
+use crate::project_manager as projects;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -68,6 +69,7 @@ fn name_from_path(path: &Path) -> String {
 
 #[tauri::command]
 pub fn list_agents(project_path: String) -> Result<Vec<AgentInfo>, String> {
+    projects::check(&project_path)?;
     let dir = agents_dir(&project_path);
     if !dir.exists() {
         return Ok(vec![]);
@@ -80,6 +82,9 @@ pub fn list_agents(project_path: String) -> Result<Vec<AgentInfo>, String> {
         let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            if projects::inside(&project_path, &path).is_err() {
+                continue;
+            }
             let content =
                 fs::read_to_string(&path).map_err(|e| format!("Failed to read file: {}", e))?;
             let raw_name = name_from_path(&path);
@@ -108,6 +113,7 @@ pub fn list_agents(project_path: String) -> Result<Vec<AgentInfo>, String> {
 #[tauri::command]
 pub fn read_agent(path: String) -> Result<AgentContent, String> {
     let file_path = Path::new(&path);
+    projects::check_file(file_path, "agents", ".md")?;
     if !file_path.exists() {
         return Err(format!("Agent file not found: {}", path));
     }
@@ -124,17 +130,21 @@ pub fn read_agent(path: String) -> Result<AgentContent, String> {
 
 #[tauri::command]
 pub fn write_agent(path: String, content: String) -> Result<(), String> {
+    projects::check_file(Path::new(&path), "agents", ".md")?;
     crate::files::write_atomic(Path::new(&path), &content).map_err(|e| format!("Failed to write agent: {}", e))
 }
 
 #[tauri::command]
 pub fn delete_agent(path: String) -> Result<(), String> {
+    projects::check_file(Path::new(&path), "agents", ".md")?;
     fs::remove_file(&path).map_err(|e| format!("Failed to delete agent: {}", e))
 }
 
 #[tauri::command]
 pub fn create_agent(project_path: String, name: String, content: String) -> Result<String, String> {
+    projects::check(&project_path)?;
     let dir = agents_dir(&project_path);
+    projects::inside(&project_path, &dir)?;
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create agents dir: {}", e))?;
 
     // Sanitize name for filename
@@ -154,6 +164,7 @@ pub fn create_agent(project_path: String, name: String, content: String) -> Resu
     }
 
     let file_path = dir.join(format!("{}.md", safe_name));
+    projects::inside(&project_path, &file_path)?;
     if file_path.exists() {
         return Err(format!("Agent '{}' already exists", safe_name));
     }

@@ -395,6 +395,7 @@ export default memo(function LiveLog() {
     if (!currentPipeline || !currentProject || !runState) return;
     const cliPath = settings?.claude_cli_path || "claude";
     try {
+      if (!(await useProjectStore.getState().ensureTrusted())) return;
       await resumeRun(
         runState.run_id,
         currentPipeline,
@@ -480,6 +481,14 @@ export default memo(function LiveLog() {
           <div className="mb-2 text-sm text-yellow-300">
             Approval required for: <strong>{request.name}</strong>
           </div>
+          {request.command && (
+            <div className="mb-2 text-xs text-yellow-200/80">
+              This command {request.reason}:
+              <pre className="mt-1 max-h-40 overflow-auto rounded bg-black/40 p-2 font-mono break-all whitespace-pre-wrap text-zinc-200">
+                {request.command}
+              </pre>
+            </div>
+          )}
           <div className="flex gap-2">
             <button
               onClick={() => answer(request, true)}

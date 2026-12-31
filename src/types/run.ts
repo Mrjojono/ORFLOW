@@ -53,6 +53,9 @@ export interface ApprovalRequest {
   request_id: string;
   node_id: string;
   name: string;
+  /** For a command to confirm: why, and what would run. */
+  reason?: string;
+  command?: string;
 }
 
 const FINISHED = ["success", "failed", "cancelled", "budget_exceeded", "interrupted"];

@@ -2,6 +2,7 @@ import { useEffect, useState, memo } from "react";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { detectClaudeCliDetailed } from "../../lib/tauri";
 import { logWarning, addToast } from "../../lib/errorReporter";
+import ProjectRules from "./ProjectRules";
 import type { ExperienceMode } from "../../types/settings";
 
 export default memo(function Settings() {
@@ -192,6 +193,8 @@ export default memo(function Settings() {
       >
         Save Settings
       </button>
+
+      <ProjectRules />
     </div>
   );
 });

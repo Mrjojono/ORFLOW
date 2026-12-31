@@ -9,11 +9,13 @@ mod files;
 mod git_watcher;
 pub mod graph;
 pub mod pipeline_engine;
+mod policy;
 mod process;
 mod project_manager;
 pub mod runner;
 mod secrets;
 mod settings;
+mod shell;
 mod text;
 
 use std::sync::Mutex;
@@ -26,8 +28,7 @@ use tokio::sync::Mutex as TokioMutex;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Mutex::new(git_watcher::WatcherState { _watcher: None }))
         .manage(TokioMutex::new(executor::ExecutorState::new()))
@@ -44,6 +45,9 @@ pub fn run() {
             pipeline_engine::save_pipeline,
             pipeline_engine::delete_pipeline,
             pipeline_engine::generate_pipeline,
+            pipeline_engine::modernize_pipeline,
+            pipeline_engine::import_pipeline_file,
+            pipeline_engine::export_pipeline_file,
             // Executor
             executor::start_run,
             executor::cancel_run,
@@ -57,7 +61,10 @@ pub fn run() {
             executor::get_avg_ai_cost,
             executor::estimate_run,
             // Project management
-            project_manager::scan_project,
+            project_manager::open_project,
+            project_manager::trust_project,
+            project_manager::get_policy,
+            project_manager::set_policy,
             project_manager::init_project,
             project_manager::get_recent_projects,
             project_manager::add_recent_project,

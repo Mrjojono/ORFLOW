@@ -1,21 +1,25 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "AgentFlow needs broad fs access because users open arbitrary project directories and export pipelines to user-chosen paths via native file dialogs.",
+  "description": "The window only draws. Files, commands and secrets go through our own commands, which check the project.",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
     "core:window:allow-destroy",
-    "fs:default",
-    "fs:read-all",
-    "fs:write-all",
-    "shell:default",
-    "dialog:default",
     "dialog:allow-open",
-    "dialog:allow-save",
-    "notification:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://github.com/Mrjojono/agent-flow/*"
+        },
+        {
+          "url": "https://docs.anthropic.com/*"
+        }
+      ]
+    },
     "notification:allow-notify",
     "notification:allow-is-permission-granted",
     "notification:allow-request-permission"
