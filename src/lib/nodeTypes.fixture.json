@@ -137,6 +137,167 @@
     ]
   },
   {
+    "type": "condition",
+    "label": "Condition",
+    "description": "Go on with one branch or another",
+    "friendly_label": "Choose a Path",
+    "friendly_description": "Continue one way or another depending on a result",
+    "icon": "split",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "commands": false,
+    "retries": false,
+    "asks": false,
+    "entry": true,
+    "exit": true,
+    "fields": [
+      {
+        "key": "config.branches",
+        "label": "Branches",
+        "help": "The first branch that is true is taken. Capitals do not matter.",
+        "placeholder": "",
+        "input": {
+          "kind": "branches",
+          "tests": [
+            {
+              "id": "is",
+              "label": "is",
+              "with": true
+            },
+            {
+              "id": "is_not",
+              "label": "is not",
+              "with": true
+            },
+            {
+              "id": "contains",
+              "label": "contains",
+              "with": true
+            },
+            {
+              "id": "contains_not",
+              "label": "does not contain",
+              "with": true
+            },
+            {
+              "id": "starts_with",
+              "label": "starts with",
+              "with": true
+            },
+            {
+              "id": "ends_with",
+              "label": "ends with",
+              "with": true
+            },
+            {
+              "id": "empty",
+              "label": "is empty",
+              "with": false
+            },
+            {
+              "id": "not_empty",
+              "label": "is not empty",
+              "with": false
+            },
+            {
+              "id": "more",
+              "label": "is more than",
+              "with": true
+            },
+            {
+              "id": "less",
+              "label": "is less than",
+              "with": true
+            },
+            {
+              "id": "at_least",
+              "label": "is at least",
+              "with": true
+            },
+            {
+              "id": "at_most",
+              "label": "is at most",
+              "with": true
+            },
+            {
+              "id": "matches",
+              "label": "matches the pattern",
+              "with": true
+            }
+          ],
+          "otherwise": {
+            "value": "else",
+            "label": "Otherwise"
+          }
+        },
+        "required": true,
+        "advanced": false,
+        "initial": [
+          {
+            "any": false,
+            "id": "b1",
+            "name": "Yes",
+            "rules": [
+              {
+                "test": "is",
+                "value": "",
+                "with": ""
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "merge",
+    "label": "Merge",
+    "description": "Bring branches back together",
+    "friendly_label": "Bring Together",
+    "friendly_description": "Continue once the different paths are done",
+    "icon": "merge",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "commands": false,
+    "retries": false,
+    "asks": false,
+    "entry": true,
+    "exit": true,
+    "fields": [
+      {
+        "key": "config.gather",
+        "label": "Its result is",
+        "help": "Branches that were not taken give nothing.",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "All results, one after the other"
+            },
+            {
+              "value": "list",
+              "label": "All results, as a JSON list"
+            },
+            {
+              "value": "first",
+              "label": "The first result only"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": false
+      }
+    ]
+  },
+  {
     "type": "parallel",
     "label": "Parallel",
     "description": "Run children simultaneously",
@@ -170,7 +331,7 @@
   {
     "type": "loop",
     "label": "Loop",
-    "description": "Run children for each item of a list",
+    "description": "Run children for each item, or while a condition is true",
     "friendly_label": "Repeat",
     "friendly_description": "Repeat steps for each item in a list",
     "icon": "repeat",
@@ -186,6 +347,27 @@
     "exit": true,
     "fields": [
       {
+        "key": "config.mode",
+        "label": "Repeat",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "For each item of a list"
+            },
+            {
+              "value": "while",
+              "label": "As long as a condition is true"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
         "key": "instructions",
         "label": "Items to repeat for",
         "help": "",
@@ -194,12 +376,98 @@
           "kind": "text"
         },
         "required": true,
-        "advanced": false
+        "advanced": false,
+        "only": [
+          "config.mode",
+          ""
+        ]
+      },
+      {
+        "key": "config.while",
+        "label": "Repeat as long as",
+        "help": "Checked before each turn. A step that has not run yet has an empty result.",
+        "placeholder": "",
+        "input": {
+          "kind": "rules",
+          "tests": [
+            {
+              "id": "is",
+              "label": "is",
+              "with": true
+            },
+            {
+              "id": "is_not",
+              "label": "is not",
+              "with": true
+            },
+            {
+              "id": "contains",
+              "label": "contains",
+              "with": true
+            },
+            {
+              "id": "contains_not",
+              "label": "does not contain",
+              "with": true
+            },
+            {
+              "id": "starts_with",
+              "label": "starts with",
+              "with": true
+            },
+            {
+              "id": "ends_with",
+              "label": "ends with",
+              "with": true
+            },
+            {
+              "id": "empty",
+              "label": "is empty",
+              "with": false
+            },
+            {
+              "id": "not_empty",
+              "label": "is not empty",
+              "with": false
+            },
+            {
+              "id": "more",
+              "label": "is more than",
+              "with": true
+            },
+            {
+              "id": "less",
+              "label": "is less than",
+              "with": true
+            },
+            {
+              "id": "at_least",
+              "label": "is at least",
+              "with": true
+            },
+            {
+              "id": "at_most",
+              "label": "is at most",
+              "with": true
+            },
+            {
+              "id": "matches",
+              "label": "matches the pattern",
+              "with": true
+            }
+          ]
+        },
+        "required": true,
+        "advanced": false,
+        "only": [
+          "config.mode",
+          "while"
+        ]
       },
       {
         "key": "children",
         "label": "Steps to repeat",
-        "help": "They run once per item. The current one is $LOOP_ITEM.",
+        "help": "They run once per item. The current one, or the number of the turn, is $LOOP_ITEM.",
         "placeholder": "",
         "input": {
           "kind": "steps"
@@ -216,12 +484,16 @@
           "kind": "separator"
         },
         "required": false,
-        "advanced": true
+        "advanced": true,
+        "only": [
+          "config.mode",
+          ""
+        ]
       },
       {
         "key": "max_iterations",
-        "label": "Maximum items",
-        "help": "100 if empty. The items after that are ignored.",
+        "label": "At most",
+        "help": "If empty: 100 items, or 10 turns. Items after that are ignored; a condition still true after that is a failure.",
         "placeholder": "",
         "input": {
           "kind": "number",
@@ -230,6 +502,23 @@
         },
         "required": false,
         "advanced": true
+      },
+      {
+        "key": "config.at_once",
+        "label": "At once",
+        "help": "Items handled at the same time. More than 1: an item does not see the results of the others.",
+        "placeholder": "1",
+        "input": {
+          "kind": "number",
+          "min": 1.0,
+          "max": 10.0
+        },
+        "required": false,
+        "advanced": true,
+        "only": [
+          "config.mode",
+          ""
+        ]
       },
       {
         "key": "loop_timeout",
@@ -278,10 +567,31 @@
       {
         "key": "instructions",
         "label": "What to check before approving",
-        "help": "",
+        "help": "Shown with the question. The comment typed with the answer is the result of this step.",
         "placeholder": "",
         "input": {
           "kind": "text"
+        },
+        "required": false,
+        "advanced": false
+      },
+      {
+        "key": "config.no_answer",
+        "label": "Without an answer",
+        "help": "When the time limit below is over.",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "Reject"
+            },
+            {
+              "value": "approve",
+              "label": "Approve"
+            }
+          ]
         },
         "required": false,
         "advanced": false
@@ -315,6 +625,17 @@
           "kind": "pipeline"
         },
         "required": true,
+        "advanced": false
+      },
+      {
+        "key": "config.inputs",
+        "label": "Values to give it",
+        "help": "Its variables. An empty one keeps its usual value.",
+        "placeholder": "",
+        "input": {
+          "kind": "arguments"
+        },
+        "required": false,
         "advanced": false
       }
     ]

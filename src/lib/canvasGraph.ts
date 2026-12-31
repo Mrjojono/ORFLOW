@@ -1,7 +1,7 @@
 import { Position, type Edge, type Node } from "@xyflow/react";
 import type { PipelineEdge, PipelineNode } from "../types/pipeline";
-import { NODE_H, NODE_W, NOTE_H } from "./autoLayout";
-import { nodeType, summary } from "./nodeTypes";
+import { exitY, heightOf, NODE_H, NODE_W } from "./autoLayout";
+import { exitsOf, nodeType, summary } from "./nodeTypes";
 
 /*
  * From a pipeline to what the canvas draws. A step that did not change keeps the same
@@ -36,18 +36,22 @@ export interface LinkData {
 type StepNode = Node<StepData>;
 type LinkEdge = Edge<LinkData>;
 
-const heightOf = (node: PipelineNode) => (nodeType(node.type).role === "note" ? NOTE_H : NODE_H);
+/** The point of a step where the links of this way out start. */
+export const exitHandle = (output?: string) => (output === undefined ? "right" : `out:${output}`);
+export const outputOf = (handle?: string | null) => (handle?.startsWith("out:") ? handle.slice(4) : undefined);
 
 /** Where links are attached. Known in advance for steps out of view; BaseNode draws the same ones. */
 function handlesOf(node: PipelineNode, groupSide?: "left" | "right") {
   const kind = nodeType(node.type);
-  const middle = heightOf(node) / 2;
-  const at = (id: string, type: "source" | "target", position: Position, x: number, size: number) => ({
-    id, type, position, x: x - size / 2, y: middle - size / 2, width: size, height: size,
+  const exits = exitsOf(node);
+  const middle = exits.length ? NODE_H / 2 : heightOf(node) / 2;
+  const at = (id: string, type: "source" | "target", position: Position, x: number, size: number, y = middle) => ({
+    id, type, position, x: x - size / 2, y: y - size / 2, width: size, height: size,
   });
   return [
     ...(kind.entry ? [at("left", "target", Position.Left, 0, 10)] : []),
-    ...(kind.exit ? [at("right", "source", Position.Right, NODE_W, 10)] : []),
+    ...(kind.exit ? [at("right", "source", Position.Right, NODE_W, exits.length ? 0 : 10)] : []),
+    ...exits.map((e) => at(exitHandle(e.id), "source", Position.Right, NODE_W, 10, exitY(node, e.id))),
     ...(kind.has_children ? [at("left-out", "source", Position.Left, 0, 0)] : []),
     ...(groupSide === "right" ? [at("right-in", "target", Position.Right, NODE_W, 0)] : []),
   ];
@@ -119,17 +123,17 @@ function columnsOf(nodes: PipelineNode[]) {
 }
 
 /** Is there a step in the way of a straight link? */
-function isBlocked(from: PipelineNode, to: PipelineNode, columns: Map<number, PipelineNode[]>): boolean {
+function isBlocked(from: PipelineNode, to: PipelineNode, output: string | undefined, columns: Map<number, PipelineNode[]>): boolean {
   const pad = 15;
   const [left, right] = [from.position.x + NODE_W + pad, to.position.x - pad];
   if (right <= left) return false;
-  const [y1, y2] = [from.position.y + NODE_H / 2, to.position.y + NODE_H / 2];
+  const [y1, y2] = [from.position.y + exitY(from, output), to.position.y + NODE_H / 2];
   const [top, bottom] = [Math.min(y1, y2) - pad, Math.max(y1, y2) + pad];
   for (let c = columnOf(left); c <= columnOf(right); c++) {
     for (const node of columns.get(c) ?? []) {
       if (node === from || node === to) continue;
       const { x, y } = node.position;
-      if (x + NODE_W >= left && x <= right && y + NODE_H >= top && y <= bottom) return true;
+      if (x + NODE_W >= left && x <= right && y + heightOf(node) >= top && y <= bottom) return true;
     }
   }
   return false;
@@ -151,16 +155,16 @@ export function routeLinks(nodes: PipelineNode[], edges: PipelineEdge[]): Map<st
     if (!from || !to) continue;
     const [sx, tx] = [from.position.x + NODE_W, to.position.x];
     const back = sx > tx - 20;
-    if (back || isBlocked(from, to, columns)) {
+    if (back || isBlocked(from, to, e.output, columns)) {
       around.push({ id: e.id, back, sx, tx, y: (from.position.y + to.position.y + NODE_H) / 2 });
     }
   }
   if (around.length === 0) return new Map();
 
   let [top, bottom] = [Infinity, -Infinity];
-  for (const { position } of nodes) {
-    top = Math.min(top, position.y);
-    bottom = Math.max(bottom, position.y + NODE_H);
+  for (const node of nodes) {
+    top = Math.min(top, node.position.y);
+    bottom = Math.max(bottom, node.position.y + heightOf(node));
   }
   // Those that go back first, then the longest
   around.sort((a, b) => Number(b.back) - Number(a.back) || Math.abs(b.sx - b.tx) - Math.abs(a.sx - a.tx));
@@ -190,7 +194,7 @@ const sameShape = (a: PipelineNode[], b: PipelineNode[]) =>
   a.length === b.length &&
   a.every((n, i) => {
     const m = b[i];
-    return n === m || (n.id === m.id && n.type === m.type && n.children === m.children &&
+    return n === m || (n.id === m.id && n.type === m.type && n.children === m.children && n.config === m.config &&
       n.position.x === m.position.x && n.position.y === m.position.y);
   });
 
@@ -207,13 +211,13 @@ export function buildEdges(nodes: PipelineNode[], edges: PipelineEdge[], previou
   const keep = (next: LinkEdge): LinkEdge => {
     const old = before.get(next.id);
     const [a, b] = [old?.data, next.data!];
-    return old && a && old.source === next.source && old.target === next.target && a.condition === b.condition &&
+    return old && a && old.source === next.source && old.target === next.target && old.sourceHandle === next.sourceHandle && a.condition === b.condition &&
       a.offset === b.offset && a.synthetic === b.synthetic && a.direct === b.direct ? old : next;
   };
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const drawn = edges.map((e) =>
     keep({
-      id: e.id, type: "link", source: e.from, sourceHandle: "right", target: e.to, targetHandle: "left",
+      id: e.id, type: "link", source: e.from, sourceHandle: exitHandle(e.output), target: e.to, targetHandle: "left",
       ariaLabel: `From ${byId.get(e.from)?.name} to ${byId.get(e.to)?.name}`,
       data: { condition: e.condition, offset: offsets.get(e.id) ?? 0 },
     }),
@@ -230,7 +234,7 @@ export function buildEdges(nodes: PipelineNode[], edges: PipelineEdge[], previou
           id: `_synth_${node.id}_${id}`, type: "link", className: "af-synthetic",
           source: node.id, sourceHandle: direct ? "left-out" : "right", target: id, targetHandle: direct ? "right-in" : "left",
           deletable: false, selectable: false, focusable: false,
-          data: { synthetic: kind.repeats ? "each item" : "branch", direct, offset: 0 },
+          data: { synthetic: kind.repeats ? "repeat" : "branch", direct, offset: 0 },
         }),
       );
     }

@@ -1,5 +1,5 @@
 import type { Pipeline } from "../types/pipeline";
-import { getSetting, isKnownType, isUnset, nodeType } from "./nodeTypes";
+import { isKnownType, missingFields, nodeType } from "./nodeTypes";
 
 export interface ValidationError {
   nodeId?: string;
@@ -21,6 +21,7 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
   for (const node of pipeline.nodes) {
     if (nodeType(node.type).role === "note") continue; // notes don't need connections
     if (childOfGroup.has(node.id)) continue; // implicitly connected via parent
+    if (nodeType(node.type).has_children && node.children?.length) continue; // and the parent through them
     const hasIncoming = pipeline.edges.some((e) => e.to === node.id);
     const hasOutgoing = pipeline.edges.some((e) => e.from === node.id);
     if (!hasIncoming && !hasOutgoing && pipeline.nodes.length > 1) {
@@ -38,9 +39,7 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
     if (!isKnownType(node.type)) {
       problem(`Node "${node.name}": this version of AgentFlow does not know the step type "${node.type}"`);
     }
-    for (const field of nodeType(node.type).fields) {
-      if (field.required && isUnset(getSetting(node, field.key))) problem(`Node "${node.name}": "${field.label}" is empty`);
-    }
+    for (const field of missingFields(node)) problem(`Node "${node.name}": "${field.label}" is empty`);
   }
 
   // 3. Cycle detection using Kahn's algorithm
@@ -53,7 +52,7 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
     adj.set(node.id, []);
   }
   for (const edge of pipeline.edges) {
-    if (edge.condition) continue; // conditional edges can form retry loops
+    if (edge.condition || edge.output) continue; // conditional edges can form retry loops
     adj.get(edge.from)?.push(edge.to);
     inDegree.set(edge.to, (inDegree.get(edge.to) ?? 0) + 1);
   }

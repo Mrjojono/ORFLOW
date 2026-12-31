@@ -31,8 +31,8 @@ describe("approvals", () => {
     store().handleApprovalRequest(request("a"));
     store().handleApprovalRequest(request("b"));
     store().handleApprovalRequest(request("b", "r2"));
-    await store().respondToApproval(run().questions[1], true);
-    expect(respondToApproval).toHaveBeenCalledWith("r1", "l[0]/b", true);
+    await store().respondToApproval(run().questions[1], true, "looks good");
+    expect(respondToApproval).toHaveBeenCalledWith("r1", "l[0]/b", true, "looks good");
     expect(run().questions.map((r) => r.node_id)).toEqual(["a"]);
     expect(run("r2").questions.map((r) => r.node_id)).toEqual(["b"]);
     expect([run().answered, run("r2").answered]).toEqual(["approved", null]);

@@ -24,6 +24,9 @@ const CHANGES: &[Change] = &[
     // 3: a step calls another pipeline by its identity. A name still works, and becomes an
     // identity when the pipeline is saved, see `pipelines::save_pipeline`.
     Change { question: |_| None, apply: |_, _| true },
+    // 4: links that start from one way out of a step, loops that follow a condition, pipelines
+    // that give something back. An older version would lose or ignore them.
+    Change { question: |_| None, apply: |_, _| true },
 ];
 
 /// The format of the files this version writes.

@@ -37,6 +37,8 @@ pub struct Run {
     pub secrets: Secrets,
     /// Commands the user has already agreed to during this run.
     pub confirmed: Mutex<HashSet<String>>,
+    /// Steps that several turns of a loop run at once: how many, and the last failure.
+    pub lanes: Mutex<HashMap<String, (u32, Option<NodeResult>)>>,
 }
 
 pub struct PriorStep {
@@ -77,6 +79,15 @@ impl Scope {
         ids.filter(|id| self.parents.get(*id) == Some(&group.id)).cloned().collect()
     }
 
+    /// Can a step of this pipeline have a result with this name?
+    pub(crate) fn gives(&self, name: &str) -> bool {
+        let step = name.split_once('.').map_or(name, |(step, _)| step);
+        self.nodes.values().any(|n| {
+            let names = graph::names_given(n);
+            names.iter().any(|n| n == name || n == step)
+        })
+    }
+
     /// Id of the step in the interface.
     pub(crate) fn shown_id(&self, node: &PipelineNode) -> String {
         format!("{}{}", self.prefix, node.id)
@@ -90,6 +101,10 @@ pub(crate) struct Context {
     pub(crate) outputs: HashMap<String, String>,
     pub(crate) default_model: Option<String>,
     pub(crate) key_prefix: String,
+    /// Variables whose value comes from the pipeline that called this one: it may hold anything.
+    pub(crate) given: HashSet<String>,
+    /// Start of each line of the log, when several turns of a loop run at once.
+    pub(crate) lane: String,
     /// Loop being executed, and its current iteration.
     pub(crate) iteration: Option<(String, u32)>,
     pub(crate) deadline: Option<Instant>,
@@ -189,7 +204,7 @@ fn check_links(
             continue;
         }
         match status_of(scope, link, results) {
-            Some(status) if graph::should_execute_edge(&link.condition, &status) => open = true,
+            Some(status) if lets_through(scope, link, &status, results) => open = true,
             Some(NodeStatus::Failed) => drop(because.insert(link.from.clone())),
             _ => {}
         }
@@ -200,6 +215,30 @@ fn check_links(
     } else {
         Err(Skipped { because })
     }
+}
+
+/// Does the result at the start of this link let its target run?
+fn lets_through(scope: &Scope, link: &Link, status: &NodeStatus, results: &HashMap<String, NodeResult>) -> bool {
+    let Some(output) = &link.output else {
+        return graph::should_execute_edge(&link.condition, status);
+    };
+    let way = scope.nodes.get(&link.from).and_then(|n| nodes::exit_name(n, output));
+    *status == NodeStatus::Success && way.is_some_and(|name| results.get(&link.from).is_some_and(|r| r.output == name))
+}
+
+/// What a step that did not run gives: nothing, under all its names. Without it, the next
+/// steps would read what it gave the last time, or its name between braces.
+fn nothing_from(scope: &Scope, id: &str) -> HashMap<String, String> {
+    let mut names = Vec::new();
+    for node in scope.nodes.values().filter(|n| is_inside(scope, &n.id, id)) {
+        names.extend(graph::names_given(node));
+        if node.pipeline_ref.is_some() {
+            // Only its texts tell which results of the called pipeline are expected
+            let start = format!("{}.", node.id);
+            names.extend(scope.nodes.values().flat_map(graph::names_used).filter(|n| n.starts_with(&start)));
+        }
+    }
+    names.into_iter().map(|name| (name, String::new())).collect()
 }
 
 fn status_of(scope: &Scope, link: &Link, results: &HashMap<String, NodeResult>) -> Option<NodeStatus> {
@@ -233,6 +272,7 @@ pub(crate) async fn run_graph(
     let mut running: HashMap<tokio::task::Id, String> = HashMap::new();
     let mut tasks = JoinSet::new();
     let mut skipped: HashMap<String, Skipped> = HashMap::new();
+    let mut nothing: HashMap<String, HashMap<String, String>> = HashMap::new();
     let mut fresh: HashSet<String> = HashSet::new();
     let mut sessions: HashMap<String, Session> = HashMap::new();
     // What each step gave, in the order in which they ended.
@@ -250,6 +290,7 @@ pub(crate) async fn run_graph(
                 // Children of a group go with it.
                 done.results.retain(|step, _| !is_inside(scope, step, &id));
                 skipped.remove(&id);
+                nothing.remove(&id);
                 fresh.insert(id.clone());
                 pending.insert(id);
             }
@@ -271,10 +312,16 @@ pub(crate) async fn run_graph(
                 run.show(scope, &node, &result, false).await;
                 done.results.insert(id.clone(), result);
                 skipped.insert(id.clone(), why);
+                given.retain(|(from, _)| from != id);
+                nothing.insert(id.clone(), nothing_from(scope, id));
                 continue;
             }
             let mut context = context.clone();
             let sees = plan.sees(id);
+            // First: another branch may have a result with the same name
+            for (_, outputs) in nothing.iter().filter(|(from, _)| in_sequence || sees.contains(*from)) {
+                context.outputs.extend(outputs.clone());
+            }
             for (_, outputs) in given.iter().filter(|(from, _)| in_sequence || sees.contains(from)) {
                 context.outputs.extend(outputs.clone());
             }
@@ -323,7 +370,7 @@ pub(crate) async fn run_graph(
         let mut asked = false;
         for link in plan.links.iter().filter(|l| l.back && l.source == id) {
             let status = status_of(scope, link, &done.results);
-            if !status.is_some_and(|s| graph::should_execute_edge(&link.condition, &s)) || again.contains(&link.target) {
+            if !status.is_some_and(|s| lets_through(scope, link, &s, &done.results)) || again.contains(&link.target) {
                 continue;
             }
             let shown = format!("{}{}", scope.prefix, link.target);
@@ -342,6 +389,9 @@ pub(crate) async fn run_graph(
             || done.results.get(&id).is_none_or(|r| r.status != NodeStatus::Failed)
             || plan.links.iter().any(|l| l.from == id && matches!(l.condition.as_deref(), Some("failure" | "always")));
         stopped = in_sequence && !handled;
+    }
+    for (name, empty) in nothing.into_values().flatten() {
+        done.outputs.entry(name).or_insert(empty);
     }
     done.fresh = !fresh.is_empty();
     done
@@ -378,6 +428,7 @@ fn run_node(
             let message = nodes::unknown(&node.node_type);
             run.log(&scope.shown_id(&node), &message);
             let result = NodeResult::new(&node, NodeStatus::Failed, &message);
+            run.enter(&scope, &node, &context);
             run.finish(&scope, &node, &context, &result, "", None).await;
             return Done::step(&node.id, result);
         };
@@ -395,7 +446,7 @@ fn run_node(
 }
 
 async fn run_group(kind: &dyn NodeKind, step: Step) -> Done {
-    let started = step.run.start(&step.scope, &step.node, "").await;
+    let started = step.run.start(&step.scope, &step.node, &step.context).await;
     let outcome = kind.run(&step).await;
     let Step { run, scope, node, context, session, inside, .. } = step;
     let mut done = inside.into_inner().unwrap_or_else(|e| e.into_inner());
@@ -436,12 +487,12 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
 
     let prior = run.prior.get(&format!("{}{}", context.key_prefix, node.id));
     let known = if let Some(prior) = prior.filter(|p| context.reuse && p.hash == hash) {
-        run.log(&shown, "--- Reusing previous result (resumed) ---");
+        step.log("--- Reusing previous result (resumed) ---");
         Some((prior.output.clone(), false))
     } else if node.cache && ai {
         let cached = db::find_cached_step(&run.pool, &hash).await.ok().flatten();
         cached.map(|output| {
-            run.log(&shown, "--- Using cached result ---");
+            step.log("--- Using cached result ---");
             (output, true)
         })
     } else {
@@ -450,11 +501,12 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
     if let Some((output, fresh)) = known {
         // Paid when it was first run: it costs nothing here.
         let result = NodeResult::new(&node, NodeStatus::Success, &output);
+        run.enter(&scope, &node, &context);
         run.finish(&scope, &node, &context, &result, &hash, None).await;
         return Done { fresh, outputs: outputs_of(&node, &output), ..Done::step(&node.id, result) };
     }
 
-    let started = run.start(&scope, &node, "").await;
+    let started = run.start(&scope, &node, &context).await;
     let continues = |s: &&Session| ai && scope.pipeline.shared_session && !node.cache && s.agent == node.agent;
     step.session = session.as_ref().filter(continues).cloned();
     let attempts = node.retry.as_ref().filter(|_| retries).map_or(1, |r| r.max.max(1));
@@ -466,7 +518,7 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
         if run.is_cancelled() {
             break Outcome::new(NodeStatus::Cancelled, "Cancelled");
         }
-        run.log(&shown, format!("--- {} (attempt {}/{}) ---", node.name, attempt, attempts));
+        step.log(format!("--- {} (attempt {}/{}) ---", node.name, attempt, attempts));
         let outcome = if step.limit().is_some_and(|l| l.is_zero()) {
             step.refuse("The time allowed to this step is over")
         } else {
@@ -481,7 +533,7 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
             break outcome;
         }
         if !delay.is_zero() {
-            run.log(&shown, format!("Retrying in {}s...", delay.as_secs()));
+            step.log(format!("Retrying in {}s...", delay.as_secs()));
             tokio::select! {
                 _ = tokio::time::sleep(delay) => {}
                 _ = cancelled(&run.cancel) => {}
@@ -512,7 +564,8 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
         None => session,
     };
     Done {
-        outputs: if succeeded { outputs_of(&node, &result.output) } else { HashMap::new() },
+        // The reason of a rejection is what the next attempt needs.
+        outputs: if succeeded || kind.manifest().asks { outputs_of(&node, &result.output) } else { HashMap::new() },
         session: next_session,
         cost: cost.unwrap_or(0.0),
         ..Done::step(&node.id, result)
@@ -521,9 +574,6 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
 
 /// Names under which the next steps find this output.
 fn outputs_of(node: &PipelineNode, output: &str) -> HashMap<String, String> {
-    if output.is_empty() {
-        return HashMap::new();
-    }
     let mut outputs = HashMap::from([
         (graph::slug(&node.name), output.to_string()),
         (node.id.clone(), output.to_string()),
@@ -574,9 +624,44 @@ impl Run {
         self.journal.send("run-update-delta", serde_json::json!(delta));
     }
 
+    /// A loop starts, maybe for the second time.
+    pub(crate) fn forget_lanes(&self, scope: &Scope, group: &str) {
+        let inside = |id: &String| id.strip_prefix(&scope.prefix).is_some_and(|id| {
+            is_inside(scope, id.split_once('/').map_or(id, |(called, _)| called), group)
+        });
+        self.lanes.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, _| !inside(id));
+    }
+
+    /// Several turns of a loop may run the same step at once: count them.
+    fn enter(&self, scope: &Scope, node: &PipelineNode, context: &Context) {
+        if !context.lane.is_empty() {
+            self.lanes.lock().unwrap_or_else(|e| e.into_inner()).entry(scope.shown_id(node)).or_default().0 += 1;
+        }
+    }
+
+    /// The step is over for one turn. What to show: it still runs as long as another turn is
+    /// busy with it, and a failure is not covered by the success of the others.
+    fn leave(&self, scope: &Scope, node: &PipelineNode, context: &Context, result: &NodeResult) -> NodeResult {
+        if context.lane.is_empty() {
+            return result.clone();
+        }
+        let mut lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+        let (busy, failure) = lanes.entry(scope.shown_id(node)).or_default();
+        *busy = busy.saturating_sub(1);
+        if result.status == NodeStatus::Failed {
+            *failure = Some(result.clone());
+        }
+        match failure {
+            Some(failure) => failure.clone(),
+            None if *busy > 0 => NodeResult { status: NodeStatus::Running, finished_at: None, exit_code: None, ..result.clone() },
+            None => result.clone(),
+        }
+    }
+
     /// Returns the start time.
-    async fn start(&self, scope: &Scope, node: &PipelineNode, output: &str) -> Option<String> {
-        let result = NodeResult { finished_at: None, ..NodeResult::new(node, NodeStatus::Running, output) };
+    async fn start(&self, scope: &Scope, node: &PipelineNode, context: &Context) -> Option<String> {
+        self.enter(scope, node, context);
+        let result = NodeResult { finished_at: None, ..NodeResult::new(node, NodeStatus::Running, "") };
         self.show(scope, node, &result, true).await;
         result.started_at
     }
@@ -618,7 +703,8 @@ impl Run {
         if let Err(e) = db::insert_step(&self.pool, &step).await {
             log::error!("Step {} is missing from the history: {}", step.step_key, e);
         }
-        self.show(scope, node, result, false).await;
+        let shown = self.leave(scope, node, context, result);
+        self.show(scope, node, &shown, false).await;
     }
 
     /// A bug in the engine stopped this step. The run must not look successful.

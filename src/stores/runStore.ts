@@ -158,7 +158,7 @@ interface RunStoreState {
     projectPath: string,
   ) => Promise<void>;
   cancelRun: (runId: string) => Promise<void>;
-  respondToApproval: (request: ApprovalRequest, approved: boolean) => Promise<void>;
+  respondToApproval: (request: ApprovalRequest, approved: boolean, comment?: string) => Promise<void>;
   /** The backend uses `onScreen` only if it is the pipeline that ran. */
   resumeRun: (
     originalRunId: string,
@@ -214,11 +214,11 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
   cancelRun: (runId) => api.cancelRun(runId),
 
-  respondToApproval: async (request, approved) => {
+  respondToApproval: async (request, approved, comment) => {
     const { run_id, request_id } = request;
     const others = () => get().runs[run_id]?.questions.filter((r) => r !== request) ?? [];
     try {
-      await api.respondToApproval(run_id, request_id, approved);
+      await api.respondToApproval(run_id, request_id, approved, comment);
     } catch (e) {
       set((s) => change(s, run_id, { questions: others() }));
       throw e;

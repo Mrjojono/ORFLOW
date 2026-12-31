@@ -22,9 +22,9 @@ import { useProjectStore } from "../../stores/projectStore";
 import { useStudioRunning } from "../../hooks/useStudioRun";
 import { useUIStore } from "../../stores/uiStore";
 import { logError, addToast } from "../../lib/errorReporter";
-import { NODE_H, NODE_W } from "../../lib/autoLayout";
+import { heightOf, NODE_H, NODE_W } from "../../lib/autoLayout";
 import { computeLayoutAsync } from "../../lib/autoLayoutAsync";
-import { buildEdges, buildNodes, makeDecorator, neighbours, type LinkData, type Links, type StepData } from "../../lib/canvasGraph";
+import { buildEdges, buildNodes, makeDecorator, neighbours, outputOf, type LinkData, type Links, type StepData } from "../../lib/canvasGraph";
 import { getCachedLayout, type PositionMap } from "../../lib/layoutCache";
 import { goesBack, linkProblem } from "../../lib/links";
 import { isKnownType } from "../../lib/nodeTypes";
@@ -51,11 +51,11 @@ const FIT = { padding: 0.2, maxZoom: 1 };
 /** Over this number of steps, only those in view are drawn. */
 const MANY = 60;
 
-const problemOf = (from?: string | null, to?: string | null) => {
+const problemOf = (from?: string | null, to?: string | null, handle?: string | null) => {
   const pipeline = usePipelineStore.getState().currentPipeline;
-  return pipeline && from && to ? linkProblem(pipeline, from, to) : null;
+  return pipeline && from && to ? linkProblem(pipeline, from, to, outputOf(handle)) : null;
 };
-const isValidConnection = (link: Connection | Edge) => !problemOf(link.source, link.target);
+const isValidConnection = (link: Connection | Edge) => !problemOf(link.source, link.target, link.sourceHandle);
 
 /** Ids still selected once these changes are made. */
 function selectedAfter(changes: (NodeChange<StepNode> | EdgeChange<LinkEdge>)[], before: string[]): string[] | null {
@@ -158,20 +158,23 @@ export default function Canvas() {
     usePipelineStore.getState().removeItems(nodes.map((n) => n.id), edges.map((e) => e.id));
   }, []);
 
-  const onConnect = useCallback(({ source, target }: Connection) => {
+  const onConnect = useCallback(({ source, target, sourceHandle }: Connection) => {
     const { currentPipeline, addEdge } = usePipelineStore.getState();
     if (!currentPipeline) return;
     // A link that goes back only makes sense to try again: a cycle without a condition cannot run
     const back = goesBack(currentPipeline, source, target);
-    addEdge(source, target, back ? "failure" : undefined);
-    if (back) useUIStore.getState().addToast("This link goes back: it will try again from there after a failure.", "info");
+    const output = outputOf(sourceHandle);
+    addEdge(source, target, output !== undefined ? { output } : back ? { condition: "failure" } : undefined);
+    if (!back) return;
+    const when = output !== undefined ? "when this branch is taken" : "after a failure";
+    useUIStore.getState().addToast(`This link goes back: it will run again from there ${when}.`, "info");
   }, []);
 
-  const onConnectEnd: OnConnectEnd = useCallback((_event, { isValid, fromHandle, toNode }) => {
+  const onConnectEnd: OnConnectEnd = useCallback((_event, { isValid, fromHandle, toHandle, toNode }) => {
     setConnecting(false);
     if (isValid !== false || !fromHandle || !toNode) return;
     const [from, to] = fromHandle.type === "source" ? [fromHandle.nodeId, toNode.id] : [toNode.id, fromHandle.nodeId];
-    const problem = problemOf(from, to);
+    const problem = problemOf(from, to, fromHandle.type === "source" ? fromHandle.id : toHandle?.id);
     if (problem) useUIStore.getState().addToast(problem, "warning");
   }, []);
 
@@ -222,7 +225,7 @@ export default function Canvas() {
     const { x, y } = flow.current.screenToFlowPosition({ x: area.x + area.width / 2, y: area.y + area.height / 2 });
     const at = { x: Math.round(x - NODE_W / 2), y: Math.round(y - NODE_H / 2) };
     const { currentPipeline, addNode } = usePipelineStore.getState();
-    while (currentPipeline?.nodes.some((n) => Math.abs(n.position.x - at.x) < NODE_W && Math.abs(n.position.y - at.y) < NODE_H)) {
+    while (currentPipeline?.nodes.some((n) => Math.abs(n.position.x - at.x) < NODE_W && n.position.y < at.y + NODE_H && n.position.y + heightOf(n) > at.y)) {
       at.y += NODE_H + 24;
     }
     addNode(type, at);
@@ -238,7 +241,7 @@ export default function Canvas() {
     const [a, b] = [flow.current.screenToFlowPosition({ x: map.left, y: map.top }), flow.current.screenToFlowPosition({ x: map.right, y: map.bottom })];
     setMinimapOverlap(
       !!usePipelineStore.getState().currentPipeline?.nodes.some(
-        ({ position: { x, y } }) => x + NODE_W > a.x && x < b.x && y + NODE_H > a.y && y < b.y,
+        (n) => n.position.x + NODE_W > a.x && n.position.x < b.x && n.position.y + heightOf(n) > a.y && n.position.y < b.y,
       ),
     );
   }, []);
@@ -299,7 +302,7 @@ export default function Canvas() {
     const node = focusNodeId && usePipelineStore.getState().currentPipeline?.nodes.find((n) => n.id === focusNodeId);
     if (!node || !flow.current) return;
     openNode(node.id);
-    void flow.current.setCenter(node.position.x + NODE_W / 2, node.position.y + NODE_H / 2, { zoom: 1.2, duration: 400 });
+    void flow.current.setCenter(node.position.x + NODE_W / 2, node.position.y + heightOf(node) / 2, { zoom: 1.2, duration: 400 });
     useUIStore.getState().clearFocusNode();
   }, [focusNodeId, openNode]);
 
@@ -312,7 +315,7 @@ export default function Canvas() {
       const view = flow.current.getViewport();
       const { x, y } = flow.current.flowToScreenPosition(step.position);
       const dx = shiftIntoView(x, x + NODE_W * view.zoom, area.left + TOOLS, area.right - TOOLS);
-      const dy = shiftIntoView(y, y + NODE_H * view.zoom, area.top, area.bottom);
+      const dy = shiftIntoView(y, y + heightOf(step) * view.zoom, area.top, area.bottom);
       if (dx || dy) void flow.current.setViewport({ ...view, x: view.x + dx, y: view.y + dy }, { duration: 200 });
     });
     return () => cancelAnimationFrame(frame);

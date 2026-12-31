@@ -72,9 +72,16 @@ export interface ApprovalRequest {
   request_id: string;
   node_id: string;
   name: string;
+  /** What to check before answering. */
+  message?: string | null;
   /** For a command to confirm: why, and what would run. */
-  reason?: string;
-  command?: string;
+  reason?: string | null;
+  command?: string | null;
+  /** The answer may come with a text. */
+  comment?: boolean;
+  /** When it is too late to answer, and what happens then. */
+  until?: string | null;
+  silence_approves?: boolean;
   seq?: number;
 }
 
@@ -126,7 +133,8 @@ export interface ApprovalRow {
   requested_at: string;
   decided_at: string | null;
   /** `null`: the run stopped before an answer. */
-  decision: "approved" | "rejected" | "no answer" | null;
+  decision: "approved" | "rejected" | "no answer" | "approved without an answer" | null;
+  comment: string | null;
 }
 
 export interface RunCost {

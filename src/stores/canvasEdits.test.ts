@@ -171,3 +171,23 @@ describe("progress of a run", () => {
     expect(runs().runs.r.logs.a).toEqual(["one", "two"]);
   });
 });
+
+describe("the ways out of a step", () => {
+  const branch = (id: string) => ({ id, name: id, rules: [{ value: "$x", test: "is", with: "1" }] });
+  const links = () => store().currentPipeline!.edges.filter((e) => e.from !== "a" && e.from !== "b").map((e) => `${e.output} ${e.to}`);
+
+  it("each have their own links, which go away with them and come back with a single undo", () => {
+    store().addNode("condition", { x: 0, y: 0 });
+    const { id, config } = store().currentPipeline!.nodes[4];
+    expect(config?.branches).toHaveLength(1);
+    store().updateNode(id, { config: { branches: [branch("b1"), branch("b2")] } });
+    for (const output of ["b1", "b2", "b2", "else"]) store().addEdge(id, "a", { output });
+    expect(links()).toEqual(["b1 a", "b2 a", "else a"]);
+    store().updateNode(id, { config: { branches: [branch("b1")] } });
+    expect(links()).toEqual(["b1 a", "else a"]);
+    store().undo();
+    expect(links()).toEqual(["b1 a", "b2 a", "else a"]);
+    store().updateNode(id, { name: "other" });
+    expect(links()).toHaveLength(3);
+  });
+});

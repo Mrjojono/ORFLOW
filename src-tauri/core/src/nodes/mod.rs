@@ -6,6 +6,8 @@
 mod ai_task;
 mod approval;
 mod comment;
+mod condition;
+mod merge;
 mod parallel;
 mod repeat;
 mod shell;
@@ -17,6 +19,7 @@ pub use repeat::split_items;
 use crate::formats;
 use crate::pipelines::{Pipeline, PipelineNode};
 use crate::process::Outcome;
+use crate::rules::Test;
 use crate::step::Step;
 use serde::Serialize;
 use std::future::Future;
@@ -33,6 +36,11 @@ pub trait NodeKind: Send + Sync {
         Ok(())
     }
 
+    /// Ways out of this node, when its result decides which one is taken. None: a single one.
+    fn exits(&self, _node: &PipelineNode) -> Vec<Exit> {
+        Vec::new()
+    }
+
     /// What the step has to do. If it is the same as in a previous run, its result is too.
     fn task(&self, step: &Step) -> String {
         step.text()
@@ -40,6 +48,13 @@ pub trait NodeKind: Send + Sync {
 
     /// Do the work, once. The engine takes care of the rest: attempts, state, history, cost.
     fn run<'a>(&'a self, step: &'a Step) -> Boxed<'a, Outcome>;
+}
+
+/// A way out of a node. It is taken when the result of the node is its name.
+pub struct Exit {
+    /// What links refer to: it survives a change of name.
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -124,11 +139,17 @@ pub struct Field {
     pub input: Input,
     pub required: bool,
     pub advanced: bool,
+    /// What a new node starts with.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub initial: serde_json::Value,
+    /// Only makes sense when this other setting has this value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub only: Option<(&'static str, &'static str)>,
 }
 
 impl Field {
     fn new(key: &'static str, label: &'static str, input: Input) -> Self {
-        Self { key, label, help: "", placeholder: "", input, required: false, advanced: false }
+        Self { key, label, help: "", placeholder: "", input, required: false, advanced: false, initial: serde_json::Value::Null, only: None }
     }
 }
 
@@ -147,6 +168,24 @@ pub enum Input {
     Pipeline,
     /// Other steps of the pipeline.
     Steps,
+    /// One of these. The first is the usual one, with an empty value.
+    Choice { options: Vec<Choice> },
+    /// A condition.
+    Rules { tests: &'static [Test] },
+    /// The ways out of the node, each with its condition.
+    Branches { tests: &'static [Test], otherwise: Choice },
+    /// A value for each variable of the pipeline to call.
+    Arguments,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Choice {
+    value: &'static str,
+    label: &'static str,
+}
+
+fn choice(value: &'static str, label: &'static str) -> Choice {
+    Choice { value, label }
 }
 
 pub fn all() -> &'static [Box<dyn NodeKind>] {
@@ -156,6 +195,8 @@ pub fn all() -> &'static [Box<dyn NodeKind>] {
             Box::new(ai_task::ai_task()),
             Box::new(shell::shell()),
             Box::new(shell::git()),
+            Box::new(condition::condition()),
+            Box::new(merge::merge()),
             Box::new(parallel::parallel()),
             Box::new(repeat::repeat()),
             Box::new(approval::approval()),
@@ -180,6 +221,11 @@ pub fn unknown(kind: &str) -> String {
     format!("this version of AgentFlow does not know the step type '{}'", kind)
 }
 
+/// The name of a way out of this node.
+pub fn exit_name(node: &PipelineNode, id: &str) -> Option<String> {
+    find(&node.node_type)?.exits(node).into_iter().find(|e| e.id == id).map(|e| e.name)
+}
+
 /// Can this pipeline run? Every problem at once.
 pub fn check(pipeline: &Pipeline, project_path: &str) -> Result<(), String> {
     formats::check(pipeline)?;
@@ -190,7 +236,14 @@ pub fn check(pipeline: &Pipeline, project_path: &str) -> Result<(), String> {
         };
         checked.err().map(|why| format!("  \"{}\": {}", node.name, why))
     };
-    let problems: Vec<String> = pipeline.nodes.iter().filter_map(problem).collect();
+    let mut problems: Vec<String> = pipeline.nodes.iter().filter_map(problem).collect();
+    // Such a link would never be followed, and nothing would say why.
+    for link in &pipeline.edges {
+        let (Some(output), Some(node)) = (&link.output, pipeline.nodes.iter().find(|n| n.id == link.from)) else { continue };
+        if find(&node.node_type).is_some() && exit_name(node, output).is_none() {
+            problems.push(format!("  \"{}\": a link starts from a branch that does not exist ('{}')", node.name, output));
+        }
+    }
     if problems.is_empty() {
         Ok(())
     } else {

@@ -209,7 +209,7 @@ fn saving_does_not_answer_for_the_user() {
     let path = project.create("old").path;
     let mut old = read_pipeline(path.clone()).unwrap();
     old.format = 0;
-    old.edges.push(PipelineEdge { id: "e".into(), from: "n1".into(), to: "n1".into(), condition: None });
+    old.edges.push(PipelineEdge { id: "e".into(), from: "n1".into(), to: "n1".into(), ..Default::default() });
     let saved = project.save(&old, &path).unwrap().pipeline;
     assert_eq!((saved.format, read_pipeline(path).unwrap().format), (0, 0));
 }
@@ -270,7 +270,7 @@ fn what_leaves_the_project_calls_by_name() {
     let reference = saved.pipeline.nodes[0].pipeline_ref.as_deref().unwrap();
     let refused = nodes::check(&saved.pipeline, &project.path()).unwrap_err();
     assert!(refused.contains("no longer exists"), "{refused}");
-    assert_eq!(check_called(&project.path(), reference).unwrap_err(), "The pipeline it calls no longer exists in this project");
+    assert_eq!(load_called(&project.path(), reference).map(drop).unwrap_err(), "The pipeline it calls no longer exists in this project");
 }
 
 #[test]

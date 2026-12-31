@@ -92,6 +92,7 @@ export function computePipelineDiff(saved: Pipeline, current: Pipeline): DiffEnt
       if (savedEdge.condition !== edge.condition) {
         entries.push({ type: "changed", category: "edge", id, description: `Edge condition: ${savedEdge.condition || "none"} → ${edge.condition || "none"}` });
       }
+      if (savedEdge.output !== edge.output) entries.push({ type: "changed", category: "edge", id, description: "Edge starts from another branch" });
     }
   }
   for (const [id, edge] of savedEdgeMap) {

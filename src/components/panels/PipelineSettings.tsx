@@ -7,6 +7,7 @@ import { listSecrets, setSecret, deleteSecret } from "../../lib/tauri";
 import { addToast } from "../../lib/errorReporter";
 import { KeyRound, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { MODEL_OPTIONS } from "../../data/models";
+import ValueField, { useResults } from "./ValueField";
 import { Button } from "../ui/button";
 import { CheckField } from "../ui/checkbox";
 import { Field } from "../ui/field";
@@ -25,6 +26,8 @@ export default memo(function PipelineSettings() {
   const [maxCostUsd, setMaxCostUsd] = useState("");
   const [sharedSession, setSharedSession] = useState(false);
   const [variables, setVariables] = useState<[string, string][]>([]);
+  const [returns, setReturns] = useState<[string, string][]>([]);
+  const results = useResults();
   const [newKey, setNewKey] = useState("");
   const [newValue, setNewValue] = useState("");
 
@@ -44,6 +47,7 @@ export default memo(function PipelineSettings() {
       currentPipeline?.max_cost_usd,
       currentPipeline?.shared_session,
       currentPipeline?.variables,
+      currentPipeline?.returns,
     ],
   );
   const [loaded, setLoaded] = useState<typeof saved>();
@@ -54,6 +58,7 @@ export default memo(function PipelineSettings() {
     name: name.trim() || (saved?.name ?? ""),
     description,
     variables: Object.fromEntries(variables.flatMap(([k, v]) => (k.trim() ? [[k.trim(), v]] : []))),
+    returns: Object.fromEntries(returns.flatMap(([k, v]) => (k.trim() && v ? [[k.trim(), v]] : []))),
     default_model: defaultModel || undefined,
     max_cost_usd: !isNaN(parsedCost) && parsedCost > 0 ? parsedCost : undefined,
     shared_session: sharedSession,
@@ -73,6 +78,7 @@ export default memo(function PipelineSettings() {
       setMaxCostUsd(saved.max_cost_usd != null ? String(saved.max_cost_usd) : "");
       setSharedSession(saved.shared_session ?? false);
       setVariables(Object.entries(saved.variables || {}));
+      setReturns(Object.entries(saved.returns || {}));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved]);
@@ -221,6 +227,35 @@ export default memo(function PipelineSettings() {
               <Plus />
             </Button>
           </div>
+        </SheetSection>
+
+        <SheetSection
+          title="Results"
+          description="What this pipeline gives to another one that calls it."
+          className="gap-2"
+        >
+          {returns.map(([name, value], i) => {
+            const change = (pair: [string, string]) => setReturns((all) => all.map((p, j) => (i === j ? pair : p)));
+            return (
+              <div key={i} className="flex items-start gap-2">
+                <Input
+                  aria-label={`Name of result ${i + 1}`}
+                  value={name}
+                  onChange={(e) => change([e.target.value, value])}
+                  className="h-7 w-28 shrink-0 px-2 font-mono text-xs"
+                  placeholder="name"
+                />
+                <ValueField aria-label={`Result ${name || i + 1}`} value={value} onChange={(v) => change([name, v])} results={results} empty="Choose a step…" />
+                <Button variant="ghost" size="icon-sm" onClick={() => setReturns((all) => all.filter((_, j) => i !== j))} aria-label={`Remove the result ${name}`} className="shrink-0 hover:enabled:text-danger">
+                  <Trash2 className="!size-3.5" />
+                </Button>
+              </div>
+            );
+          })}
+          <Button size="sm" className="self-start" onClick={() => setReturns((all) => [...all, [all.length ? "" : "result", ""]])}>
+            <Plus />
+            Add a result
+          </Button>
         </SheetSection>
 
         {currentProject && (

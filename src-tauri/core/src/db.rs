@@ -383,6 +383,7 @@ pub struct ApprovalRow {
     pub decided_at: Option<String>,
     /// `approved`, `rejected`, `no answer`. None: the run stopped before an answer.
     pub decision: Option<String>,
+    pub comment: Option<String>,
 }
 
 /// A question is asked. Returns its number, for `close_approval`.
@@ -406,10 +407,11 @@ pub async fn open_approval(
         .map_err(|e| format!("open_approval failed: {}", e))
 }
 
-pub async fn close_approval(pool: &SqlitePool, id: i64, decision: &str) -> Result<(), String> {
-    sqlx::query("UPDATE approvals SET decided_at = ?, decision = ? WHERE id = ?")
+pub async fn close_approval(pool: &SqlitePool, id: i64, decision: &str, comment: Option<&str>) -> Result<(), String> {
+    sqlx::query("UPDATE approvals SET decided_at = ?, decision = ?, comment = ? WHERE id = ?")
         .bind(chrono::Utc::now().to_rfc3339())
         .bind(decision)
+        .bind(comment)
         .bind(id)
         .execute(pool)
         .await
@@ -426,6 +428,7 @@ pub async fn get_approvals(pool: &SqlitePool, run_id: &str) -> Result<Vec<Approv
         requested_at: r.get("requested_at"),
         decided_at: r.get("decided_at"),
         decision: r.get("decision"),
+        comment: r.get("comment"),
     };
     Ok(rows.map_err(|e| format!("get_approvals failed: {}", e))?.iter().map(row).collect())
 }

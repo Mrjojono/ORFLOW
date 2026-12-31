@@ -58,6 +58,8 @@ const MIGRATIONS: &[Migration] = &[
         DROP INDEX IF EXISTS idx_run_steps_run_id;
         CREATE INDEX idx_run_steps_run ON run_steps(run_id, cost_usd);",
     ),
+    // 3: what the user wrote with an answer.
+    Migration::Sql("ALTER TABLE approvals ADD COLUMN comment TEXT;"),
 ];
 
 /// The shape this version knows.

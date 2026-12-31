@@ -36,6 +36,7 @@ agent-flow/
 │   │   ├── runner.rs       # Scheduling, attempts, history, sessions, costs
 │   │   ├── graph.rs        # Execution order, link conditions, retry links (no I/O)
 │   │   ├── nodes/          # One file per kind of step, and the registry (`mod.rs`)
+│   │   ├── rules.rs        # Comparisons used by conditions and loops
 │   │   ├── step.rs         # What a kind of step can use: texts, commands, questions, children
 │   │   ├── process.rs      # Child processes: output, timeout, cancel, whole-tree kill
 │   │   ├── shell.rs        # Gives data to bash scripts without turning it into code
@@ -75,6 +76,10 @@ agent-flow/
 - **Database**: changing a table = a new step at the end of `MIGRATIONS` (`migrations.rs`), never an edit of an older one. Reading costs must not go through `log_output`: `idx_run_steps_run` covers them.
 - **Calling a pipeline**: `pipeline_ref` holds its `id`; a name still works in older or imported files. Find it with `load_called()` (Rust) or `calledPipeline()` (interface), show its name.
 - **Links**: no condition means `success`; `failure` and `always` are explicit. A step waits for all its entries. Children of loop/parallel only run through their group. What can be linked is decided in `src/lib/links.ts`, from `entry` and `exit` of each type.
+- **Ways out**: a type with several declares them with `exits()`. A link keeps the one it leaves by in `output`; removing a branch removes its links (`withoutLostExits`).
+- **Comparisons**: only through `rules.rs`. What cannot be decided (a text compared as a number) is an error, never false.
+- **Results in settings**: `step.setting()` fills them. A step that did not run gives an empty result; a name that does not exist is an error.
+- **Turns at the same time**: each has its own `lane`, so that results and logs are not mixed (`Run.lanes`).
 - **Data in scripts**: never paste a value into a command. `shell::prepare` turns `{output.x}` into an environment variable; anything new a script can refer to goes through `step::references`.
 - **Secrets**: `secrets.rs` only. Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
 - **Projects**: a command that takes a path starts with `projects::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
@@ -114,9 +119,11 @@ To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, the
 - **shell** — Execute a shell command
 - **git** — Git operations
 - **parallel** — Run children simultaneously
-- **loop** — Iterate over items, running children per item (supports `$LOOP_ITEM`, `$LOOP_INDEX`, `$LOOP_COUNT`)
-- **approval-gate** — Pause for manual approval
-- **sub-pipeline** — Reference another pipeline
+- **condition** — Take the first branch whose rules are true, or `else` (`config.branches`)
+- **merge** — Go on after branches, with the list of their results or the first one (`config.gather`)
+- **loop** — Run children for each item, `config.at_once` at a time, or while `config.while` is true (supports `$LOOP_ITEM`, `$LOOP_INDEX`, `$LOOP_COUNT`)
+- **approval-gate** — Pause for manual approval; the comment is its result, even after a rejection
+- **sub-pipeline** — Run another pipeline: `config.inputs` gives its variables, its `returns` gives `{output.step}` and `{output.step.name}`
 - **comment** — Annotation node (no execution)
 - **wait** — Wait for a given time (`config.seconds`)
 
@@ -124,7 +131,7 @@ To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, the
 
 - **From pipeline to drawing**: `src/lib/canvasGraph.ts`, without React. A step or a link that did not change keeps the same object: keep it so, or everything is drawn again. `npm run bench:canvas` must stay under 50 ms per state change at 500 steps.
 - **State of a run**: never in the nodes. Each step and link reads its own with `useNodeResult(id)`. Progress events go through `receiveDelta()` and `receiveLogs()`, applied once per image, and always before any other event of the run.
-- **Size of a step**: fixed (`NODE_W`, `NODE_H`, `NOTE_H` in `autoLayout.ts`), and its handles are declared in `canvasGraph.ts`, so nothing is measured and steps out of view are not drawn. Under the zoom `FAR`, only the icon and the name are.
+- **Size of a step**: known in advance (`heightOf()` in `autoLayout.ts`: one row more per way out), and its handles are declared in `canvasGraph.ts`, so nothing is measured and steps out of view are not drawn. Under the zoom `FAR`, only the icon and the name are.
 - **Selection**: `selectedNodeIds` in `pipelineStore`; `selectedNodeId` is the only one, or null. Panels show one item.
 - **Undo**: each store action calls `remember()` once. With a key, calls in a row are undone together. Positions are part of it.
 - **Settings of a step**: applied after a pause by `useDraft`, with no button. A panel fills its fields again only when they differ from the step.

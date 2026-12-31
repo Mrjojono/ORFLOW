@@ -1,7 +1,7 @@
 //! Commands of the interface about runs. See `agentflow_core::engine`.
 
 use agentflow_core::db;
-use agentflow_core::engine::{estimate_run as estimate, Engine, Events, Request, RunEstimate, RunView};
+use agentflow_core::engine::{estimate_run as estimate, Answer, Engine, Events, Request, RunEstimate, RunView};
 use crate::settings::AppSettings;
 use agentflow_core::pipelines::Pipeline;
 use std::collections::HashMap;
@@ -78,8 +78,9 @@ pub async fn respond_to_approval(
     run_id: String,
     request_id: String,
     approved: bool,
+    comment: Option<String>,
 ) -> Result<(), String> {
-    engine(&app)?.answer(&run_id, &request_id, approved).await
+    engine(&app)?.answer(&run_id, &request_id, Answer { approved, comment: comment.unwrap_or_default() }).await
 }
 
 #[tauri::command]

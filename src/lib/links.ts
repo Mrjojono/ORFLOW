@@ -11,14 +11,14 @@ function groupsOf(pipeline: Pipeline): Map<string, string> {
   return groups;
 }
 
-/** Why these two steps cannot be linked. Null if they can. */
-export function linkProblem(pipeline: Pipeline, from: string, to: string): string | null {
+/** Why these two steps cannot be linked. Null if they can. `output`: the way out of the first one. */
+export function linkProblem(pipeline: Pipeline, from: string, to: string, output?: string): string | null {
   const [source, target] = [from, to].map((id) => pipeline.nodes.find((n) => n.id === id));
   if (!source || !target) return "One of these steps no longer exists";
   if (from === to) return "A step cannot follow itself. To try it again after a failure, set its number of attempts.";
   if (!nodeType(source.type).exit) return `Nothing can follow "${source.name}"`;
   if (!nodeType(target.type).entry) return `"${target.name}" cannot follow another step`;
-  if (pipeline.edges.some((e) => e.from === from && e.to === to)) return "These steps are already linked";
+  if (pipeline.edges.some((e) => e.from === from && e.to === to && e.output === output)) return "These steps are already linked";
   const groups = groupsOf(pipeline);
   if (groups.get(to) === from) return `"${source.name}" already runs "${target.name}"`;
   if (groups.get(from) === to) return `"${target.name}" already runs "${source.name}"`;

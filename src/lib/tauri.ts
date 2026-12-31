@@ -164,8 +164,9 @@ export async function respondToApproval(
   runId: string,
   requestId: string,
   approved: boolean,
+  comment?: string,
 ): Promise<void> {
-  return invoke("respond_to_approval", { runId, requestId, approved });
+  return invoke("respond_to_approval", { runId, requestId, approved, comment });
 }
 
 /** Runs in progress or waiting, in every project. */

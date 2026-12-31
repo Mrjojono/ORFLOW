@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, memo } from "react";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import type { PipelineNode } from "../../types/pipeline";
-import { getSetting, isKnownType, nodeType, withSettings, type NodeField } from "../../lib/nodeTypes";
+import { getSetting, isKnownType, isShown, nodeType, withSettings, type NodeField } from "../../lib/nodeTypes";
 import { Check, MousePointerClick, Plus } from "lucide-react";
 import { Button } from "../ui/button";
 import { CheckField } from "../ui/checkbox";
@@ -112,8 +112,9 @@ export default memo(function NodeConfig() {
   const isNote = kind.role === "note";
   // The other groups have no time limit of their own
   const hasTimeout = kind.role === "step" || kind.repeats;
-  const main = kind.fields.filter((f) => !f.advanced);
-  const advanced = isSimple ? [] : kind.fields.filter((f) => f.advanced);
+  const fields = kind.fields.filter((f) => isShown(f, (key) => settings[key]));
+  const main = fields.filter((f) => !f.advanced);
+  const advanced = isSimple ? [] : fields.filter((f) => f.advanced);
   const target = isNote ? undefined : main.find((f) => f.input.kind === "text" || f.input.kind === "code");
   const targetText = target ? String(settings[target.key] ?? "") : "";
 
@@ -223,7 +224,7 @@ export default memo(function NodeConfig() {
               </fieldset>
             )}
             {hasTimeout && (
-              <Field label={`${kind.repeats ? "Time limit for each item" : "Timeout"}${isSimple ? "" : " (seconds)"}`}>
+              <Field label={`${kind.repeats ? "Time limit for each turn" : "Timeout"}${isSimple ? "" : " (seconds)"}`}>
                 {(id) =>
                   isSimple ? (
                     <Select
