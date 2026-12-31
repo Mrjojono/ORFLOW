@@ -7,7 +7,9 @@ import type {
   NodeType,
 } from "../types/pipeline";
 import * as api from "../lib/tauri";
-import { getCachedLayout, saveCachedLayout } from "../lib/layoutCache";
+import { getCachedLayout, moveCachedLayout, saveCachedLayout } from "../lib/layoutCache";
+import { computePipelineDiff, samePipeline } from "../lib/pipelineDiff";
+import { useUIStore } from "./uiStore";
 
 let nodeIdCounter = 0;
 const MAX_HISTORY = 30;
@@ -49,6 +51,70 @@ function nextEdgeId(): string {
   return `edge-${Date.now()}-${nodeIdCounter++}`;
 }
 
+/** Everything that belongs to the open document, including its own undo history. */
+function openDocument(pipeline: Pipeline | null, path: string | null) {
+  return {
+    currentPipeline: pipeline,
+    currentPipelinePath: path,
+    savedPipeline: pipeline ? clonePipeline(pipeline) : null,
+    dirty: false,
+    selectedNodeId: null,
+    selectedEdgeId: null,
+    undoStack: [],
+    redoStack: [],
+  };
+}
+
+/** The project a pipeline file belongs to. */
+function projectOf(path: string): string {
+  return path.slice(0, path.lastIndexOf(".claude") - 1);
+}
+
+/** Drop references to steps that no longer exist. */
+function withoutMissingChildren(p: Pipeline): Pipeline {
+  const ids = new Set(p.nodes.map((n) => n.id));
+  if (p.nodes.every((n) => (n.children ?? []).every((id) => ids.has(id)))) return p;
+  return {
+    ...p,
+    nodes: p.nodes.map((n) =>
+      n.children ? { ...n, children: n.children.filter((id) => ids.has(id)) } : n,
+    ),
+  };
+}
+
+function hasUnsavedChanges({ currentPipeline, savedPipeline, dirty }: PipelineState): boolean {
+  if (!currentPipeline || !dirty) return false;
+  return !savedPipeline || !samePipeline(currentPipeline, savedPipeline);
+}
+
+/** Saves and disk checks run one at a time, so that none sees another half done. */
+let queue: Promise<unknown> = Promise.resolve();
+function inOrder<T>(task: () => Promise<T>): Promise<T> {
+  const result = queue.then(task, task);
+  queue = result.catch(() => {});
+  return result;
+}
+
+/** Edits typed in a side panel and not applied yet (see useDraft). */
+let draft: (() => void) | null = null;
+
+export function setDraft(apply: (() => void) | null) {
+  draft = apply;
+  const { currentPipeline, dirty } = usePipelineStore.getState();
+  if (apply && currentPipeline && !dirty) usePipelineStore.setState({ dirty: true });
+}
+
+/** Apply them, so that what follows works on what the user sees. */
+export function flushDraft() {
+  const apply = draft;
+  draft = null;
+  apply?.();
+}
+
+/** Only the latest request may decide what is shown. */
+let latestOpen = 0;
+let latestList = 0;
+
 interface PipelineState {
   pipelines: PipelineInfo[];
   currentPipeline: Pipeline | null;
@@ -63,13 +129,20 @@ interface PipelineState {
   clipboardNode: PipelineNode | null;
 
   loadPipelines: (projectPath: string) => Promise<void>;
-  openPipeline: (path: string) => Promise<void>;
-  savePipeline: (projectPath: string) => Promise<void>;
-  createPipeline: (projectPath: string, name: string) => void;
-  createFromTemplate: (projectPath: string, template: Pipeline) => void;
+  /** Resolves to false if the user chose to stay on the current pipeline. */
+  openPipeline: (path: string) => Promise<boolean>;
+  /** Resolves to false if nothing was saved because the user kept another version. */
+  savePipeline: () => Promise<boolean>;
+  /** Save a new pipeline (blank, template, import…) then open it. */
+  createPipeline: (projectPath: string, pipeline: Partial<Pipeline> & { name: string }) => Promise<boolean>;
   deletePipeline: (projectPath: string, path: string) => Promise<void>;
+  /** Settle unsaved changes before closing. False means: stay here. */
+  leavePipeline: () => Promise<boolean>;
   closePipeline: () => void;
-  loadGeneratedPipeline: (projectPath: string, pipeline: Pipeline) => Promise<void>;
+  /** Forget everything about the project. */
+  reset: () => void;
+  /** React to the open file being changed by another program. */
+  syncWithDisk: () => Promise<void>;
 
   // Canvas operations
   addNode: (type: NodeType, position: { x: number; y: number }) => void;
@@ -79,7 +152,8 @@ interface PipelineState {
   updateEdge: (id: string, updates: Partial<PipelineEdge>) => void;
   removeEdge: (id: string) => void;
   updateNodePosition: (id: string, position: { x: number; y: number }) => void;
-  updateAllNodePositions: (positions: Record<string, { x: number; y: number }>) => void;
+  /** `dirty: false` for the automatic layout of a pipeline the user has just opened. */
+  updateAllNodePositions: (positions: Record<string, { x: number; y: number }>, dirty?: boolean) => void;
   selectNode: (id: string | null) => void;
   selectEdge: (id: string | null) => void;
   updatePipelineMeta: (updates: Partial<Pipeline>) => void;
@@ -90,6 +164,58 @@ interface PipelineState {
   redo: () => void;
   canUndo: () => boolean;
   canRedo: () => boolean;
+}
+
+/**
+ * Compare the open document with its file. Returns false when the user has not
+ * agreed to replace what another program wrote.
+ */
+async function reconcile(): Promise<boolean> {
+  const { setState: set, getState: get } = usePipelineStore;
+  const path = get().currentPipelinePath;
+  if (!path) return true;
+
+  let disk: Pipeline;
+  try {
+    disk = withoutMissingChildren(await api.readPipeline(path));
+  } catch {
+    if (get().currentPipelinePath === path && get().savedPipeline) {
+      set({ savedPipeline: null, dirty: true });
+      useUIStore.getState().addToast("This pipeline's file is missing or damaged. Save to write it again.", "warning");
+    }
+    return true;
+  }
+
+  const { currentPipelinePath, savedPipeline } = get();
+  if (currentPipelinePath !== path) return false;
+  if (savedPipeline && samePipeline(disk, savedPipeline)) return true;
+  flushDraft();
+  const now = get();
+  if (!now.currentPipeline) return false;
+  if (samePipeline(disk, now.currentPipeline)) {
+    set({ savedPipeline: disk });
+    return true;
+  }
+  if (!hasUnsavedChanges(now)) {
+    set(openDocument(disk, path));
+    useUIStore.getState().addToast(`"${disk.name}" was changed by another program and has been reloaded.`, "info");
+    return true;
+  }
+
+  const answer = await useUIStore.getState().ask({
+    title: "Changed by another program",
+    message: `"${now.currentPipeline.name}" was modified on disk while you were editing it. Differences between your version and the one on disk:`,
+    changes: computePipelineDiff(now.currentPipeline, disk),
+    buttons: [
+      { value: "later", label: "Decide later" },
+      { value: "reload", label: "Load the disk version", style: "danger" },
+      { value: "keep", label: "Keep mine", style: "primary" },
+    ],
+  });
+  if (get().currentPipelinePath !== path) return false;
+  if (answer === "reload") set(openDocument(disk, path));
+  if (answer === "keep") set({ savedPipeline: disk, dirty: true });
+  return answer === "reload" || answer === "keep";
 }
 
 export const usePipelineStore = create<PipelineState>((set, get) => ({
@@ -106,145 +232,119 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   clipboardNode: null,
 
   loadPipelines: async (projectPath: string) => {
-    try {
-      const pipelines = await api.listPipelines(projectPath);
-      set({ pipelines });
-    } catch {
-      set({ pipelines: [] });
-    }
+    const request = ++latestList;
+    const pipelines = await api.listPipelines(projectPath).catch(() => []);
+    if (request === latestList) set({ pipelines });
   },
 
   openPipeline: async (path: string) => {
+    if (path === get().currentPipelinePath) return true;
+    if (!(await get().leavePipeline())) return false;
+    const request = ++latestOpen;
     set({ loading: true });
     try {
       const pipeline = await api.readPipeline(path);
-      set({
-        currentPipeline: pipeline,
-        currentPipelinePath: path,
-        savedPipeline: clonePipeline(pipeline),
-        dirty: false,
-        loading: false,
-        selectedNodeId: null,
-        selectedEdgeId: null,
+      if (request !== latestOpen) return false;
+      const cleaned = withoutMissingChildren(pipeline);
+      set(openDocument(cleaned, path));
+      if (cleaned !== pipeline) {
+        useUIStore.getState().addToast("References to deleted steps were removed from this pipeline.", "warning");
+      }
+      return true;
+    } finally {
+      if (request === latestOpen) set({ loading: false });
+    }
+  },
+
+  savePipeline: () =>
+    inOrder(async () => {
+      flushDraft();
+      if (!(await reconcile())) return false;
+      const { currentPipeline: sent, currentPipelinePath: path } = get();
+      if (!sent || !path) return true;
+      const project = projectOf(path);
+      const saved = await api.savePipeline(project, sent, path);
+      moveCachedLayout(path, saved.path);
+      set((s) => {
+        // Another document was opened meanwhile: this one is safely on disk, leave it there.
+        if (s.currentPipelinePath !== path || !s.currentPipeline) return {};
+        return {
+          currentPipeline: { ...s.currentPipeline, id: saved.pipeline.id },
+          currentPipelinePath: saved.path,
+          savedPipeline: saved.pipeline,
+          dirty: s.currentPipeline !== sent, // edited while saving
+        };
       });
-    } catch (e) {
-      set({ loading: false });
-      throw e;
-    }
+      void get().loadPipelines(project);
+      return true;
+    }),
+
+  createPipeline: async (projectPath, pipeline) => {
+    // Saved before leaving the current one: whatever the user answers, nothing is lost.
+    const saved = await api.savePipeline(
+      projectPath,
+      withoutMissingChildren({
+        description: "",
+        version: "1.0.0",
+        variables: {},
+        nodes: [],
+        edges: [],
+        ...pipeline,
+      }),
+      null,
+    );
+    void get().loadPipelines(projectPath);
+    return get().openPipeline(saved.path);
   },
 
-  savePipeline: async (projectPath: string) => {
-    const { currentPipeline, currentPipelinePath } = get();
-    if (!currentPipeline) return;
-    try {
-      // Detect name change: if the pipeline was previously saved, check if the name differs
-      if (currentPipelinePath) {
-        const filename = currentPipelinePath.split("/").pop() ?? currentPipelinePath.split("\\").pop() ?? "";
-        const oldSafeName = filename.replace(".pipeline.json", "");
-        const newSafeName = currentPipeline.name.replace(/[^a-zA-Z0-9\-_]/g, "-");
-        if (oldSafeName && oldSafeName !== newSafeName) {
-          // Name changed — use rename to clean up old agent markdown
-          const path = await api.renamePipeline(projectPath, currentPipelinePath, currentPipeline.name);
-          set({ currentPipelinePath: path, dirty: false, savedPipeline: clonePipeline(currentPipeline) });
-          // File watcher will refresh the pipeline list
-          return;
-        }
-      }
-      const path = await api.writePipeline(projectPath, currentPipeline);
-      set({ currentPipelinePath: path, dirty: false, savedPipeline: clonePipeline(currentPipeline) });
-      // File watcher will refresh the pipeline list
-    } catch (e) {
-      throw e;
-    }
-  },
+  deletePipeline: (projectPath: string, path: string) =>
+    inOrder(async () => {
+      await api.deletePipeline(projectPath, path);
+      if (get().currentPipelinePath === path) get().closePipeline();
+      void get().loadPipelines(projectPath);
+    }),
 
-  createPipeline: (projectPath: string, name: string) => {
-    const pipeline: Pipeline = {
-      name,
-      description: "",
-      version: "1.0.0",
-      variables: {},
-      nodes: [],
-      edges: [],
-    };
-    set({
-      currentPipeline: pipeline,
-      currentPipelinePath: null,
-      dirty: true,
-      selectedNodeId: null,
+  leavePipeline: async () => {
+    flushDraft();
+    const name = get().currentPipeline?.name;
+    if (!hasUnsavedChanges(get())) return true;
+    const answer = await useUIStore.getState().ask({
+      title: "Unsaved changes",
+      message: `Save the changes made to "${name}"?`,
+      buttons: [
+        { value: "cancel", label: "Cancel" },
+        { value: "discard", label: "Don't save", style: "danger" },
+        { value: "save", label: "Save", style: "primary" },
+      ],
     });
-    // Auto-save to create the file
-    void (async () => {
-      try {
-        const path = await api.writePipeline(projectPath, pipeline);
-        set({ currentPipelinePath: path, dirty: false });
-        const store = usePipelineStore.getState();
-        store.loadPipelines(projectPath);
-      } catch {
-        // ignore
-      }
-    })();
-  },
-
-  deletePipeline: async (projectPath: string, path: string) => {
-    await api.deletePipeline(projectPath, path);
-    const { currentPipelinePath } = get();
-    if (currentPipelinePath === path) {
-      set({ currentPipeline: null, currentPipelinePath: null, dirty: false });
+    if (answer === "discard") return true;
+    if (answer !== "save") return false;
+    try {
+      return await get().savePipeline();
+    } catch (e) {
+      useUIStore.getState().addToast(`Save failed: ${e}`);
+      return false;
     }
-    get().loadPipelines(projectPath);
   },
 
   closePipeline: () => {
-    set({
-      currentPipeline: null,
-      currentPipelinePath: null,
-      dirty: false,
-      selectedNodeId: null,
-      selectedEdgeId: null,
-    });
+    draft = null;
+    latestOpen++;
+    set({ ...openDocument(null, null), loading: false });
   },
 
-  createFromTemplate: (projectPath: string, template: Pipeline) => {
-    const pipeline = clonePipeline(template);
-    set({
-      currentPipeline: pipeline,
-      currentPipelinePath: null,
-      dirty: true,
-      selectedNodeId: null,
-    });
-    void (async () => {
-      try {
-        const path = await api.writePipeline(projectPath, pipeline);
-        set({ currentPipelinePath: path, dirty: false, savedPipeline: clonePipeline(pipeline) });
-        const store = usePipelineStore.getState();
-        store.loadPipelines(projectPath);
-      } catch {
-        // ignore
-      }
-    })();
+  reset: () => {
+    latestList++;
+    get().closePipeline();
+    set({ pipelines: [] });
   },
 
-  loadGeneratedPipeline: async (projectPath: string, pipeline: Pipeline) => {
-    try {
-      const path = await api.writePipeline(projectPath, pipeline);
-      set({
-        currentPipeline: pipeline,
-        currentPipelinePath: path,
-        dirty: false,
-        selectedNodeId: null,
-        selectedEdgeId: null,
-        undoStack: [],
-        redoStack: [],
-      });
-      const store = usePipelineStore.getState();
-      store.loadPipelines(projectPath);
-    } catch (e) {
-      throw e;
-    }
+  syncWithDisk: async () => {
+    await inOrder(reconcile);
   },
 
   addNode: (type: NodeType, position: { x: number; y: number }) => {
+    flushDraft();
     const { currentPipeline, undoStack } = get();
     if (!currentPipeline) return;
 
@@ -300,6 +400,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   removeNode: (id: string) => {
+    flushDraft();
     const { currentPipeline, undoStack } = get();
     if (!currentPipeline) return;
 
@@ -308,7 +409,11 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       redoStack: [],
       currentPipeline: {
         ...currentPipeline,
-        nodes: currentPipeline.nodes.filter((n) => n.id !== id),
+        nodes: currentPipeline.nodes
+          .filter((n) => n.id !== id)
+          .map((n) =>
+            n.children?.includes(id) ? { ...n, children: n.children.filter((c) => c !== id) } : n,
+          ),
         edges: currentPipeline.edges.filter(
           (e) => e.from !== id && e.to !== id,
         ),
@@ -379,6 +484,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   updateNodePosition: (id: string, position: { x: number; y: number }) => {
+    flushDraft();
     const { currentPipeline } = get();
     if (!currentPipeline) return;
     // Position changes don't push to undo — they are a layout/view concern
@@ -394,7 +500,8 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
     });
   },
 
-  updateAllNodePositions: (positions: Record<string, { x: number; y: number }>) => {
+  updateAllNodePositions: (positions: Record<string, { x: number; y: number }>, dirty = true) => {
+    flushDraft();
     const { currentPipeline } = get();
     if (!currentPipeline) return;
     // Position changes don't push to undo — auto-layout and drag are view concerns.
@@ -405,15 +512,17 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
           positions[n.id] ? { ...n, position: positions[n.id] } : n,
         ),
       },
-      dirty: true,
+      dirty: get().dirty || dirty,
     });
   },
 
   selectNode: (id: string | null) => {
+    flushDraft();
     set({ selectedNodeId: id, selectedEdgeId: null });
   },
 
   selectEdge: (id: string | null) => {
+    flushDraft();
     set({ selectedEdgeId: id, selectedNodeId: null });
   },
 
@@ -430,6 +539,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   copyNode: () => {
+    flushDraft();
     const { currentPipeline, selectedNodeId } = get();
     if (!currentPipeline || !selectedNodeId) return;
     const node = currentPipeline.nodes.find((n) => n.id === selectedNodeId);
@@ -439,6 +549,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   pasteNode: () => {
+    flushDraft();
     const { currentPipeline, clipboardNode, undoStack } = get();
     if (!currentPipeline || !clipboardNode) return;
 
@@ -455,16 +566,18 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
     set({
       undoStack: [...undoStack, clonePipeline(currentPipeline)].slice(-MAX_HISTORY),
       redoStack: [],
-      currentPipeline: {
+      // The copied group may come from another pipeline, without its children.
+      currentPipeline: withoutMissingChildren({
         ...currentPipeline,
         nodes: [...currentPipeline.nodes, newNode],
-      },
+      }),
       dirty: true,
       selectedNodeId: newNode.id,
     });
   },
 
   pushUndoSnapshot: () => {
+    flushDraft();
     const { currentPipeline, undoStack } = get();
     if (!currentPipeline) return;
     set({
@@ -474,6 +587,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   undo: () => {
+    flushDraft();
     const { currentPipeline, currentPipelinePath, undoStack, redoStack } = get();
     if (undoStack.length === 0 || !currentPipeline) return;
     const prev = undoStack[undoStack.length - 1];
@@ -493,7 +607,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       saveCachedLayout(currentPipelinePath, merged);
     }
     set({
-      currentPipeline: prev,
+      currentPipeline: { ...prev, id: currentPipeline.id },
       undoStack: undoStack.slice(0, -1),
       redoStack: [...redoStack, clonePipeline(currentPipeline)],
       dirty: true,
@@ -501,6 +615,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   redo: () => {
+    flushDraft();
     const { currentPipeline, currentPipelinePath, undoStack, redoStack } = get();
     if (redoStack.length === 0 || !currentPipeline) return;
     const next = redoStack[redoStack.length - 1];
@@ -517,7 +632,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       saveCachedLayout(currentPipelinePath, merged);
     }
     set({
-      currentPipeline: next,
+      currentPipeline: { ...next, id: currentPipeline.id },
       redoStack: redoStack.slice(0, -1),
       undoStack: [...undoStack, clonePipeline(currentPipeline)],
       dirty: true,

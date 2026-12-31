@@ -826,3 +826,17 @@ describe("edge cases", () => {
     expect(errorsBySeverity(errors, "warning")).toHaveLength(0);
   });
 });
+
+describe("group children", () => {
+  it("reports children that no longer exist", () => {
+    const node = { name: "x", instructions: "x", inputs: [], outputs: [], position: { x: 0, y: 0 } };
+    const errors = validatePipeline({
+      name: "p", description: "", version: "1", variables: {}, edges: [],
+      nodes: [
+        { ...node, id: "g", type: "parallel", children: ["a", "ghost"] },
+        { ...node, id: "a", type: "shell" },
+      ],
+    });
+    expect(errors.filter((e) => e.message.includes("deleted step"))).toHaveLength(1);
+  });
+});

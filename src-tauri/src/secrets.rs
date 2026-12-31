@@ -36,7 +36,7 @@ fn write_index(project_path: &str, index: &SecretsIndex) -> Result<(), String> {
     }
     let json = serde_json::to_string_pretty(index)
         .map_err(|e| format!("Failed to serialize secrets index: {}", e))?;
-    fs::write(&path, json).map_err(|e| format!("Failed to write secrets index: {}", e))
+    crate::files::write_atomic(&path, json).map_err(|e| format!("Failed to write secrets index: {}", e))
 }
 
 #[tauri::command]

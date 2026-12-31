@@ -51,7 +51,7 @@ pub fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), String
     let path = settings_path(&app);
     let json = serde_json::to_string_pretty(&settings)
         .map_err(|e| format!("Failed to serialize settings: {}", e))?;
-    fs::write(&path, json).map_err(|e| format!("Failed to save settings: {}", e))
+    crate::files::write_atomic(&path, json).map_err(|e| format!("Failed to save settings: {}", e))
 }
 
 /// Verify a candidate path is an executable file.

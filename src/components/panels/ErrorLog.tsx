@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, memo } from "react";
 import { useErrorLogStore } from "../../stores/errorLogStore";
+import { useUIStore } from "../../stores/uiStore";
 import { buildGitHubIssueUrl, formatErrorsForExport } from "../../lib/errorReporter";
 
 function formatSize(bytes: number): string {
@@ -61,10 +62,16 @@ export default memo(function ErrorLog() {
     window.open(url, "_blank");
   };
 
-  const handleClear = () => {
-    if (confirm("Clear all error logs?")) {
-      clearLog();
-    }
+  const handleClear = async () => {
+    const answer = await useUIStore.getState().ask({
+      title: "Clear error logs",
+      message: "Clear all error logs? This cannot be undone.",
+      buttons: [
+        { value: "cancel", label: "Cancel" },
+        { value: "clear", label: "Clear", style: "danger" },
+      ],
+    });
+    if (answer === "clear") clearLog();
   };
 
   const levelBadge = (level: string) => {

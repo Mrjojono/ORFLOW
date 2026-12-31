@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { usePipelineStore } from "../stores/pipelineStore";
+import { flushDraft, usePipelineStore } from "../stores/pipelineStore";
 import { useRunStore } from "../stores/runStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useProjectStore } from "../stores/projectStore";
@@ -7,7 +7,6 @@ import { useUIStore } from "../stores/uiStore";
 
 export function useKeyboardShortcuts() {
   const currentProject = useProjectStore((s) => s.currentProject);
-  const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const savePipeline = usePipelineStore((s) => s.savePipeline);
   const selectedNodeId = usePipelineStore((s) => s.selectedNodeId);
   const removeNode = usePipelineStore((s) => s.removeNode);
@@ -38,6 +37,8 @@ export function useKeyboardShortcuts() {
       // Ctrl+R — run pipeline
       if (isMod && e.key === "r") {
         e.preventDefault();
+        flushDraft();
+        const { currentPipeline } = usePipelineStore.getState();
         if (!currentPipeline || !currentProject) return;
         if (running) {
           cancelRun();
@@ -114,6 +115,8 @@ export function useKeyboardShortcuts() {
       // Ctrl+E — export pipeline
       if (isMod && e.key === "e") {
         e.preventDefault();
+        flushDraft();
+        const { currentPipeline } = usePipelineStore.getState();
         if (currentPipeline) {
           const json = JSON.stringify(currentPipeline, null, 2);
           const blob = new Blob([json], { type: "application/json" });
@@ -131,7 +134,6 @@ export function useKeyboardShortcuts() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
-    currentPipeline,
     currentProject,
     running,
     selectedNodeId,

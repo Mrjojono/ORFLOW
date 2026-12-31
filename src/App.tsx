@@ -6,6 +6,7 @@ import { useRunStore } from "./stores/runStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { startWatching, stopWatching } from "./lib/tauri";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { RunState, RunStateDelta, NodeLogEvent, NodeLogBatchEvent, ApprovalRequest } from "./types/run";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import WelcomeScreen from "./components/WelcomeScreen";
@@ -45,16 +46,15 @@ export default function App() {
     loadHistory();
   }, [loadRecentProjects, detectFromCwd, loadSettings, loadHistory]);
 
-  // Warn before closing with unsaved changes
+  // Settle unsaved changes before the window closes
   useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      const dirty = usePipelineStore.getState().dirty;
-      if (dirty) {
-        e.preventDefault();
-      }
+    const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
+      const leave = await usePipelineStore.getState().leavePipeline().catch(() => true);
+      if (!leave) event.preventDefault();
+    });
+    return () => {
+      unlisten.then((fn) => fn());
     };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, []);
 
   // Listen for executor events
@@ -110,7 +110,10 @@ export default function App() {
     // Listen for file changes and refresh (debounced to prevent rapid-fire)
     const unlisten = listen("file-changed", () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
-      debounceRef.current = setTimeout(refreshData, 500);
+      debounceRef.current = setTimeout(() => {
+        refreshData();
+        void usePipelineStore.getState().syncWithDisk();
+      }, 500);
     });
 
     return () => {

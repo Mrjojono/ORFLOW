@@ -915,16 +915,8 @@ async fn execute_node(
             "ai-task" => {
                 // Self-reference guard: prevent a pipeline from invoking its own auto-generated agent
                 if let Some(ref agent_name) = node.agent {
-                    let pipeline_safe_name: String = pipeline_name
-                        .chars()
-                        .map(|c| {
-                            if c.is_alphanumeric() || c == '-' || c == '_' {
-                                c
-                            } else {
-                                '-'
-                            }
-                        })
-                        .collect();
+                    let pipeline_safe_name =
+                        crate::pipeline_engine::safe_name_of(project_path, pipeline_name);
                     let prefixed = format!("_pipeline--{}", pipeline_safe_name);
                     if agent_name == &prefixed || agent_name == &pipeline_safe_name {
                         let msg = format!(
@@ -3353,6 +3345,7 @@ mod tests {
     #[test]
     fn hash_pipeline_deterministic() {
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3371,6 +3364,7 @@ mod tests {
     #[test]
     fn hash_pipeline_changes_with_instructions() {
         let mut p1 = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3419,6 +3413,7 @@ mod tests {
     #[test]
     fn exec_order_linear_chain() {
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3440,6 +3435,7 @@ mod tests {
     #[test]
     fn exec_order_parallel_roots() {
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3460,6 +3456,7 @@ mod tests {
     fn exec_order_diamond() {
         // a -> b, a -> c, b -> d, c -> d
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3491,6 +3488,7 @@ mod tests {
     #[test]
     fn exec_order_empty_pipeline() {
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3513,6 +3511,7 @@ mod tests {
         // Pipeline: a -> b -> c -> a (back edge on failure)
         // Without back-edge handling, Kahn's algorithm would drop b and c.
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3544,6 +3543,7 @@ mod tests {
         // a -> b -> c -> d, d -> b (back edge on failure)
         // Should produce: [a], [b], [c], [d] with d->b as back edge
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3574,6 +3574,7 @@ mod tests {
     #[test]
     fn find_back_edges_no_cycle() {
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3590,6 +3591,7 @@ mod tests {
     #[test]
     fn find_back_edges_self_loop() {
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3639,6 +3641,7 @@ mod tests {
         node.node_type = "sub-pipeline".into();
         node.pipeline_ref = Some("other-pipeline".into());
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3657,6 +3660,7 @@ mod tests {
         let mut node = make_node("a", "Sub");
         node.node_type = "sub-pipeline".into();
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3709,6 +3713,7 @@ mod tests {
         loop_node.node_type = "loop".into();
         loop_node.children = Some(vec!["c1".into(), "c2".into()]);
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3743,6 +3748,7 @@ mod tests {
         loop_node.node_type = "loop".into();
         // No children set
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),
@@ -3767,6 +3773,7 @@ mod tests {
         loop_node.node_type = "loop".into();
         loop_node.children = Some(vec!["c1".into()]);
         let p = Pipeline {
+            id: None,
             name: "test".into(),
             description: "".into(),
             version: "1.0".into(),

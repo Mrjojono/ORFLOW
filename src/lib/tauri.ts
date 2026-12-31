@@ -68,11 +68,13 @@ export async function readPipeline(path: string): Promise<Pipeline> {
   return invoke("read_pipeline", { path });
 }
 
-export async function writePipeline(
+/** Save a pipeline to the file it came from, or as a new one when `path` is null. */
+export async function savePipeline(
   projectPath: string,
   pipeline: Pipeline,
-): Promise<string> {
-  return invoke("write_pipeline", { projectPath, pipeline });
+  path: string | null,
+): Promise<{ path: string; pipeline: Pipeline }> {
+  return invoke("save_pipeline", { projectPath, pipeline, path });
 }
 
 export async function deletePipeline(
@@ -80,14 +82,6 @@ export async function deletePipeline(
   path: string,
 ): Promise<void> {
   return invoke("delete_pipeline", { projectPath, path });
-}
-
-export async function renamePipeline(
-  projectPath: string,
-  oldPath: string,
-  newName: string,
-): Promise<string> {
-  return invoke("rename_pipeline", { projectPath, oldPath, newName });
 }
 
 export async function generatePipeline(

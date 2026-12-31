@@ -124,7 +124,7 @@ pub fn read_agent(path: String) -> Result<AgentContent, String> {
 
 #[tauri::command]
 pub fn write_agent(path: String, content: String) -> Result<(), String> {
-    fs::write(&path, &content).map_err(|e| format!("Failed to write agent: {}", e))
+    crate::files::write_atomic(Path::new(&path), &content).map_err(|e| format!("Failed to write agent: {}", e))
 }
 
 #[tauri::command]
@@ -158,7 +158,7 @@ pub fn create_agent(project_path: String, name: String, content: String) -> Resu
         return Err(format!("Agent '{}' already exists", safe_name));
     }
 
-    fs::write(&file_path, &content).map_err(|e| format!("Failed to create agent file: {}", e))?;
+    crate::files::write_atomic(&file_path, &content).map_err(|e| format!("Failed to create agent file: {}", e))?;
 
     Ok(file_path.to_string_lossy().to_string())
 }

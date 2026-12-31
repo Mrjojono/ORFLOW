@@ -5,6 +5,7 @@ mod agent_manager;
 mod db;
 mod error_log;
 pub mod executor;
+mod files;
 mod git_watcher;
 pub mod pipeline_engine;
 mod project_manager;
@@ -35,9 +36,8 @@ pub fn run() {
             // Pipeline CRUD
             pipeline_engine::list_pipelines,
             pipeline_engine::read_pipeline,
-            pipeline_engine::write_pipeline,
+            pipeline_engine::save_pipeline,
             pipeline_engine::delete_pipeline,
-            pipeline_engine::rename_pipeline,
             pipeline_engine::generate_pipeline,
             // Executor
             executor::start_run,

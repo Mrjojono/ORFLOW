@@ -1,5 +1,35 @@
 import type { Pipeline } from "../types/pipeline";
 
+/** Comparable form of a value: sorted keys, and no field that is empty or unset. */
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_key, v) => {
+    if (v === null || v === "" || v === false) return undefined;
+    if (Array.isArray(v)) return v.length ? v : undefined;
+    if (typeof v !== "object") return v;
+    return Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)));
+  }) ?? "";
+}
+
+/** Same value, an unset field being the same as an empty one? */
+export function sameContent(a: unknown, b: unknown): boolean {
+  return stable(a) === stable(b);
+}
+
+/** Same content? Node positions are ignored: the layout cache already keeps them. */
+export function samePipeline(a: Pipeline, b: Pipeline): boolean {
+  const content = (p: Pipeline) =>
+    stable({ ...p, id: null, nodes: p.nodes.map((n) => ({ ...n, position: null })) });
+  return content(a) === content(b);
+}
+
+/** Fields that differ, leaving out those already described or not worth describing. */
+function otherChanges(a: object, b: object, skip: string[]): string[] {
+  const [x, y] = [a, b] as Record<string, unknown>[];
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])]
+    .filter((k) => !skip.includes(k) && stable(x[k]) !== stable(y[k]))
+    .map((k) => `${k.replace(/_/g, " ")} updated`);
+}
+
 export interface DiffEntry {
   type: "added" | "removed" | "changed";
   category: "node" | "edge" | "variable" | "meta";
@@ -20,6 +50,9 @@ export function computePipelineDiff(saved: Pipeline, current: Pipeline): DiffEnt
   if (saved.version !== current.version) {
     entries.push({ type: "changed", category: "meta", description: `Version: "${saved.version}" → "${current.version}"` });
   }
+  for (const change of otherChanges(saved, current, ["id", "name", "description", "version", "nodes", "edges", "variables"])) {
+    entries.push({ type: "changed", category: "meta", description: change });
+  }
 
   // Node changes
   const savedNodeMap = new Map(saved.nodes.map((n) => [n.id, n]));
@@ -35,6 +68,7 @@ export function computePipelineDiff(saved: Pipeline, current: Pipeline): DiffEnt
       if (savedNode.type !== node.type) changes.push(`type: ${savedNode.type} → ${node.type}`);
       if (savedNode.instructions !== node.instructions) changes.push("instructions updated");
       if (savedNode.agent !== node.agent) changes.push(`agent: ${savedNode.agent || "none"} → ${node.agent || "none"}`);
+      changes.push(...otherChanges(savedNode, node, ["name", "type", "instructions", "agent", "position"]));
       if (changes.length > 0) {
         entries.push({ type: "changed", category: "node", id, description: `Node "${node.name}": ${changes.join(", ")}` });
       }
