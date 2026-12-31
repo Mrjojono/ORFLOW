@@ -112,7 +112,6 @@ impl Scope {
 struct Context {
     variables: HashMap<String, String>,
     outputs: HashMap<String, String>,
-    sessions: HashMap<String, Session>,
     default_model: Option<String>,
     key_prefix: String,
     /// Loop being executed, and its current iteration.
@@ -239,35 +238,57 @@ fn status_of(scope: &Scope, link: &Link, results: &HashMap<String, NodeResult>) 
     }
 }
 
-/// Run `members` in the order of their links. `in_sequence`: one at a time, stopping at
-/// the first failure that no link takes care of.
+/// Run `members`, each as soon as what it needs is over. `in_sequence`: one at a time, in
+/// order, stopping at the first failure that no link takes care of.
 async fn run_graph(
     run: &Arc<Run>,
     scope: &Arc<Scope>,
     members: &[String],
-    mut context: Context,
+    context: Context,
     in_sequence: bool,
 ) -> Done {
-    let plan = graph::plan(&scope.pipeline, members, &scope.parents);
-    let levels: Vec<Vec<String>> = if in_sequence {
-        plan.levels.iter().flatten().map(|id| vec![id.clone()]).collect()
-    } else {
-        plan.levels.clone()
-    };
-    let mut pending: HashSet<String> = levels.iter().flatten().cloned().collect();
+    let mut plan = graph::plan(&scope.pipeline, members, &scope.parents);
+    if !in_sequence {
+        plan.wait_for_mentions(&scope.pipeline, &scope.parents);
+    }
+    // What a step needs always comes before it here.
+    let order: Vec<String> = plan.levels.iter().flatten().cloned().collect();
+    let mut pending: HashSet<String> = order.iter().cloned().collect();
+    let mut running: HashMap<tokio::task::Id, String> = HashMap::new();
+    let mut tasks = JoinSet::new();
     let mut skipped: HashMap<String, Skipped> = HashMap::new();
     let mut fresh: HashSet<String> = HashSet::new();
+    let mut sessions: HashMap<String, Session> = HashMap::new();
+    // What each step gave, in the order in which they ended.
+    let mut given: Vec<(String, HashMap<String, String>)> = Vec::new();
+    // Links that went back: their targets start again once nothing after them is running.
+    let mut again: HashSet<String> = HashSet::new();
+    let mut held: HashSet<String> = HashSet::new();
     let mut retries: HashMap<String, u32> = HashMap::new();
+    let mut stopped = false;
     let mut done = Done::default();
 
-    let mut at = 0;
-    while at < levels.len() && !run.is_cancelled() {
-        let mut tasks = JoinSet::new();
-        let mut names = HashMap::new();
-        for id in &levels[at] {
-            if !pending.remove(id) {
+    loop {
+        if !again.is_empty() && !running.values().any(|id| held.contains(id)) {
+            for id in held.drain() {
+                // Children of a group go with it.
+                done.results.retain(|step, _| !is_inside(scope, step, &id));
+                skipped.remove(&id);
+                fresh.insert(id.clone());
+                pending.insert(id);
+            }
+            again.clear();
+        }
+
+        for id in &order {
+            if stopped || run.is_cancelled() || (in_sequence && !running.is_empty()) {
+                break;
+            }
+            let is_over = |id: &str| !pending.contains(id) && !held.contains(id) && !running.values().any(|r| r == id);
+            if !pending.contains(id) || held.contains(id) || !plan.needs(id).iter().all(|n| is_over(n)) {
                 continue;
             }
+            pending.remove(id);
             let Some(node) = scope.nodes.get(id).cloned() else { continue };
             if let Err(why) = check_links(&plan, scope, id, &done.results, &skipped) {
                 let result = NodeResult::new(&node, NodeStatus::Skipped, "Skipped");
@@ -276,81 +297,75 @@ async fn run_graph(
                 skipped.insert(id.clone(), why);
                 continue;
             }
-            let incoming = || plan.links.iter().filter(|l| !l.back && l.target == *id);
             let mut context = context.clone();
-            context.reuse &= if in_sequence { fresh.is_empty() } else { !incoming().any(|l| fresh.contains(&l.source)) };
-            let session = single_session(incoming().filter_map(|l| context.sessions.get(&l.source)));
+            let sees = plan.sees(id);
+            for (_, outputs) in given.iter().filter(|(from, _)| in_sequence || sees.contains(from)) {
+                context.outputs.extend(outputs.clone());
+            }
+            context.reuse &= if in_sequence {
+                fresh.is_empty()
+            } else {
+                !fresh.contains(id) && !plan.needs(id).iter().any(|source| fresh.contains(source))
+            };
+            let incoming = plan.links.iter().filter(|l| !l.back && l.target == *id);
+            let session = single_session(incoming.filter_map(|l| sessions.get(&l.source)));
             let task = tasks.spawn(run_node(run.clone(), scope.clone(), node, context, session));
-            names.insert(task.id(), id.clone());
+            running.insert(task.id(), id.clone());
         }
 
-        let mut ended = Vec::new();
-        while let Some(joined) = tasks.join_next_with_id().await {
-            let (task, step) = match joined {
-                Ok((task, step)) => (task, Ok(step)),
-                Err(e) => (e.id(), Err(e)),
-            };
-            let Some(id) = names.remove(&task) else { continue };
-            let step = match step {
-                Ok(step) => step,
-                Err(e) => run.crashed(scope, &context, &id, e).await,
-            };
-            if step.fresh {
-                fresh.insert(id.clone());
-            }
-            if let Some(session) = step.session {
-                context.sessions.insert(id.clone(), session);
-            }
-            context.outputs.extend(step.outputs.clone());
-            done.outputs.extend(step.outputs);
-            done.results.extend(step.results);
-            done.cost += step.cost;
-            ended.push(id);
+        let Some(joined) = tasks.join_next_with_id().await else {
+            break; // nothing is running, and nothing more can start
+        };
+        let (task, step) = match joined {
+            Ok((task, step)) => (task, Ok(step)),
+            Err(e) => (e.id(), Err(e)),
+        };
+        let Some(id) = running.remove(&task) else { continue };
+        let step = match step {
+            Ok(step) => step,
+            Err(e) => run.crashed(scope, &context, &id, e).await,
+        };
+        if step.fresh {
+            fresh.insert(id.clone());
+        }
+        match step.session {
+            Some(session) => drop(sessions.insert(id.clone(), session)),
+            None => drop(sessions.remove(&id)),
+        }
+        done.outputs.extend(step.outputs.clone());
+        if !step.outputs.is_empty() {
+            given.retain(|(from, _)| *from != id);
+            given.push((id.clone(), step.outputs));
+        }
+        done.results.extend(step.results);
+        done.cost += step.cost;
+        if run.is_cancelled() {
+            continue; // only wait for the others to stop
         }
 
         // Links that go back: run their target again, with everything that follows it.
-        let mut targets: HashSet<&str> = HashSet::new();
-        for link in plan.links.iter().filter(|l| l.back && ended.contains(&l.source)) {
+        let mut asked = false;
+        for link in plan.links.iter().filter(|l| l.back && l.source == id) {
             let status = status_of(scope, link, &done.results);
-            if status.is_some_and(|s| graph::should_execute_edge(&link.condition, &s)) {
-                targets.insert(&link.target);
+            if !status.is_some_and(|s| graph::should_execute_edge(&link.condition, &s)) || again.contains(&link.target) {
+                continue;
             }
-        }
-        targets.retain(|target| {
-            let shown = format!("{}{}", scope.prefix, target);
-            let count = retries.entry(target.to_string()).or_default();
-            let allowed = *count < MAX_RETRIES_BY_LINK;
-            if allowed {
-                *count += 1;
-                run.log(&shown, format!("Running again ({}/{})", count, MAX_RETRIES_BY_LINK));
-            } else {
+            let shown = format!("{}{}", scope.prefix, link.target);
+            let count = retries.entry(link.target.clone()).or_default();
+            if *count == MAX_RETRIES_BY_LINK {
                 run.log(&shown, format!("Already run again {} times: not once more", MAX_RETRIES_BY_LINK));
+                continue;
             }
-            allowed
-        });
-        if let Some(first) = levels.iter().position(|l| l.iter().any(|id| targets.contains(id.as_str()))) {
-            for id in plan.reachable(targets.iter().copied()) {
-                // Children of a group go with it.
-                done.results.retain(|step, _| !is_inside(scope, step, &id));
-                skipped.remove(&id);
-                fresh.insert(id.clone());
-                pending.insert(id);
-            }
-            context.reuse = false;
-            at = first;
-            continue;
+            *count += 1;
+            run.log(&shown, format!("Running again ({}/{})", count, MAX_RETRIES_BY_LINK));
+            held.extend(plan.reachable([link.target.as_str()]));
+            again.insert(link.target.clone());
+            asked = true;
         }
-
-        let unhandled = |id: &String| {
-            done.results.get(id).is_some_and(|r| r.status == NodeStatus::Failed)
-                && !plan.links.iter().any(|l| {
-                    l.from == *id && matches!(l.condition.as_deref(), Some("failure" | "always"))
-                })
-        };
-        if in_sequence && ended.iter().any(unhandled) {
-            break;
-        }
-        at += 1;
+        let handled = asked
+            || done.results.get(&id).map_or(true, |r| r.status != NodeStatus::Failed)
+            || plan.links.iter().any(|l| l.from == id && matches!(l.condition.as_deref(), Some("failure" | "always")));
+        stopped = in_sequence && !handled;
     }
     done.fresh = !fresh.is_empty();
     done
@@ -396,8 +411,7 @@ fn run_node(
 
 async fn run_parallel(run: &Arc<Run>, scope: &Arc<Scope>, node: &PipelineNode, context: Context) -> Done {
     let started = run.start(scope, node, "").await;
-    let inner = Context { sessions: HashMap::new(), ..context.clone() };
-    let mut done = run_graph(run, scope, &scope.children(node), inner, false).await;
+    let mut done = run_graph(run, scope, &scope.children(node), context.clone(), false).await;
     let (status, output) = if done.failed() {
         (NodeStatus::Failed, "Parallel group failed")
     } else {
@@ -424,7 +438,6 @@ async fn run_loop(run: &Arc<Run>, scope: &Arc<Scope>, node: &PipelineNode, conte
     let loop_deadline = limit(node.loop_timeout);
     let mut done = Done::default();
     let mut current = Context {
-        sessions: HashMap::new(),
         default_model: node.loop_model.clone().or(context.default_model.clone()),
         ..context.clone()
     };
@@ -1002,8 +1015,7 @@ fn prepare_script(scope: &Scope, node: &PipelineNode, context: &Context, referen
 fn given_names(scope: &Scope, context: &Context) -> HashMap<String, String> {
     let mut chosen: HashSet<String> = HashSet::new();
     for node in &scope.pipeline.nodes {
-        chosen.extend(node.outputs.iter().cloned());
-        chosen.extend([node.id.clone(), format!("{}_all", node.id), slug(&node.name)]);
+        chosen.extend(graph::names_given(node));
     }
     let outputs = context.outputs.iter().filter(|(k, _)| chosen.contains(*k));
     let all = scope.inputs.iter().chain(outputs);
@@ -1012,17 +1024,13 @@ fn given_names(scope: &Scope, context: &Context) -> HashMap<String, String> {
         .collect()
 }
 
-fn slug(name: &str) -> String {
-    name.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect()
-}
-
 /// Names under which the next steps find this output.
 fn outputs_of(node: &PipelineNode, output: &str) -> HashMap<String, String> {
     if output.is_empty() {
         return HashMap::new();
     }
     let mut outputs = HashMap::from([
-        (slug(&node.name), output.to_string()),
+        (graph::slug(&node.name), output.to_string()),
         (node.id.clone(), output.to_string()),
     ]);
     outputs.extend(parse_structured_outputs(output).unwrap_or_default());

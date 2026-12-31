@@ -819,3 +819,109 @@ fn older_scripts_are_modernized() {
     let texts: Vec<_> = done["pipeline"]["nodes"].as_array().unwrap().iter().map(|n| n["instructions"].as_str().unwrap()).collect();
     assert_eq!(texts, ["eval \"$cmd\"", "git commit -m \"$cmd\"", "npm test $cmd", "eval \"{output.build}\"", "$cmd"]);
 }
+
+// --- Steps start as soon as what they need is ready ---
+
+#[tokio::test]
+async fn a_slow_branch_does_not_hold_back_the_others() {
+    let e = env("no-barrier").await;
+    let p = pipe(
+        vec![node("slow", "shell", "sleep 1; echo slow >> out"), says("a"), says("b"), says("end")],
+        vec![edge("a", "b", None), edge("b", "end", None), edge("slow", "end", None)],
+    );
+    assert_eq!(run(&e, &p).await, "success");
+    assert_eq!(read(&e, "out"), "a\nb\nslow\nend\n");
+}
+
+#[tokio::test]
+async fn an_approval_only_holds_back_its_own_branch() {
+    let e = env("approval-branch").await;
+    let active = e.run.clone();
+    let out = e.dir.join("out");
+    let seen = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let seen = std::fs::read_to_string(out).unwrap_or_default();
+        active.lock().await.as_mut().unwrap().approvals.remove("gate").unwrap().send(true).unwrap();
+        seen
+    });
+    let p = pipe(
+        vec![node("gate", "approval-gate", ""), says("publish"), says("a"), says("b")],
+        vec![edge("gate", "publish", None), edge("a", "b", None)],
+    );
+    assert_eq!(within(5, run(&e, &p)).await, "success");
+    assert_eq!(seen.await.unwrap(), "a\nb\n", "the other branch must not wait for the answer");
+    assert_eq!(read(&e, "out"), "a\nb\npublish\n");
+}
+
+#[tokio::test]
+async fn a_step_waits_for_the_results_it_mentions() {
+    let e = env("mentions").await;
+    let mut ai = node("ai", "shell", "sleep 0.3; echo '--- OUTPUTS ---'; echo '{\"branchName\": \"b1\"}'");
+    ai.outputs = vec!["branchName".into()];
+    let p = pipe(
+        vec![
+            node("by-id", "shell", "echo \"id:{output.a}\" >> out"),
+            node("by-variable", "shell", "echo \"var:$BRANCH_NAME\" >> out"),
+            group("g", "parallel", "", &["child"]),
+            node("child", "shell", "echo \"child:{output.a}\" >> out"),
+            node("a", "shell", "sleep 0.3; echo A"),
+            ai,
+        ],
+        vec![],
+    );
+    assert_eq!(run(&e, &p).await, "success");
+    let out = read(&e, "out");
+    let mut lines: Vec<_> = out.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["child:A", "id:A", "var:b1"]);
+}
+
+#[tokio::test]
+async fn a_step_can_mention_one_that_comes_after_it() {
+    let e = env("mentions-later").await;
+    let p = pipe(
+        vec![
+            node("fix", "shell", "echo \"fix[{output.review}]\" >> out"),
+            node("review", "shell", "test $(wc -l < out) -ge 2 || echo again"),
+        ],
+        // "always" goes back even when nothing is left to say: the limit ends it.
+        vec![edge("fix", "review", None), edge("review", "fix", Some("always"))],
+    );
+    assert_eq!(within(5, run(&e, &p)).await, "success");
+    let out = read(&e, "out");
+    let lines: Vec<_> = out.lines().collect();
+    assert_eq!(lines[..2], ["fix[{output.review}]", "fix[again]"], "nothing to wait for the first time");
+}
+
+#[tokio::test]
+async fn a_retry_waits_for_the_steps_it_will_run_again() {
+    let e = env("retry-running").await;
+    let p = pipe(
+        vec![
+            says("fix"),
+            node("test", "shell", "test $(grep -c fix out) -ge 2"),
+            node("slow", "shell", "mkdir busy || echo clash >> out; sleep 0.5; rmdir busy; echo slow >> out"),
+            says("end"),
+        ],
+        vec![
+            edge("fix", "test", None), edge("fix", "slow", None), edge("test", "fix", Some("failure")),
+            edge("test", "end", None), edge("slow", "end", None),
+        ],
+    );
+    assert_eq!(run(&e, &p).await, "success");
+    assert_eq!(read(&e, "out"), "fix\nslow\nfix\nslow\nend\n");
+}
+
+#[test]
+fn a_large_pipeline_is_planned_quickly() {
+    let nodes: Vec<_> = (0..1000).map(|i| node(&format!("s{i}"), "shell", &format!("echo {{output.s{}}} $S{}", i / 2, i / 3))).collect();
+    let edges = (1..1000).map(|i| edge(&format!("s{}", i - 1), &format!("s{i}"), None)).collect();
+    let p = pipe(nodes, edges);
+    let members: Vec<String> = p.nodes.iter().map(|n| n.id.clone()).collect();
+    let started = std::time::Instant::now();
+    let mut plan = graph::plan(&p, &members, &HashMap::new());
+    plan.wait_for_mentions(&p, &HashMap::new());
+    assert_eq!(plan.levels.len(), 1000);
+    println!("planned in {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
