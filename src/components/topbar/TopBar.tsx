@@ -118,7 +118,7 @@ export default function TopBar() {
   }, [currentProject, currentPipeline, savePipeline]);
 
   return (
-    <div className="flex h-12 items-center justify-between gap-3 border-b border-border bg-surface px-3">
+    <div className="nokey flex h-12 items-center justify-between gap-3 border-b border-border bg-surface px-3">
       {/* Left: project */}
       <Menu>
         <MenuTrigger asChild>

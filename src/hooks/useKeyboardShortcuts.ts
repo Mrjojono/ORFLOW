@@ -5,9 +5,9 @@ import { requestRun } from "../lib/requestRun";
 import { exportPipelineFile } from "../lib/tauri";
 import { addToast } from "../lib/errorReporter";
 
-/** Our own controls that answer to Space, as the browser's did. */
+/** Everything that already answers to Space when it has the focus. */
 const SPACE_CONTROLS =
-  "[role=combobox], [role=checkbox], [role=switch], [role=radio], [role=tab], [role=menuitem], [role=option], [role=dialog]";
+  "button, a[href], select, summary, [role=combobox], [role=checkbox], [role=switch], [role=radio], [role=tab], [role=menuitem], [role=option], [role=dialog]";
 
 export function useKeyboardShortcuts() {
   const savePipeline = usePipelineStore((s) => s.savePipeline);

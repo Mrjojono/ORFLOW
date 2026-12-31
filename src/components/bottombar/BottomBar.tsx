@@ -40,7 +40,7 @@ export default function BottomBar() {
   const unreadErrors = useErrorLogStore((s) => s.unreadCount);
 
   return (
-    <div className="flex h-9 items-center justify-between gap-4 border-t border-border bg-surface px-2">
+    <div className="nokey flex h-9 items-center justify-between gap-4 border-t border-border bg-surface px-2">
       {/* Left: Panel toggles */}
       <div className="flex items-center gap-0.5">
         <PanelToggle view="library" icon={Bot} count={agents.length}>Agents</PanelToggle>

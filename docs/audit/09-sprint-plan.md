@@ -2,7 +2,7 @@
 
 Liste complète des tâches prévues. Plan validé le 31 décembre 2026. Chaque sprint attend ton accord avant de démarrer.
 
-**Avancement :** sprints 0, 1 et 2 fusionnés dans `main` (PR 1 à 3, vérifications GitHub réussies sous Linux, Windows et macOS). Sprint 3 terminé sur la branche `sprint-3/securite`, en attente de relecture et de fusion.
+**Avancement :** sprints 0, 1 et 2 fusionnés dans `main` (PR 1 à 3, vérifications GitHub réussies sous Linux, Windows et macOS). Sprint 3 terminé sur la branche `sprint-3/securite`, en attente de relecture et de fusion. Sprint 4 : reprise du style (4.1) commencée sur `sprint-4/style`.
 
 ## Méthode
 
@@ -146,9 +146,10 @@ flowchart LR
 **Itération 4.1 — Design system**
 | ID | Tâche | Réf. | P | T |
 |---|---|---|---|---|
-| 4.1.1 | Proposer deux ou trois maquettes avec les [couleurs de n8n](../design/palette-n8n.md), tu en choisis une | — | P0 | M |
+| 4.1.1 | Style plat et sobre : ni violet, ni vert, ni couleur claire en couleur principale, aucun dégradé ni halo ; surfaces de la [palette n8n](../design/palette-n8n.md) | — | P0 | M |
+| 4.1.5 | Bordures fines et cohérentes ; panneaux latéraux et fenêtres repris (en-tête, sections, actions) | U5 | P0 | M |
 | 4.1.2 | Variables de couleurs (palette n8n), espacements, typographie ; vert réservé au succès | U5 | P0 | M |
-| 4.1.3 | Composants de base : bouton, champ, onglet, tableau, dialogue, badge d'état | U5 | P0 | L |
+| 4.1.3 | Composants de base façon shadcn/ui et Obsidian UI, sans contrôle natif : bouton, champ, liste de choix, menu, onglet, tableau, dialogue, badge d'état | U5 | P0 | L |
 | 4.1.4 | États vide, chargement et erreur communs | U6 | P1 | M |
 
 **Itération 4.2 — Navigation**

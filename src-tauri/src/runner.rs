@@ -668,10 +668,10 @@ async fn allowed_script(run: &Run, scope: &Scope, node: &PipelineNode, context: 
         run.log(&shown, &message);
         Outcome::new(NodeStatus::Failed, message)
     };
-    let references = references(run, scope, node, context).map_err(&fail)?;
-    let script = prepare_script(scope, node, context, &references).map_err(&fail)?;
+    let references = references(run, scope, node, context).map_err(fail)?;
+    let script = prepare_script(scope, node, context, &references).map_err(fail)?;
 
-    let policy = projects::policy(&run.project_path).map_err(&fail)?;
+    let policy = projects::policy(&run.project_path).map_err(fail)?;
     // As it will run, except for data: it is never read as a command, whatever it contains.
     let mut written = node.instructions.clone();
     let mut author: Vec<&Reference> = references.iter().filter(|r| !r.is_data && !r.var.starts_with("AF_SECRET_")).collect();

@@ -35,7 +35,7 @@ export default function SidePanel() {
     <aside
       aria-label={panelOpen ? title : undefined}
       className={cn(
-        "absolute top-0 right-0 h-full border-border bg-surface transition-[width] duration-200",
+        "nokey absolute top-0 right-0 h-full border-border bg-surface transition-[width] duration-200",
         panelOpen ? "w-100 border-l" : "w-0 overflow-hidden",
       )}
     >
