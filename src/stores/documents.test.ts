@@ -5,6 +5,7 @@ import type { Pipeline } from "../types/pipeline";
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 
 let disk: Record<string, Pipeline> = {};
+let trust: Record<string, boolean> = {};
 let beforeWrite: (() => void) | null = null;
 const file = (project: string, name: string) => `${project}/.claude/pipelines/${name}.pipeline.json`;
 
@@ -24,7 +25,13 @@ vi.mock("../lib/tauri", () => ({
     return { path, pipeline: structuredClone(disk[path]) };
   },
   deletePipeline: async (_project: string, path: string) => { delete disk[path]; },
-  scanProject: async (path: string) => ({ path, name: path }),
+  openProject: async (path: string) => ({ path, name: path, has_claude_dir: true, agent_count: 0, trusted: trust[path] ?? null }),
+  trustProject: async (path: string, trusted: boolean) => { trust[path] = trusted; },
+  modernizePipeline: async (pipeline: Pipeline) => {
+    const converted = pipeline.nodes.filter((n) => n.instructions === "$cmd").map((n) => n.name);
+    const nodes = pipeline.nodes.map((n) => (n.instructions === "$cmd" ? { ...n, instructions: 'eval "$cmd"' } : n));
+    return { pipeline: { ...pipeline, nodes }, converted, to_check: [] };
+  },
   addRecentProject: async () => {},
   getRecentProjects: async () => ({ projects: [] }),
 }));
@@ -52,6 +59,7 @@ const edit = (text: string) => store().updateNode("n1", { instructions: text });
 
 beforeEach(() => {
   disk = {};
+  trust = { "/A": true, "/B": true };
   beforeWrite = null;
   answers = [];
   questions = [];
@@ -317,7 +325,7 @@ describe("links without a condition in older files", () => {
   const open = async (path: string) => {
     await store().openPipeline(path);
     await vi.waitFor(() => expect(answers).toEqual([]));
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r));
   };
 
   it("keeps the old behaviour if the user wants it", async () => {
@@ -344,5 +352,77 @@ describe("links without a condition in older files", () => {
   it("does not ask about recent files", async () => {
     await store().openPipeline(oldFile(1));
     expect(questions).toEqual([]);
+  });
+});
+
+describe("commands made from variables in older files", () => {
+  const oldScript = (format?: number) => {
+    const path = onDisk("/A", "old");
+    disk[path] = { ...disk[path], format, nodes: [{ ...disk[path].nodes[0], instructions: "$cmd" }] };
+    return path;
+  };
+  const open = async (path: string) => {
+    await store().openPipeline(path);
+    await new Promise((r) => setTimeout(r));
+  };
+  const shown = () => store().currentPipeline?.nodes[0].instructions;
+
+  it.each([undefined, 1])("are updated if the user agrees (format %s)", async (format) => {
+    answers = ["convert"];
+    const path = oldScript(format);
+    await open(path);
+    expect([shown(), store().dirty, step(path)]).toEqual(['eval "$cmd"', true, "$cmd"]);
+  });
+
+  it("stay as they are otherwise, and the question comes back", async () => {
+    answers = ["later", "later"];
+    const path = oldScript(1);
+    await open(path);
+    expect([shown(), store().dirty]).toEqual(["$cmd", false]);
+    store().closePipeline();
+    await open(path);
+    expect(questions).toHaveLength(2);
+  });
+
+  it("are left alone in recent files", async () => {
+    await open(oldScript(2));
+    expect(questions).toEqual([]);
+  });
+});
+
+describe("trusting a project", () => {
+  const project = () => useProjectStore.getState();
+
+  it("is asked once, and remembered", async () => {
+    answers = ["trust"];
+    await project().openProject("/new");
+    expect(project().currentProject?.trusted).toBe(true);
+    await project().closeProject();
+    await project().openProject("/new");
+    expect(questions).toHaveLength(1);
+  });
+
+  it("is asked again before a run if the project is read only", async () => {
+    answers = ["read", "read", "trust"];
+    await project().openProject("/new");
+    expect(project().currentProject?.trusted).toBe(false);
+    expect(await project().ensureTrusted()).toBe(false);
+    expect(await project().ensureTrusted()).toBe(true);
+    expect(trust["/new"]).toBe(true);
+  });
+
+  it("decides whether a run can be prepared, whatever starts it", async () => {
+    const { useSettingsStore } = await import("./settingsStore");
+    const { requestRun } = await import("../lib/requestRun");
+    const dialog = () => useUIStore.getState().runDialog;
+    useSettingsStore.setState((s) => ({ settings: { ...s.settings, claude_cli_path: "/claude" } }));
+    useUIStore.setState({ runDialog: null });
+    answers = ["read", "read", "trust"];
+    await project().openProject("/new");
+    await store().openPipeline(onDisk("/new", "a"));
+    await requestRun();
+    expect(dialog()).toBeNull();
+    await requestRun();
+    expect([dialog(), useRunStore.getState().running]).toEqual(["inputs", false]);
   });
 });

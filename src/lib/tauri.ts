@@ -6,6 +6,7 @@ import type { Pipeline, PipelineInfo } from "../types/pipeline";
 import type { RunState, RunRow, RunStepRow, CostSummary, UsageStats } from "../types/run";
 import type { Pipeline as RunPipeline } from "../types/pipeline";
 import type { LogInfo } from "../types/errorLog";
+import type { Policy } from "../types/policy";
 
 // Agent CRUD
 export async function listAgents(projectPath: string): Promise<AgentInfo[]> {
@@ -33,8 +34,21 @@ export async function createAgent(
 }
 
 // Project management
-export async function scanProject(projectPath: string): Promise<ProjectInfo> {
-  return invoke("scan_project", { projectPath });
+/** Must come before any other call about this project. */
+export async function openProject(projectPath: string): Promise<ProjectInfo> {
+  return invoke("open_project", { projectPath });
+}
+
+export async function trustProject(projectPath: string, trusted: boolean): Promise<void> {
+  return invoke("trust_project", { projectPath, trusted });
+}
+
+export async function getPolicy(projectPath: string): Promise<Policy> {
+  return invoke("get_policy", { projectPath });
+}
+
+export async function setPolicy(projectPath: string, policy: Policy): Promise<void> {
+  return invoke("set_policy", { projectPath, policy });
 }
 
 export async function initProject(projectPath: string): Promise<void> {
@@ -94,6 +108,23 @@ export async function generatePipeline(
     cliPath,
     projectPath,
   });
+}
+
+/** Rewrite the scripts of an older pipeline so that they keep their meaning. */
+export async function modernizePipeline(
+  pipeline: Pipeline,
+): Promise<{ pipeline: Pipeline; converted: string[]; to_check: string[] }> {
+  return invoke("modernize_pipeline", { pipeline });
+}
+
+/** Resolves to null if the user chose no file. */
+export async function importPipelineFile(): Promise<(Partial<Pipeline> & { name: string }) | null> {
+  return invoke("import_pipeline_file");
+}
+
+/** Resolves to false if the user chose no file. */
+export async function exportPipelineFile(pipeline: Pipeline): Promise<boolean> {
+  return invoke("export_pipeline_file", { pipeline });
 }
 
 // File watcher

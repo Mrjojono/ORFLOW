@@ -30,6 +30,7 @@ export default function GeneratePrompt({
     setLoading(true);
     setError(null);
     try {
+      if (!(await useProjectStore.getState().ensureTrusted())) return;
       const pipeline = await generatePipeline(
         prompt.trim(),
         settings.claude_cli_path || "claude",

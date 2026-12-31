@@ -5,6 +5,7 @@ import { useRunStore } from "../../stores/runStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useUIStore } from "../../stores/uiStore";
 import { open } from "@tauri-apps/plugin-dialog";
+import { requestRun } from "../../lib/requestRun";
 import { logError, addToast } from "../../lib/errorReporter";
 import PipelineSelector from "./PipelineSelector";
 import AboutModal from "../AboutModal";
@@ -17,6 +18,7 @@ export default function TopBar() {
   const currentProject = useProjectStore((s) => s.currentProject);
   const recentProjects = useProjectStore((s) => s.recentProjects);
   const openProject = useProjectStore((s) => s.openProject);
+  const ensureTrusted = useProjectStore((s) => s.ensureTrusted);
   const closeProject = useProjectStore((s) => s.closeProject);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const dirty = usePipelineStore((s) => s.dirty);
@@ -27,7 +29,6 @@ export default function TopBar() {
   const canRedo = usePipelineStore((s) => s.canRedo);
   const running = useRunStore((s) => s.running);
   const startRun = useRunStore((s) => s.startRun);
-  const cancelRun = useRunStore((s) => s.cancelRun);
   const settings = useSettingsStore((s) => s.settings);
   const mode = useSettingsStore((s) => s.local.mode);
   const setModeRaw = useSettingsStore((s) => s.setMode);
@@ -51,10 +52,10 @@ export default function TopBar() {
   const openPanel = useUIStore((s) => s.openPanel);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [inputPromptOpen, setInputPromptOpen] = useState(false);
+  const runDialog = useUIStore((s) => s.runDialog);
+  const askToRun = useUIStore((s) => s.askToRun);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
-  const [wizardOpen, setWizardOpen] = useState(false);
   const savedPipeline = usePipelineStore((s) => s.savedPipeline);
   const createPipeline = usePipelineStore((s) => s.createPipeline);
   const switcherRef = useRef<HTMLDivElement>(null);
@@ -97,56 +98,9 @@ export default function TopBar() {
     }
   };
 
-  const handleRunClick = async () => {
-    flushDraft();
-    const { currentPipeline } = usePipelineStore.getState();
-    if (!currentPipeline) return;
-    if (running) {
-      cancelRun();
-      return;
-    }
-    // Check prerequisites — show wizard if CLI or project missing
-    if (!settings.claude_cli_path || !currentProject) {
-      setWizardOpen(true);
-      return;
-    }
-    // Validate pipeline before running
-    try {
-      const { validatePipeline } = await import("../../lib/validatePipeline");
-      const errors = validatePipeline(currentPipeline);
-      const blockers = errors.filter((e) => e.severity === "error");
-      const warnings = errors.filter((e) => e.severity === "warning");
-      if (blockers.length > 0) {
-        for (const err of blockers) {
-          const nodeId = err.nodeId;
-          addToast(
-            err.message,
-            "error",
-            nodeId ? () => useUIStore.getState().focusNode(nodeId) : undefined,
-          );
-        }
-        return;
-      }
-      if (warnings.length > 0) {
-        for (const warn of warnings) {
-          const nodeId = warn.nodeId;
-          addToast(
-            warn.message,
-            "warning",
-            nodeId ? () => useUIStore.getState().focusNode(nodeId) : undefined,
-          );
-        }
-      }
-    } catch {
-      // Validation import failed — proceed anyway
-    }
-    // Always show the modal for cost visibility
-    setInputPromptOpen(true);
-  };
-
   const doRun = async (inputs: Record<string, string>) => {
     if (!currentPipeline || !currentProject) return;
-    setInputPromptOpen(false);
+    askToRun(null);
     openPanel("liveLog");
     try {
       await startRun(
@@ -353,7 +307,7 @@ export default function TopBar() {
         )}
         <button
           disabled={!currentPipeline}
-          onClick={handleRunClick}
+          onClick={() => void requestRun()}
           className={`rounded px-3 py-1 text-sm font-medium disabled:cursor-not-allowed ${
             running
               ? "bg-red-600 text-white hover:bg-red-500"
@@ -362,6 +316,15 @@ export default function TopBar() {
         >
           {running ? "Cancel" : "Run"}
         </button>
+        {currentProject && !currentProject.trusted && (
+          <button
+            onClick={() => void ensureTrusted().catch((e) => addToast(String(e)))}
+            className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-300 hover:bg-amber-500/20"
+            title="Nothing can run in this project until you trust it"
+          >
+            Read only
+          </button>
+        )}
         {/* Mode Toggle — only visible with a pipeline open */}
         {currentPipeline && (
           <div className="flex items-center rounded-md border border-zinc-700 bg-zinc-800/50">
@@ -434,11 +397,11 @@ export default function TopBar() {
 
       <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
       <InputPrompt
-        open={inputPromptOpen}
+        open={runDialog === "inputs"}
         pipeline={currentPipeline}
         variables={currentPipeline?.variables || {}}
         onRun={doRun}
-        onCancel={() => setInputPromptOpen(false)}
+        onCancel={() => askToRun(null)}
       />
       <GeneratePrompt
         open={generateOpen}
@@ -464,15 +427,15 @@ export default function TopBar() {
         />
       )}
       <SetupWizard
-        open={wizardOpen}
+        open={runDialog === "setup"}
         projectPath={currentProject?.path ?? null}
         cliPath={settings.claude_cli_path}
         onComplete={() => {
-          setWizardOpen(false);
+          askToRun(null);
           // After wizard completes, proceed to input prompt
-          setInputPromptOpen(true);
+          void requestRun();
         }}
-        onCancel={() => setWizardOpen(false)}
+        onCancel={() => askToRun(null)}
       />
     </div>
   );

@@ -1,8 +1,11 @@
-use crate::{files, text};
+use crate::executor::NodeStatus;
+use crate::shell::{self, Place, Reference};
+use crate::{files, process, project_manager as projects, text};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tokio::process::Command;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -116,8 +119,9 @@ pub struct SavedPipeline {
     pub pipeline: Pipeline,
 }
 
-/// Since 1, a link without a condition means "on success". It used to mean "always".
-const FORMAT: u32 = 1;
+/// 1: a link without a condition means "on success". It used to mean "always".
+/// 2: scripts read their data from the environment. It used to be pasted in their text.
+const FORMAT: u32 = 2;
 const FILE_SUFFIX: &str = ".pipeline.json";
 /// File systems stop at 255 bytes; leave room for prefixes and suffixes.
 const MAX_STEM_BYTES: usize = 120;
@@ -191,6 +195,7 @@ fn check_in_project(project_path: &str, path: &Path) -> Result<(), String> {
 
 #[tauri::command]
 pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String> {
+    projects::check(&project_path)?;
     let mut pipelines: Vec<PipelineInfo> = pipeline_files(&project_path)?
         .into_iter()
         .map(|(path, val)| PipelineInfo {
@@ -206,6 +211,7 @@ pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String>
 
 #[tauri::command]
 pub fn read_pipeline(path: String) -> Result<Pipeline, String> {
+    projects::check_file(Path::new(&path), "pipelines", FILE_SUFFIX)?;
     let content =
         fs::read_to_string(&path).map_err(|e| format!("Failed to read pipeline: {}", e))?;
     serde_json::from_str(&content).map_err(|e| {
@@ -231,6 +237,7 @@ pub fn save_pipeline(
         return Err("The pipeline needs a name".to_string());
     }
     let dir = pipelines_dir(&project_path);
+    projects::inside(&project_path, &dir)?;
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create pipelines dir: {}", e))?;
 
     let current = path.map(PathBuf::from);
@@ -269,6 +276,11 @@ pub fn save_pipeline(
             }
         }
     };
+    let agents = agents_dir(&project_path);
+    let md_path = agents.join(format!("_pipeline--{}.md", stem(&target).unwrap_or_default()));
+    for written in [Some(&target), Some(&md_path), files::backup_path(&target).as_ref()].into_iter().flatten() {
+        projects::inside(&project_path, written)?;
+    }
     pipeline.format = FORMAT;
     pipeline.id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
 
@@ -287,11 +299,8 @@ pub fn save_pipeline(
         remove_agent_markdown(&project_path, &current);
     }
 
-    let agents = agents_dir(&project_path);
     fs::create_dir_all(&agents).ok();
-    let safe_name = stem(&target).unwrap_or_default();
-    migrate_legacy_agent_md(&agents, safe_name);
-    let md_path = agents.join(format!("_pipeline--{}.md", safe_name));
+    migrate_legacy_agent_md(&agents, stem(&target).unwrap_or_default());
     if let Err(e) = files::write_atomic(&md_path, generate_agent_markdown(&pipeline)) {
         log::warn!("Failed to write {}: {}", md_path.display(), e);
     }
@@ -304,6 +313,10 @@ pub fn save_pipeline(
 pub fn delete_pipeline(project_path: String, path: String) -> Result<(), String> {
     let file = Path::new(&path);
     check_in_project(&project_path, file)?;
+    projects::check_file(file, "pipelines", FILE_SUFFIX)?;
+    if let Some(copy) = files::backup_path(file) {
+        projects::inside(&project_path, &copy)?;
+    }
     files::backup(file).map_err(|e| format!("Failed to back up pipeline: {}", e))?;
     fs::remove_file(file).map_err(|e| format!("Failed to delete pipeline: {}", e))?;
     remove_agent_markdown(&project_path, file);
@@ -443,6 +456,7 @@ Rules:
 - Connect sequential nodes with edges. Without a "condition" the target only runs on success; use "failure" for recovery steps and "always" for cleanup.
 - For parallel tasks, create a "parallel" node with children, then connect the parallel node to the next step.
 - Keep the pipeline practical and minimal — don't over-engineer.
+- In shell and git steps, variables and results are given by the environment: always quote them ("$name", "{output.node-1}"). To run a variable that holds a whole command, write: eval "$name".
 - Use "shell" type for running commands, linters, tests, builds, deployments.
 - Use "ai-task" type when the step requires Claude to think, analyze, or generate content.
 - The "variables" object should include any values the user might want to customize (e.g., branch names, environment names).
@@ -459,32 +473,26 @@ pub async fn generate_pipeline(
     if prompt.trim().is_empty() {
         return Err("Prompt cannot be empty".to_string());
     }
+    // Claude reads the settings of the folder it works in, hooks included.
+    projects::check_trusted(&project_path)?;
 
     let full_prompt = format!("{}{}\"\n\nRespond with ONLY the JSON object.", PIPELINE_SCHEMA_PROMPT, prompt);
 
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(120),
-        Command::new(&cli_path)
-            .arg("--print")
-            .arg(&full_prompt)
-            .current_dir(&project_path)
-            .output(),
-    )
-    .await
-    .map_err(|_| "Pipeline generation timed out after 120 seconds".to_string())?
-    .map_err(|e| {
-        log::error!("Failed to spawn Claude CLI at '{}': {}", cli_path, e);
-        format!("Failed to spawn Claude CLI at '{}': {}", cli_path, e)
-    })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        log::error!("Claude CLI generation error: {}", stderr.trim());
-        return Err(format!("Claude CLI exited with error: {}", stderr.trim()));
+    let mut command = Command::new(&cli_path);
+    command.arg("--print").args(projects::policy(&project_path)?.claude_args()).current_dir(&project_path);
+    let messages = Arc::new(Mutex::new(Vec::new()));
+    let heard = messages.clone();
+    let log = move |lines: Vec<String>| heard.lock().unwrap_or_else(|e| e.into_inner()).extend(lines);
+    let (_keep, never) = tokio::sync::watch::channel(false);
+    let limit = Some(std::time::Duration::from_secs(120));
+    let outcome = process::run(command, Some(full_prompt), false, limit, &never, log).await;
+    if outcome.status != NodeStatus::Success {
+        let messages = messages.lock().unwrap_or_else(|e| e.into_inner()).join("\n");
+        let end = text::tail(&messages, 1000);
+        log::error!("Claude CLI generation error: {}", end);
+        return Err(format!("Claude CLI failed: {}", end));
     }
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stdout = stdout.trim();
+    let stdout = outcome.output.trim();
 
     // Try parsing directly first
     let pipeline: Pipeline = serde_json::from_str(stdout).or_else(|_| {
@@ -526,6 +534,90 @@ pub async fn generate_pipeline(
     }
 
     Ok(pipeline)
+}
+
+#[derive(Debug, Serialize)]
+pub struct Modernized {
+    pipeline: Pipeline,
+    /// Steps that were rewritten.
+    converted: Vec<String>,
+    /// Steps whose meaning may have changed, without a sure way to rewrite them.
+    to_check: Vec<String>,
+}
+
+/// Names between `start` and `}`: every `x` of `{output.x}`.
+fn names_after<'a>(text: &'a str, start: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    text.match_indices(start).filter_map(move |(i, _)| text[i + start.len()..].split_once('}').map(|(name, _)| name))
+}
+
+/// Scripts of format 1 had their data pasted in their text. Propose what keeps their meaning.
+#[tauri::command]
+pub fn modernize_pipeline(mut pipeline: Pipeline) -> Modernized {
+    let (mut converted, mut to_check) = (Vec::new(), Vec::new());
+    let mut variables: Vec<Reference> = Vec::new();
+    for (key, value) in &pipeline.variables {
+        for text in [format!("${}", key), format!("${{{}}}", key)] {
+            variables.push(Reference { text, var: key.clone(), value: value.clone(), is_data: false });
+        }
+    }
+    for node in pipeline.nodes.iter_mut().filter(|n| matches!(n.node_type.as_str(), "shell" | "git")) {
+        let mut references = variables.clone();
+        for start in ["{output.", "{input."] {
+            references.extend(names_after(&node.instructions, start).map(|name| Reference {
+                text: format!("{}{}}}", start, name),
+                var: "data".into(),
+                value: String::new(),
+                is_data: true,
+            }));
+        }
+        if let Some(script) = shell::convert(&node.instructions, &references) {
+            converted.push(node.name.clone());
+            node.instructions = script;
+        }
+        let doubtful = match shell::prepare(&node.instructions, &references) {
+            Ok((_, used)) => used.iter().any(|f| f.place != Place::Quoted && shell::has_syntax(&f.reference.value)),
+            Err(_) => true,
+        };
+        if doubtful {
+            to_check.push(node.name.clone());
+        }
+    }
+    Modernized { pipeline, converted, to_check }
+}
+
+/// Files outside the projects are only reached through a window of the system: the
+/// interface never gives their path.
+#[cfg(not(test))]
+#[tauri::command]
+pub async fn import_pipeline_file(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(file) = app.dialog().file().add_filter("Pipeline JSON", &["json"]).blocking_pick_file() else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let content = fs::read_to_string(&path).map_err(|e| format!("Cannot read {}: {}", path.display(), e))?;
+    let pipeline: serde_json::Value = serde_json::from_str(&content).map_err(|e| format!("Not a valid file: {}", e))?;
+    if pipeline["name"].is_string() && pipeline["nodes"].is_array() {
+        Ok(Some(pipeline))
+    } else {
+        Err("This file is not a pipeline: it has no name or no steps".into())
+    }
+}
+
+/// Returns false if the user changed their mind.
+#[cfg(not(test))]
+#[tauri::command]
+pub async fn export_pipeline_file(app: tauri::AppHandle, pipeline: Pipeline) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = app.dialog().file().add_filter("Pipeline JSON", &["json"]);
+    let Some(file) = dialog.set_file_name(format!("{}{}", sanitize_name(&pipeline.name), FILE_SUFFIX)).blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(&pipeline).map_err(|e| e.to_string())?;
+    files::write_atomic(&path, json).map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
+    Ok(true)
 }
 
 /// Extract JSON from markdown code fences (```json ... ``` or ``` ... ```)

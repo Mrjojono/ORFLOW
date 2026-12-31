@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, memo } from "react";
 import { useErrorLogStore } from "../../stores/errorLogStore";
 import { useUIStore } from "../../stores/uiStore";
-import { buildGitHubIssueUrl, formatErrorsForExport } from "../../lib/errorReporter";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { addToast, buildGitHubIssueUrl, formatErrorsForExport } from "../../lib/errorReporter";
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -56,10 +57,21 @@ export default memo(function ErrorLog() {
     copiedTimer.current = setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleGitHubIssue = () => {
-    const text = formatErrorsForExport(entries.slice(-20));
-    const url = buildGitHubIssueUrl({ title: "Error report", errorLog: text });
-    window.open(url, "_blank");
+  const handleGitHubIssue = async () => {
+    const text = formatErrorsForExport(entries.slice(-20)).slice(0, 3000);
+    const answer = await useUIStore.getState().ask({
+      title: "Report on GitHub",
+      message: "This text will be sent to GitHub, where anyone can read it once you submit the report. Check that it holds nothing private: names, paths, results of your steps.",
+      preview: text,
+      buttons: [
+        { value: "cancel", label: "Cancel" },
+        { value: "empty", label: "Report without it" },
+        { value: "send", label: "Continue with this text", style: "primary" },
+      ],
+    });
+    if (answer !== "empty" && answer !== "send") return;
+    const errorLog = answer === "send" ? text : undefined;
+    openUrl(buildGitHubIssueUrl({ title: "Error report", errorLog })).catch((e) => addToast(`Cannot open the browser: ${e}`));
   };
 
   const handleClear = async () => {

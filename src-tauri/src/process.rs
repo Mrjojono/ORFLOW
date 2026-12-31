@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 
@@ -229,15 +229,19 @@ async fn read_lines(source: impl AsyncRead + Unpin, mut on_line: impl FnMut(&str
 }
 
 /// Run a command to its end, its time limit or the cancellation, whichever comes first.
+///
+/// `input` is what the command reads. A text given this way has no size limit, cannot be
+/// taken for an option, and does not appear in the list of processes.
 pub async fn run(
     mut command: Command,
+    input: Option<String>,
     claude: bool,
     limit: Option<Duration>,
     cancel: &watch::Receiver<bool>,
     log: impl Fn(Vec<String>) + Send + Sync + 'static,
 ) -> Outcome {
     // No input: a program that asks a question must fail, not wait for nobody.
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     command.process_group(0);
 
@@ -251,6 +255,10 @@ pub async fn run(
     };
     let pid = child.id().expect("a process that was just started has an id");
     let tree = Tree::new(pid);
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // A command may end without reading everything: not an error.
+        tokio::spawn(async move { stdin.write_all(input.as_bytes()).await });
+    }
 
     let capture = Arc::new(Mutex::new(Capture::default()));
     let lock = |c: &Arc<Mutex<Capture>>| -> Capture {

@@ -35,11 +35,14 @@ agent-flow/
 │       ├── graph.rs        # Execution order, link conditions, retry links (no I/O)
 │       ├── process.rs      # Child processes: output, timeout, cancel, whole-tree kill
 │       ├── files.rs        # Atomic writes and backups
+│       ├── shell.rs        # Gives data to bash scripts without turning it into code
+│       ├── policy.rs       # Allowed, to confirm, blocked
+│       ├── secrets.rs      # System keychain, hiding values
 │       ├── text.rs         # UTF-8-safe cuts: never slice a string by bytes
 │       ├── pipeline_engine.rs  # Pipeline CRUD, agent markdown generation
 │       ├── db.rs           # SQLite persistence (runs, costs, usage stats)
 │       ├── agent_manager.rs    # Agent file management
-│       ├── project_manager.rs  # Project directory management
+│       ├── project_manager.rs  # Open projects, trust, limits on paths
 │       ├── git_watcher.rs  # File system watcher for live reload
 │       ├── settings.rs     # App settings, CLI detection
 │       └── error_log.rs    # Log file reading/export commands
@@ -59,6 +62,12 @@ agent-flow/
 - **Error handling**: Use `logError()` / `logWarning()` from `src/lib/errorReporter.ts` + `addToast()` from `uiStore`. Never use `alert()` or `confirm()`: Tauri makes `confirm()` async, so it is always truthy. Ask with `useUIStore.getState().ask()`.
 - **Saving**: every pipeline write goes through `save_pipeline` (Rust), other files through `files::write_atomic`. Side panels declare unapplied edits with `useDraft`.
 - **Links**: no condition means `success`; `failure` and `always` are explicit. A step waits for all its entries. Children of loop/parallel only run through their group.
+- **Data in scripts**: never paste a value into a command. `shell::prepare` turns `{output.x}` into an environment variable; anything new a script can refer to goes through `runner::references`.
+- **Secrets**: `secrets.rs` only. Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
+- **Projects**: a command that takes a path starts with `project_manager::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
+- **Rules**: `policy.rs` decides if a command runs, asks or is blocked. Claude gets the same rules through `claude_args`.
+- **Starting a run**: only through `requestRun()` (`src/lib/requestRun.ts`).
+- **Markdown**: only through `renderMarkdown()` (`src/lib/markdown.ts`).
 - **Processes**: always start them with `process::run`, so cancelling and quitting stop everything they started.
 - **Claude sessions**: resumed by id, only when `shared_session` is on. Never use `--continue`.
 - **Approvals**: several can wait at once, each identified by `request_id`.
@@ -73,6 +82,7 @@ npm run tauri dev        # Start dev server with hot reload
 npm run tauri build      # Production build
 npx tsc --noEmit         # Type-check frontend
 cd src-tauri && cargo check  # Type-check backend
+npm run test:keychain    # Secrets against a real, temporary keychain (Linux)
 ```
 
 ## Node Types

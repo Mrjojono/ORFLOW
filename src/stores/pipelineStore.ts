@@ -104,15 +104,45 @@ async function settleOldLinks<T extends Partial<Pipeline>>(p: T): Promise<T> {
   return { ...p, format: 1, edges };
 }
 
+/**
+ * Older files: variables and results were pasted in the text of commands. They are now
+ * given separately, so a variable that holds a command needs `eval` to run.
+ */
+async function settleOldScripts<T extends Partial<Pipeline>>(p: T): Promise<T> {
+  if ((p.format ?? 0) >= 2 || !p.nodes?.length) return p;
+  // Links first: while that question is open, the file is still an old one.
+  if (!p.format && p.edges?.some((e) => !e.condition)) return p;
+  const old = { description: "", version: "1.0.0", variables: {}, edges: [], ...p } as unknown as Pipeline;
+  const done = await api.modernizePipeline(old).catch(() => null);
+  if (!done || (!done.converted.length && !done.to_check.length)) return p;
+  const list = (names: string[]) => names.map((n) => `"${n}"`).join(", ");
+  const parts = [
+    `"${p.name}" was made with an older version, which pasted variables and results into the text of commands. ` +
+      "They are now given separately, so that their content cannot run by accident.",
+  ];
+  if (done.converted.length) parts.push(`These steps run one as a command, and need "eval" to keep doing it: ${list(done.converted)}.`);
+  if (done.to_check.length) parts.push(`Check these steps yourself, their variables hold quotes or symbols: ${list(done.to_check)}.`);
+  const answer = await useUIStore.getState().ask({
+    title: "Commands made from variables",
+    message: parts.join(" "),
+    buttons: done.converted.length
+      ? [{ value: "later", label: "Not now" }, { value: "convert", label: "Update these steps", style: "primary" }]
+      : [{ value: "convert", label: "I will check them", style: "primary" }],
+  });
+  return answer === "convert" ? { ...p, format: 2, nodes: done.pipeline.nodes } : p;
+}
+
+const settleOldFormat = async <T extends Partial<Pipeline>>(p: T) => settleOldScripts(await settleOldLinks(p));
+
 /** Ask about the open document, once it is on screen. */
 async function settleOpenDocument() {
   const { currentPipeline: opened, currentPipelinePath: path } = usePipelineStore.getState();
   if (!opened) return;
-  const { format, edges } = await settleOldLinks(opened);
+  const { format, edges, nodes } = await settleOldFormat(opened);
   if (format === opened.format) return;
   usePipelineStore.setState((s) => {
     if (s.currentPipelinePath !== path || !s.currentPipeline) return {};
-    return { currentPipeline: { ...s.currentPipeline, format, edges: edges ?? [] }, dirty: true };
+    return { currentPipeline: { ...s.currentPipeline, format, edges, nodes }, dirty: true };
   });
 }
 
@@ -315,7 +345,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
     }),
 
   createPipeline: async (projectPath, pipeline) => {
-    pipeline = await settleOldLinks(pipeline);
+    pipeline = await settleOldFormat(pipeline);
     // Saved before leaving the current one: whatever the user answers, nothing is lost.
     const saved = await api.savePipeline(
       projectPath,

@@ -13,6 +13,8 @@ export interface Toast {
 export interface Dialog {
   title: string;
   message: string;
+  /** Text to show as it is below the message. */
+  preview?: string;
   /** Differences to show below the message. */
   changes?: DiffEntry[];
   buttons: { value: string; label: string; style?: "primary" | "danger" }[];
@@ -23,6 +25,10 @@ interface UIState {
   /** Ask the user to choose. Resolves to the button's value, or null if dismissed. */
   ask: (dialog: Dialog) => Promise<string | null>;
   answer: (value: string | null) => void;
+
+  /** Window shown before a run: what is missing, or the inputs and the cost. */
+  runDialog: "setup" | "inputs" | null;
+  askToRun: (dialog: "setup" | "inputs" | null) => void;
 
   panelView: PanelView;
   panelOpen: boolean;
@@ -59,6 +65,9 @@ export const useUIStore = create<UIState>((set, get) => ({
     set({ dialog: null });
     dialog?.resolve(value);
   },
+
+  runDialog: null,
+  askToRun: (runDialog) => set({ runDialog }),
 
   panelView: null,
   panelOpen: false,

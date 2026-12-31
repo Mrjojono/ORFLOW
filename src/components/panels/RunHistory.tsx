@@ -88,6 +88,7 @@ export default memo(function RunHistory() {
   const handleResume = async (runId: string) => {
     if (!currentProject) return;
     try {
+      if (!(await useProjectStore.getState().ensureTrusted())) return;
       await resumeRun(runId, currentPipeline, settings?.claude_cli_path || "claude", currentProject.path);
     } catch (e) {
       addToast(`Resume failed: ${e}`, "error");

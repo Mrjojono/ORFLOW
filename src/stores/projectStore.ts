@@ -14,6 +14,21 @@ async function canLeave(): Promise<boolean> {
   return usePipelineStore.getState().leavePipeline();
 }
 
+/** Resolves to null if the user gave no answer: they will be asked again. */
+async function askTrust(name: string, path: string): Promise<boolean | null> {
+  const answer = await useUIStore.getState().ask({
+    title: `Do you trust "${name}"?`,
+    message:
+      `The pipelines of ${path} can run commands on your computer, with your rights. ` +
+      "If you do not know who wrote them, open the project for reading only: you can see everything, nothing runs.",
+    buttons: [
+      { value: "read", label: "Read only" },
+      { value: "trust", label: "Trust this project", style: "primary" },
+    ],
+  });
+  return answer ? answer === "trust" : null;
+}
+
 interface ProjectState {
   currentProject: ProjectInfo | null;
   recentProjects: RecentProject[];
@@ -21,9 +36,11 @@ interface ProjectState {
 
   /** Resolves to false if the user chose to stay. */
   openProject: (path: string) => Promise<boolean>;
+  /** Is the project allowed to run things? Asks the user if it is not. */
+  ensureTrusted: () => Promise<boolean>;
+  setTrusted: (trusted: boolean) => Promise<void>;
   loadRecentProjects: () => Promise<void>;
   removeRecent: (path: string) => Promise<void>;
-  initProject: (path: string) => Promise<void>;
   detectFromCwd: () => Promise<void>;
   closeProject: () => Promise<void>;
 }
@@ -38,7 +55,15 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (switching && !(await canLeave())) return false;
     set({ loading: true });
     try {
-      const info = await api.scanProject(path);
+      const info = await api.openProject(path);
+      if (info.trusted === null) {
+        info.trusted = await askTrust(info.name, path);
+        if (info.trusted !== null) await api.trustProject(path, info.trusted);
+      }
+      if (info.trusted && !info.has_claude_dir) {
+        await api.initProject(path);
+        info.has_claude_dir = true;
+      }
       await api.addRecentProject(path);
       if (switching) usePipelineStore.getState().reset();
       set({ currentProject: info, loading: false });
@@ -49,6 +74,21 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       set({ loading: false });
       throw e;
     }
+  },
+
+  setTrusted: async (trusted) => {
+    const { currentProject } = get();
+    if (!currentProject) return;
+    await api.trustProject(currentProject.path, trusted);
+    set((s) => (s.currentProject?.path === currentProject.path ? { currentProject: { ...s.currentProject, trusted } } : {}));
+  },
+
+  ensureTrusted: async () => {
+    const { currentProject } = get();
+    if (!currentProject || currentProject.trusted) return !!currentProject;
+    if (!(await askTrust(currentProject.name, currentProject.path))) return false;
+    await get().setTrusted(true);
+    return get().currentProject?.trusted === true;
   },
 
   loadRecentProjects: async () => {
@@ -65,12 +105,6 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set((s) => ({
       recentProjects: s.recentProjects.filter((p) => p.path !== path),
     }));
-  },
-
-  initProject: async (path: string) => {
-    await api.initProject(path);
-    // Re-open to refresh info
-    await get().openProject(path);
   },
 
   detectFromCwd: async () => {

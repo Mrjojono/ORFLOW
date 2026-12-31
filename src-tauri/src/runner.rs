@@ -8,7 +8,11 @@ use crate::executor::{
 };
 use crate::graph::{self, Link, Plan};
 use crate::pipeline_engine::{load_pipeline_by_name, safe_name_of, Pipeline, PipelineNode};
+use crate::policy::Action;
 use crate::process::{self, cancelled, Outcome};
+use crate::project_manager as projects;
+use crate::secrets::{self, Secrets};
+use crate::shell::{self, Place, Reference};
 use crate::text;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -27,6 +31,15 @@ const MAX_RETRIES_BY_LINK: u32 = 3;
 const MAX_CONTEXT: usize = 4096;
 const DEFAULT_LOOP_ITEMS: u32 = 100;
 const MAX_LOOP_ITEMS: u32 = 1000;
+/// Linux refuses a variable of the environment over 128 KB, and 2 MB for all of them.
+const MAX_VALUE: usize = 120_000;
+const MAX_ENVIRONMENT: usize = 1_000_000;
+/// Command shown when asking for a confirmation.
+const MAX_PREVIEW: usize = 20_000;
+/// Would change how commands are found or started.
+const RESERVED: &[&str] = &[
+    "PATH", "HOME", "SHELL", "USER", "PWD", "IFS", "ENV", "BASH_ENV", "PS4", "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS",
+];
 
 /// One run, from start to end.
 pub struct Run {
@@ -39,6 +52,15 @@ pub struct Run {
     pub cancel: watch::Receiver<bool>,
     /// Successful steps of the run being resumed, by step key.
     pub prior: HashMap<String, PriorStep>,
+    pub secrets: Secrets,
+    /// Commands the user has already agreed to during this run.
+    pub confirmed: Mutex<HashSet<String>>,
+}
+
+/// A command ready to run: its data is in the environment, not in its text.
+struct Script {
+    text: String,
+    environment: Vec<(String, String)>,
 }
 
 pub struct PriorStep {
@@ -129,7 +151,13 @@ impl Done {
     }
 }
 
-pub async fn run_pipeline(run: Arc<Run>, pipeline: Pipeline, inputs: HashMap<String, String>) -> String {
+pub async fn run_pipeline(run: Arc<Run>, mut pipeline: Pipeline, inputs: HashMap<String, String>) -> String {
+    // What the user typed when starting the run replaces the default values.
+    for (key, value) in &mut pipeline.variables {
+        if let Some(input) = inputs.get(key) {
+            value.clone_from(input);
+        }
+    }
     let scope = match Scope::new(pipeline, inputs) {
         Ok(scope) => Arc::new(scope),
         Err(e) => {
@@ -566,14 +594,27 @@ async fn run_step(
     let attempts = node.retry.as_ref().filter(|_| retries).map_or(1, |r| r.max.max(1));
     let delay = Duration::from_secs(node.retry.as_ref().map_or(0, |r| r.delay as u64));
 
+    let (script, refused) = if matches!(node.node_type.as_str(), "shell" | "git") {
+        match allowed_script(run, scope, node, &context).await {
+            Ok(script) => (Some(script), None),
+            Err(outcome) => (None, Some(outcome)),
+        }
+    } else {
+        (None, None)
+    };
+
     let mut cost: Option<f64> = None;
     let mut attempt = 1;
     let outcome = loop {
+        if let Some(outcome) = refused {
+            break outcome;
+        }
         if run.is_cancelled() {
             break Outcome::new(NodeStatus::Cancelled, "Cancelled");
         }
         run.log(&shown, format!("--- {} (attempt {}/{}) ---", node.name, attempt, attempts));
-        let outcome = attempt_step(run, scope, node, &context, model.as_deref(), session_to_continue).await;
+        let outcome =
+            attempt_step(run, scope, node, &context, script.as_ref(), model.as_deref(), session_to_continue).await;
         // Every attempt is paid for, the failed ones too.
         if let Some(spent) = outcome.cost_usd {
             cost = Some(cost.unwrap_or(0.0) + spent);
@@ -620,11 +661,65 @@ async fn run_step(
     }
 }
 
+/// Prepare a command and make sure that it may run: rules of the project, then the user.
+async fn allowed_script(run: &Run, scope: &Scope, node: &PipelineNode, context: &Context) -> Result<Script, Outcome> {
+    let shown = scope.shown_id(node);
+    let fail = |message: String| {
+        run.log(&shown, &message);
+        Outcome::new(NodeStatus::Failed, message)
+    };
+    let references = references(run, scope, node, context).map_err(fail)?;
+    let script = prepare_script(scope, node, context, &references).map_err(fail)?;
+
+    let policy = projects::policy(&run.project_path).map_err(fail)?;
+    // As it will run, except for data: it is never read as a command, whatever it contains.
+    let mut written = node.instructions.clone();
+    let mut author: Vec<&Reference> = references.iter().filter(|r| !r.is_data && !r.var.starts_with("AF_SECRET_")).collect();
+    author.sort_by_key(|r| std::cmp::Reverse(r.text.len()));
+    for reference in author {
+        written = written.replace(&reference.text, &reference.value);
+    }
+    let (mut action, mut why) = policy.check(&written);
+    if action == Action::Allow {
+        let mut data = references;
+        for name in given_names(scope, context).into_keys() {
+            for text in [format!("${}", name), format!("${{{}}}", name)] {
+                data.push(Reference { text, var: String::new(), value: String::new(), is_data: true });
+            }
+        }
+        if shell::runs_data(&node.instructions, &data) {
+            action = Action::Ask;
+            why = "runs text that comes from a previous step or an input".into();
+        }
+    }
+    if action == Action::Block {
+        return Err(fail(format!("Blocked by the rules of this project: {}", why)));
+    }
+    if action == Action::Ask {
+        let command = run.secrets.hide(&substitute(&node.instructions, scope, context));
+        let known = |command: &str| run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).contains(command);
+        if !known(&command) {
+            let remaining = context.deadline.map(|d| d.saturating_duration_since(Instant::now()));
+            let preview = text::head(&command, MAX_PREVIEW);
+            let cut = if preview.len() < command.len() { "\n[…] The end is not shown" } else { "" };
+            let question = serde_json::json!({ "reason": why, "command": format!("{}{}", preview, cut) });
+            let outcome = ask_approval(run, scope, node, context, remaining, question).await;
+            if outcome.status != NodeStatus::Success {
+                return Err(outcome);
+            }
+            run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).insert(command);
+        }
+    }
+    Ok(script)
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn attempt_step(
     run: &Arc<Run>,
     scope: &Scope,
     node: &PipelineNode,
     context: &Context,
+    script: Option<&Script>,
     model: Option<&str>,
     session: Option<&Session>,
 ) -> Outcome {
@@ -639,12 +734,12 @@ async fn attempt_step(
         return fail("The time allowed to this step is over".into());
     }
 
-    let mut command = match node.node_type.as_str() {
+    let (mut command, input) = match node.node_type.as_str() {
         "shell" | "git" => {
+            let Some(script) = script else { return fail("This command was not prepared".into()) };
             let mut command = Command::new("bash");
-            command.arg("-c").arg(instructions(scope, node, context, None));
-            command.envs(environment(scope, context));
-            command
+            command.arg("-c").arg(&script.text).envs(script.environment.iter().cloned());
+            (command, None)
         }
         "ai-task" => {
             if let Some(agent) = &node.agent {
@@ -669,19 +764,32 @@ async fn attempt_step(
                 command.args(["--resume", &session.id, "--fork-session"]);
             }
             command.args(["--print", "--output-format", "stream-json", "--verbose"]);
-            command.arg(instructions(scope, node, context, session));
-            command
+            match projects::policy(&run.project_path) {
+                Ok(policy) => command.args(policy.claude_args()),
+                Err(e) => return fail(e),
+            };
+            for name in secrets::used_in(&node.instructions) {
+                match run.secrets.get(&name) {
+                    Ok(value) => command.env(secrets::var_of(&name), value),
+                    Err(e) => return fail(e),
+                };
+            }
+            (command, Some(instructions(scope, node, context, session)))
         }
         #[cfg(test)]
         "crash" => panic!("test of a bug in the engine"),
-        "approval-gate" => return ask_approval(run, scope, node, context, limit).await,
+        "approval-gate" => return ask_approval(run, scope, node, context, limit, serde_json::json!({})).await,
         other => return fail(format!("Unknown step type '{}'", other)),
     };
     command.current_dir(&run.project_path);
 
-    let (app, run_id) = (run.app.clone(), run.id.clone());
-    let log = move |lines| emit_node_log_batch(&app, &run_id, &shown, lines);
-    process::run(command, node.node_type == "ai-task", limit, &run.cancel, log).await
+    let speaker = run.clone();
+    let log = move |lines: Vec<String>| {
+        let lines = lines.iter().map(|l| speaker.secrets.hide(l)).collect();
+        emit_node_log_batch(&speaker.app, &speaker.id, &shown, lines);
+    };
+    let outcome = process::run(command, input, node.node_type == "ai-task", limit, &run.cancel, log).await;
+    Outcome { output: run.secrets.hide(&outcome.output), ..outcome }
 }
 
 async fn ask_approval(
@@ -690,6 +798,7 @@ async fn ask_approval(
     node: &PipelineNode,
     context: &Context,
     limit: Option<Duration>,
+    mut question: serde_json::Value,
 ) -> Outcome {
     let shown = scope.shown_id(node);
     let request = format!("{}{}", context.key_prefix, node.id);
@@ -698,10 +807,11 @@ async fn ask_approval(
     if let Some(active) = run.active.lock().await.as_mut() {
         active.approvals.insert(request.clone(), answer);
     }
-    let _ = run.app.emit(
-        "approval-requested",
-        serde_json::json!({ "run_id": run.id, "request_id": request, "node_id": shown, "name": node.name }),
-    );
+    question["run_id"] = run.id.clone().into();
+    question["request_id"] = request.clone().into();
+    question["node_id"] = shown.clone().into();
+    question["name"] = node.name.clone().into();
+    let _ = run.app.emit("approval-requested", question);
     let time_is_up = async {
         match limit {
             Some(limit) => tokio::time::sleep(limit).await,
@@ -749,9 +859,28 @@ fn substitute(source: &str, scope: &Scope, context: &Context) -> String {
 
 /// What the step is asked to do, everything included.
 fn instructions(scope: &Scope, node: &PipelineNode, context: &Context, session: Option<&Session>) -> String {
-    let mut result = substitute(&node.instructions, scope, context);
     if node.node_type != "ai-task" {
-        return result;
+        return substitute(&node.instructions, scope, context);
+    }
+    // Before data is added: what a previous step wrote cannot ask for a secret.
+    let mut own = node.instructions.clone();
+    let secrets = secrets::used_in(&own);
+    for name in &secrets {
+        let var = format!("${}", secrets::var_of(name));
+        own = own.replace(&format!("${{secret.{}}}", name), &var);
+    }
+    let mut longest_first: Vec<&String> = secrets.iter().collect();
+    longest_first.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    for name in longest_first {
+        own = own.replace(&format!("$secret.{}", name), &format!("${}", secrets::var_of(name)));
+    }
+    let mut result = substitute(&own, scope, context);
+    if !secrets.is_empty() {
+        let vars: Vec<String> = secrets.iter().map(|name| secrets::var_of(name)).collect();
+        result.push_str(&format!(
+            "\n\n--- Secrets ---\nThese variables of the environment hold secrets: {}. Use them by name in commands. Never display their value.",
+            vars.join(", ")
+        ));
     }
     let inputs: Vec<String> = node
         .inputs
@@ -797,15 +926,94 @@ fn instructions(scope: &Scope, node: &PipelineNode, context: &Context, session: 
     result
 }
 
-/// Variables, inputs and previous outputs, for scripts: `$BRANCH_NAME`, `$WORKTREE_PATH`…
-fn environment(scope: &Scope, context: &Context) -> HashMap<String, String> {
-    let named = |map: &HashMap<String, String>| -> Vec<(String, String)> {
-        map.iter().map(|(k, v)| (to_env_var_name(k), v.clone())).collect()
+/// Everything a script can refer to.
+fn references(run: &Run, scope: &Scope, node: &PipelineNode, context: &Context) -> Result<Vec<Reference>, String> {
+    let is_name = |s: &str| {
+        !s.starts_with(|c: char| c.is_ascii_digit()) && !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     };
-    let mut vars = context.variables.clone();
-    vars.extend(named(&scope.inputs));
-    vars.extend(named(&context.outputs));
-    vars
+    let mut taken = HashSet::new();
+    let mut var_for = |kind: &str, key: &str| {
+        let slug: String = key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let mut var = format!("AF_{}_{}", kind, slug);
+        while !taken.insert(var.clone()) {
+            var.push('_');
+        }
+        var
+    };
+    let mut references = Vec::new();
+    let mut add = |texts: Vec<String>, var: String, value: &str, is_data: bool| {
+        let value = value.replace('\0', "");
+        references.extend(texts.into_iter().map(|text| Reference { text, var: var.clone(), value: value.clone(), is_data }));
+    };
+    for (key, value) in by_length(&context.variables) {
+        let var = if is_name(key) { key.clone() } else { var_for("VAR", key) };
+        let is_item = key == "LOOP_ITEM" && context.iteration.is_some();
+        add(vec![format!("${}", key), format!("${{{}}}", key)], var, value, is_item);
+    }
+    for (key, value) in by_length(&scope.inputs) {
+        let mut texts = vec![format!("{{input.{}}}", key), format!("{{{}}}", key)];
+        if !context.variables.contains_key(key) {
+            texts.push(format!("${{{}}}", key));
+        }
+        add(texts, var_for("INPUT", key), value, true);
+    }
+    for (key, value) in by_length(&context.outputs) {
+        add(vec![format!("{{output.{}}}", key)], var_for("OUTPUT", key), value, true);
+    }
+    for name in secrets::used_in(&node.instructions) {
+        let value = run.secrets.get(&name)?;
+        add(vec![format!("$secret.{}", name), format!("${{secret.{}}}", name)], secrets::var_of(&name), value, false);
+    }
+    Ok(references)
+}
+
+fn prepare_script(scope: &Scope, node: &PipelineNode, context: &Context, references: &[Reference]) -> Result<Script, String> {
+    let (text, used) = shell::prepare(&node.instructions, references)?;
+    if let Some(found) = used.iter().find(|f| f.place == Place::Command && shell::has_syntax(&f.reference.value)) {
+        let name = &found.reference.text;
+        return Err(format!("{} holds a whole command line. To run it, write: eval \"{}\"", name, name));
+    }
+    // For the programs that the script starts. What it uses itself comes after, and wins.
+    let mut environment = Vec::new();
+    let mut size = 0;
+    let variables = context.variables.iter().filter(|(k, _)| !k.is_empty() && !k.contains(['=', '\0']));
+    let variables = variables.map(|(k, v)| (k.clone(), v.replace('\0', "")));
+    for (name, value) in variables.chain(given_names(scope, context)) {
+        if value.len() <= MAX_VALUE && size + value.len() <= MAX_ENVIRONMENT {
+            size += value.len();
+            environment.push((name, value));
+        }
+    }
+    for found in used {
+        let Reference { text, var, value, .. } = found.reference;
+        if value.len() > MAX_VALUE {
+            return Err(format!(
+                "{} is too large to be given to a command ({} KB). Write it to a file in the step that produces it",
+                text, value.len() / 1024
+            ));
+        }
+        environment.push((var.clone(), value.clone()));
+    }
+    Ok(Script { text, environment })
+}
+
+/// Inputs and previous results, for scripts: `$BRANCH_NAME`, `$WORKTREE_PATH`… Only under
+/// names chosen in the pipeline: a result must not be able to replace `$PATH`.
+fn given_names(scope: &Scope, context: &Context) -> HashMap<String, String> {
+    let mut chosen: HashSet<String> = HashSet::new();
+    for node in &scope.pipeline.nodes {
+        chosen.extend(node.outputs.iter().cloned());
+        chosen.extend([node.id.clone(), format!("{}_all", node.id), slug(&node.name)]);
+    }
+    let outputs = context.outputs.iter().filter(|(k, _)| chosen.contains(*k));
+    let all = scope.inputs.iter().chain(outputs);
+    all.map(|(k, v)| (to_env_var_name(k), v.replace('\0', "")))
+        .filter(|(k, _)| !k.is_empty() && !k.contains(['=', '\0']) && !RESERVED.contains(&k.as_str()))
+        .collect()
+}
+
+fn slug(name: &str) -> String {
+    name.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect()
 }
 
 /// Names under which the next steps find this output.
@@ -813,9 +1021,8 @@ fn outputs_of(node: &PipelineNode, output: &str) -> HashMap<String, String> {
     if output.is_empty() {
         return HashMap::new();
     }
-    let slug = |c: char| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' };
     let mut outputs = HashMap::from([
-        (node.name.to_lowercase().chars().map(slug).collect(), output.to_string()),
+        (slug(&node.name), output.to_string()),
         (node.id.clone(), output.to_string()),
     ]);
     outputs.extend(parse_structured_outputs(output).unwrap_or_default());
@@ -850,7 +1057,7 @@ impl Run {
     }
 
     fn log(&self, shown_id: &str, line: impl AsRef<str>) {
-        emit_node_log(&self.app, &self.id, shown_id, line.as_ref());
+        emit_node_log(&self.app, &self.id, shown_id, &self.secrets.hide(line.as_ref()));
     }
 
     /// Update the state of a step in the interface.

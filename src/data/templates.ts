@@ -78,8 +78,8 @@ export const TEMPLATES: PipelineTemplate[] = [
         { id: "t3-n1", name: "Lint", type: "shell", instructions: "npm run lint", inputs: [], outputs: [], requires_tools: [], position: { x: 0, y: 0 } },
         { id: "t3-n2", name: "Test", type: "shell", instructions: "npm test", inputs: [], outputs: [], requires_tools: [], position: { x: 250, y: 0 } },
         { id: "t3-n3", name: "Deploy Approval", type: "approval-gate", instructions: "Approve deployment to production", inputs: [], outputs: [], requires_tools: [], position: { x: 500, y: 0 } },
-        { id: "t3-n4", name: "Build", type: "shell", instructions: "$build_command", inputs: [], outputs: [], requires_tools: [], position: { x: 750, y: 0 } },
-        { id: "t3-n5", name: "Deploy", type: "shell", instructions: "$deploy_command", inputs: [], outputs: [], requires_tools: [], position: { x: 1000, y: 0 } },
+        { id: "t3-n4", name: "Build", type: "shell", instructions: "eval \"$build_command\"", inputs: [], outputs: [], requires_tools: [], position: { x: 750, y: 0 } },
+        { id: "t3-n5", name: "Deploy", type: "shell", instructions: "eval \"$deploy_command\"", inputs: [], outputs: [], requires_tools: [], position: { x: 1000, y: 0 } },
       ],
       edges: [
         { id: "t3-e1", from: "t3-n1", to: "t3-n2", condition: "success" },
@@ -132,7 +132,7 @@ export const TEMPLATES: PipelineTemplate[] = [
         { id: "t5-n1", name: "Run Tests", type: "shell", instructions: "npm test", inputs: [], outputs: [], requires_tools: [], position: { x: 0, y: 0 } },
         { id: "t5-n2", name: "Generate Changelog", type: "ai-task", instructions: "Generate a changelog from recent git commits. Categorize changes into Features, Fixes, and Other. Format as markdown.", inputs: [], outputs: ["changelog"], requires_tools: [], position: { x: 300, y: 0 } },
         { id: "t5-n3", name: "Release Approval", type: "approval-gate", instructions: "Review changelog and approve release", inputs: [], outputs: [], requires_tools: [], position: { x: 600, y: 0 } },
-        { id: "t5-n4", name: "Tag Release", type: "shell", instructions: "git tag -a v$version -m \"Release v$version\" && git push --tags", inputs: [], outputs: [], requires_tools: [], position: { x: 900, y: 0 } },
+        { id: "t5-n4", name: "Tag Release", type: "shell", instructions: "git tag -a \"v$version\" -m \"Release v$version\" && git push --tags", inputs: [], outputs: [], requires_tools: [], position: { x: 900, y: 0 } },
       ],
       edges: [
         { id: "t5-e1", from: "t5-n1", to: "t5-n2", condition: "success" },

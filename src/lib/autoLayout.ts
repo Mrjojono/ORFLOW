@@ -31,6 +31,13 @@ export function computeLayout(
     g.setEdge(edge.from, edge.to);
   }
 
+  // Children come after their group, although no edge is drawn between them.
+  for (const node of nodes) {
+    for (const child of node.children ?? []) {
+      if (g.hasNode(child)) g.setEdge(node.id, child);
+    }
+  }
+
   dagre.layout(g);
 
   const positions: Record<string, { x: number; y: number }> = {};

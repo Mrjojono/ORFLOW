@@ -2,7 +2,7 @@
 
 use crate::pipeline_engine::{read_project_pipelines, Pipeline, PipelineNode};
 use crate::runner::{self, PriorStep, Run};
-use crate::{db, graph};
+use crate::{db, graph, project_manager as projects, secrets};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -387,6 +387,7 @@ async fn launch(
     prior: HashMap<String, PriorStep>,
     resumed_from: Option<String>,
 ) -> Result<String, String> {
+    projects::check_trusted(&project_path)?;
     validate_sub_pipeline_refs(&pipeline)?;
     validate_required_tools(&pipeline, &project_path)?;
     graph::group_parents(&pipeline)?;
@@ -419,7 +420,6 @@ async fn launch(
             inputs: serde_json::to_string(&inputs).ok(),
             resumed_from: resumed_from.as_deref(),
             pipeline_hash: &hash_pipeline(&pipeline),
-            // Before secrets are added to it.
             pipeline_json: serde_json::to_string(&pipeline).ok(),
             project_path: &project_path,
         },
@@ -431,7 +431,7 @@ async fn launch(
     }
     emit_run_update(&app, &state);
 
-    let run = Arc::new(Run {
+    let mut run = Run {
         app,
         pool,
         id: run_id.clone(),
@@ -440,12 +440,20 @@ async fn launch(
         active: active_run,
         cancel,
         prior,
-    });
+        secrets: Default::default(),
+        confirmed: Default::default(),
+    };
     tokio::spawn(async move {
-        let mut pipeline = pipeline;
-        for (key, value) in crate::secrets::load_secrets(&run.project_path) {
-            pipeline.variables.insert(format!("secret.{}", key), value);
+        // The system may ask to unlock the keychain: only when it is needed.
+        let uses_secrets = |n: &PipelineNode| n.node_type == "sub-pipeline" || !secrets::used_in(&n.instructions).is_empty();
+        if pipeline.nodes.iter().any(uses_secrets) {
+            let loading = secrets::Secrets::load(run.project_path.clone());
+            tokio::select! {
+                secrets = loading => run.secrets = secrets,
+                _ = crate::process::cancelled(&run.cancel) => {}
+            }
         }
+        let run = Arc::new(run);
         // In its own task: whatever happens inside, the slot below is freed.
         let status = tokio::spawn(runner::run_pipeline(run.clone(), pipeline, inputs)).await;
         let status = status.unwrap_or_else(|e| {

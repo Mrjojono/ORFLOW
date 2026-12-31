@@ -3,8 +3,7 @@ import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useUIStore } from "../../stores/uiStore";
 import { logError, addToast } from "../../lib/errorReporter";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { exportPipelineFile, importPipelineFile } from "../../lib/tauri";
 import GeneratePrompt from "../modals/GeneratePrompt";
 import TemplatePickerModal from "../modals/TemplatePickerModal";
 export default function PipelineSelector() {
@@ -266,20 +265,12 @@ export default function PipelineSelector() {
             <button
               onClick={async () => {
                 try {
-                  const selected = await openDialog({
-                    filters: [{ name: "Pipeline JSON", extensions: ["json"] }],
-                    multiple: false,
-                  });
-                  if (!selected || !currentProject) return;
-                  const text = await readTextFile(selected as string);
-                  const pipeline = JSON.parse(text);
-                  if (pipeline.name && pipeline.nodes) {
-                    setOpen(false);
-                    await createPipeline(currentProject.path, pipeline);
-                    addToast("Pipeline imported successfully", "info");
-                  } else {
-                    addToast("Invalid pipeline file: missing name or nodes");
-                  }
+                  if (!currentProject) return;
+                  const pipeline = await importPipelineFile();
+                  if (!pipeline) return;
+                  setOpen(false);
+                  await createPipeline(currentProject.path, pipeline);
+                  addToast("Pipeline imported successfully", "info");
                 } catch (err) {
                   logError(`Import failed: ${err}`, "PipelineSelector");
                   addToast(`Import failed: ${err}`);
@@ -306,14 +297,9 @@ export default function PipelineSelector() {
               <button
                 onClick={async () => {
                   try {
-                    const dest = await saveDialog({
-                      defaultPath: `${currentPipeline.name}.pipeline.json`,
-                      filters: [{ name: "Pipeline JSON", extensions: ["json"] }],
-                    });
-                    if (!dest) return;
                     flushDraft();
-                    const json = JSON.stringify(usePipelineStore.getState().currentPipeline, null, 2);
-                    await writeTextFile(dest, json);
+                    const { currentPipeline } = usePipelineStore.getState();
+                    if (!currentPipeline || !(await exportPipelineFile(currentPipeline))) return;
                     setOpen(false);
                     addToast("Pipeline exported successfully", "info");
                   } catch (err) {
