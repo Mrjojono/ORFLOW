@@ -4,7 +4,16 @@ import { useAgentStore } from "../../stores/agentStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import type { NodeType, PipelineNode, RetryPolicy } from "../../types/pipeline";
 import { NODE_TYPE_META } from "../../types/pipeline";
-import NodeIcon from "../canvas/nodes/NodeIcons";
+import { Check, Eye, MousePointerClick, Pencil, Plus } from "lucide-react";
+import { Button } from "../ui/button";
+import { CheckField, Checkbox } from "../ui/checkbox";
+import { ConfirmDelete } from "../ui/confirm-delete";
+import { Field, Hint } from "../ui/field";
+import { Input, NumberInput, Textarea } from "../ui/input";
+import { Select } from "../ui/select";
+import { EmptyState, SheetBody, SheetFooter, SheetSection } from "../ui/sheet";
+import { NodeIconTile } from "../canvas/nodes/NodeIcons";
+import { MODEL_OPTIONS } from "../../data/models";
 import { HelpIcon } from "../HintOverlay";
 import { useDraft } from "../../hooks/useDraft";
 
@@ -13,6 +22,13 @@ const isComment = (type: string) => type === "comment";
 const isCodeNode = (type: string) => type === "shell" || type === "git";
 const isLoop = (type: string) => type === "loop";
 const isParallelOrLoop = (type: string) => type === "parallel" || type === "loop";
+
+const SEPARATORS = [
+  { value: "newline", label: "Newline" },
+  { value: "comma", label: "Comma" },
+  { value: "space", label: "Space" },
+  { value: "tab", label: "Tab" },
+];
 
 const TIMEOUT_OPTIONS = [
   { label: "None", value: 0 },
@@ -188,9 +204,7 @@ export default memo(function NodeConfig() {
 
   if (!node) {
     return (
-      <div className="flex h-full items-center justify-center p-4 text-sm text-zinc-500">
-        Select a node on the canvas to configure it
-      </div>
+      <EmptyState icon={<MousePointerClick />} title="Select a node on the canvas to configure it" />
     );
   }
 
@@ -233,536 +247,346 @@ export default memo(function NodeConfig() {
     return "Describe what this step should do...";
   };
 
+  const comment = isComment(node.type);
+  const aiTask = node.type === "ai-task";
+
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-col gap-4 overflow-y-auto p-4">
-        {/* Node type badge */}
-        <div className="flex items-center gap-2">
-          <NodeIcon type={node.type as NodeType} className="h-4 w-4" />
-          <span className="text-xs font-medium text-zinc-400">
-            {isSimple ? meta.friendlyLabel : meta.label}
-          </span>
-          {!isSimple && (
-            <span className="text-[10px] text-zinc-600">{node.id}</span>
-          )}
-        </div>
-
-        {/* Name */}
-        <div>
-          <label className="mb-1 block text-xs font-medium text-zinc-400">
-            Name
-          </label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-          />
-        </div>
-
-        {/* Comment mode: show only text area */}
-        {isComment(node.type) && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              {isSimple ? "Note" : "Comment Text"}
-            </label>
-            <textarea
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-              rows={6}
-              className="w-full resize-none rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-              placeholder="Write your comment or note here..."
-            />
-          </div>
-        )}
-
-        {/* Sub-pipeline selector */}
-        {!isComment(node.type) && isSubPipeline(node.type) && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Pipeline
-            </label>
-            <select
-              value={pipeline_ref}
-              onChange={(e) => setPipelineRef(e.target.value)}
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-            >
-              <option value="">
-                Select a pipeline...
-              </option>
-              {pipelines
-                .filter((p) => p.name !== currentPipeline?.name)
-                .map((p) => (
-                  <option key={p.path} value={p.name}>
-                    {p.name}
-                  </option>
-                ))}
-            </select>
-            <p className="mt-1 text-[10px] text-zinc-600">
-              Executes the selected pipeline with full orchestration
-            </p>
-          </div>
-        )}
-
-        {/* "Use output from" dropdown (Simple Mode only) */}
-        {isSimple && !isComment(node.type) && !isSubPipeline(node.type) && upstreamNodes.length > 0 && (
-          <div>
-            <label className="mb-1 flex items-center gap-1 text-xs font-medium text-zinc-400">
-              Use output from
-              <HelpIcon text="Insert a reference to a previous step's output into the instructions below." />
-            </label>
-            <div className="flex flex-wrap gap-1">
-              {upstreamNodes.map((un) => (
-                <button
-                  key={un.id}
-                  type="button"
-                  onClick={() => insertOutputRef(un.id)}
-                  className={`rounded border px-2 py-1 text-[11px] transition-colors ${
-                    instructions.includes(`{output.${un.id}}`)
-                      ? "border-violet-500/50 bg-violet-500/10 text-violet-300"
-                      : "border-zinc-700 bg-zinc-800 text-zinc-400 hover:border-violet-500/30 hover:text-zinc-200"
-                  }`}
-                >
-                  {un.name}
-                </button>
-              ))}
+      <SheetBody>
+        <SheetSection>
+          {/* Node type */}
+          <div className="flex items-center gap-2.5">
+            <NodeIconTile type={node.type as NodeType} />
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-secondary">
+                {isSimple ? meta.friendlyLabel : meta.label}
+              </div>
+              {!isSimple && <div className="truncate font-mono text-2xs text-subtle">{node.id}</div>}
             </div>
           </div>
-        )}
 
-        {/* Instructions (hidden for sub-pipeline and comment nodes) */}
-        {!isSubPipeline(node.type) && !isComment(node.type) && (
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="flex items-center gap-1 text-xs font-medium text-zinc-400">
-                {getInstructionLabel()}
-                {isSimple && (
-                  <HelpIcon text="Tell Claude what to do. Be specific about the expected output." />
-                )}
-              </label>
-              {!isSimple && (
-                <button
-                  type="button"
-                  onClick={() => setShowPreview((p) => !p)}
-                  className="rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 hover:bg-zinc-700 hover:text-zinc-300"
-                >
-                  {showPreview ? "Edit" : "Preview"}
-                </button>
+          <Field label="Name">
+            {(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}
+          </Field>
+
+          {/* Comment mode: show only text area */}
+          {comment && (
+            <Field label={isSimple ? "Note" : "Comment Text"}>
+              {(id) => (
+                <Textarea
+                  id={id}
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  rows={6}
+                  placeholder="Write your comment or note here..."
+                />
               )}
+            </Field>
+          )}
+
+          {/* Sub-pipeline selector */}
+          {isSubPipeline(node.type) && (
+            <Field label="Pipeline" hint="Executes the selected pipeline with full orchestration">
+              {(id) => (
+                <Select
+                  id={id}
+                  value={pipeline_ref}
+                  onValueChange={setPipelineRef}
+                  options={[
+                    { value: "", label: "Select a pipeline..." },
+                    ...pipelines
+                      .filter((p) => p.name !== currentPipeline?.name)
+                      .map((p) => ({ value: p.name, label: p.name })),
+                  ]}
+                />
+              )}
+            </Field>
+          )}
+
+          {/* "Use output from" (Simple Mode only) */}
+          {isSimple && !comment && !isSubPipeline(node.type) && upstreamNodes.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex min-h-5 items-center gap-1.5 text-xs font-medium text-muted">
+                Use output from
+                <HelpIcon text="Insert a reference to a previous step's output into the instructions below." />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {upstreamNodes.map((un) => {
+                  const used = instructions.includes(`{output.${un.id}}`);
+                  return (
+                    <Button key={un.id} type="button" variant={used ? "secondary" : "outline"} size="sm" onClick={() => insertOutputRef(un.id)}>
+                      {used ? <Check /> : <Plus />}
+                      {un.name}
+                    </Button>
+                  );
+                })}
+              </div>
             </div>
-            {showPreview && !isSimple ? (
-              <div
-                className="markdown-preview w-full overflow-y-auto rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200"
-                style={{ minHeight: "7.5rem" }}
-                dangerouslySetInnerHTML={{ __html: previewHtml }}
-              />
-            ) : (
-              <textarea
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
-                rows={isSimple ? 4 : 5}
-                className={`w-full resize-none rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none ${
-                  !isSimple ? "font-mono" : ""
-                }`}
-                placeholder={getInstructionPlaceholder()}
-              />
-            )}
-          </div>
-        )}
+          )}
 
-        {/* Loop separator (advanced mode only in simple mode) */}
-        {isLoop(node.type) && !isSimple && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Separator
-            </label>
-            <select
-              value={["newline", "comma", "space", "tab"].includes(loopSeparator) ? loopSeparator : "custom"}
-              onChange={(e) => setLoopSeparator(e.target.value === "custom" ? "" : e.target.value)}
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
+          {/* Instructions (hidden for sub-pipeline and comment nodes) */}
+          {!isSubPipeline(node.type) && !comment && (
+            <Field
+              label={getInstructionLabel()}
+              help={isSimple && <HelpIcon text="Tell Claude what to do. Be specific about the expected output." />}
+              action={
+                !isSimple && (
+                  <Button type="button" variant="ghost" size="xs" onClick={() => setShowPreview((p) => !p)}>
+                    {showPreview ? <Pencil /> : <Eye />}
+                    {showPreview ? "Edit" : "Preview"}
+                  </Button>
+                )
+              }
             >
-              <option value="newline">Newline</option>
-              <option value="comma">Comma</option>
-              <option value="space">Space</option>
-              <option value="tab">Tab</option>
-              <option value="custom">Custom</option>
-            </select>
-            {!["newline", "comma", "space", "tab"].includes(loopSeparator) && (
-              <input
-                type="text"
-                value={loopSeparator}
-                onChange={(e) => setLoopSeparator(e.target.value)}
-                placeholder="e.g., || or ; or any delimiter"
-                className="mt-1 w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 font-mono text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-              />
-            )}
-            <p className="mt-1 text-[10px] text-zinc-600">
-              How to split the items source into individual items
-            </p>
-          </div>
-        )}
+              {(id) =>
+                showPreview && !isSimple ? (
+                  <div
+                    className="markdown-preview min-h-30 w-full overflow-y-auto rounded-md border border-border bg-field px-2.5 py-1.5 text-sm"
+                    dangerouslySetInnerHTML={{ __html: previewHtml }}
+                  />
+                ) : (
+                  <Textarea
+                    id={id}
+                    value={instructions}
+                    onChange={(e) => setInstructions(e.target.value)}
+                    rows={isSimple ? 5 : 7}
+                    className={isSimple ? undefined : "font-mono text-xs"}
+                    placeholder={getInstructionPlaceholder()}
+                  />
+                )
+              }
+            </Field>
+          )}
+        </SheetSection>
 
-        {/* Loop max iterations (advanced mode only) */}
-        {isLoop(node.type) && !isSimple && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Max Iterations
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={1000}
-              value={maxIterations}
-              onChange={(e) => setMaxIterations(Number(e.target.value))}
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-            />
-            <p className="mt-1 text-[10px] text-zinc-600">
-              Safety limit to prevent runaway loops
-            </p>
-          </div>
-        )}
-
-        {/* Loop model override (advanced mode only) */}
-        {isLoop(node.type) && !isSimple && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Loop Model
-            </label>
-            <select
-              value={loopModel}
-              onChange={(e) => setLoopModel(e.target.value)}
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-            >
-              <option value="">(use child/pipeline default)</option>
-              <option value="claude-sonnet-4-6">Sonnet 4.6</option>
-              <option value="claude-opus-4-6">Opus 4.6</option>
-              <option value="claude-haiku-4-5-20251001">Haiku 4.5</option>
-            </select>
-            <p className="mt-1 text-[10px] text-zinc-600">
-              Override the model used for all child nodes in this loop
-            </p>
-          </div>
-        )}
-
-        {/* Children (parallel and loop groups) */}
+        {/* Loop and parallel groups */}
         {isParallelOrLoop(node.type) && currentPipeline && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Children
-            </label>
-            <div className="rounded border border-zinc-700 bg-zinc-800 p-2 max-h-40 overflow-y-auto">
-              {eligibleChildNodes.map((n) => (
-                  <label key={n.id} className="flex items-center gap-2 rounded px-1 py-1 hover:bg-zinc-700/50 cursor-pointer">
-                    <input
-                      type="checkbox"
+          <SheetSection title={isLoop(node.type) ? "Loop" : "Group"}>
+            <div className="flex flex-col gap-1.5">
+              <div className="text-xs font-medium text-muted">Children</div>
+              <div className="max-h-44 overflow-y-auto rounded-md border border-border bg-field p-1">
+                {eligibleChildNodes.map((n) => (
+                  <label key={n.id} className="flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 hover:bg-hover">
+                    <Checkbox
                       checked={children.includes(n.id)}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setChildren([...children, n.id]);
-                        } else {
-                          setChildren(children.filter((c) => c !== n.id));
-                        }
-                      }}
-                      className="h-3 w-3 rounded border-zinc-600 bg-zinc-800 text-violet-500 focus:ring-violet-500"
+                      onCheckedChange={(checked) =>
+                        setChildren(checked === true ? [...children, n.id] : children.filter((c) => c !== n.id))
+                      }
                     />
-                    <span className="text-xs text-zinc-300">{n.name}</span>
-                    <span className="text-[10px] text-zinc-600">{n.type}</span>
+                    <span className="min-w-0 flex-1 truncate text-xs text-secondary">{n.name}</span>
+                    <span className="text-2xs text-subtle">{NODE_TYPE_META[n.type].label}</span>
                   </label>
                 ))}
-              {eligibleChildNodes.length === 0 && (
-                <p className="text-[10px] text-zinc-600 px-1">No other nodes in pipeline</p>
-              )}
+                {eligibleChildNodes.length === 0 && (
+                  <p className="px-1.5 py-1 text-xs text-subtle">No other nodes in pipeline</p>
+                )}
+              </div>
+              <Hint>
+                {isLoop(node.type)
+                  ? "Nodes to execute for each iteration"
+                  : "Nodes to execute in parallel"}
+              </Hint>
             </div>
-            <p className="mt-1 text-[10px] text-zinc-600">
-              {isLoop(node.type)
-                ? "Nodes to execute for each iteration"
-                : "Nodes to execute in parallel"}
-            </p>
-          </div>
-        )}
 
-        {/* Agent selector (AI tasks only, not comments) */}
-        {!isComment(node.type) && node.type === "ai-task" && (
-          <div>
-            <label className="mb-1 flex items-center gap-1 text-xs font-medium text-zinc-400">
-              Agent
-              {isSimple && (
-                <HelpIcon text="Choose a pre-configured Claude agent, or leave blank for the default." />
-              )}
-            </label>
-            <select
-              value={agent}
-              onChange={(e) => setAgent(e.target.value)}
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-            >
-              <option value="">None (use instructions only)</option>
-              {filteredAgents.map((a) => (
-                  <option key={a.path} value={a.name}>
-                    {a.display_name ?? a.name}{a.origin === "pipeline" ? " (pipeline)" : ""}
-                  </option>
-                ))}
-            </select>
-            {!isSimple && (
-              <p className="mt-1 text-[10px] text-zinc-600">
-                {agent
-                  ? `Will run: claude --agent ${agent} --print "..."`
-                  : "Will run: claude --print \"...\""}
-              </p>
+            {isLoop(node.type) && !isSimple && (
+              <>
+                <Field label="Separator" hint="How to split the items source into individual items">
+                  {(id) => (
+                    <>
+                      <Select
+                        id={id}
+                        value={SEPARATORS.some((o) => o.value === loopSeparator) ? loopSeparator : "custom"}
+                        onValueChange={(v) => setLoopSeparator(v === "custom" ? "" : v)}
+                        options={[...SEPARATORS, { value: "custom", label: "Custom" }]}
+                      />
+                      {!SEPARATORS.some((o) => o.value === loopSeparator) && (
+                        <Input
+                          aria-label="Custom separator"
+                          value={loopSeparator}
+                          onChange={(e) => setLoopSeparator(e.target.value)}
+                          placeholder="e.g., || or ; or any delimiter"
+                          className="font-mono"
+                        />
+                      )}
+                    </>
+                  )}
+                </Field>
+
+                <Field label="Max Iterations" hint="Safety limit to prevent runaway loops">
+                  {(id) => (
+                    <NumberInput id={id} min={1} max={1000} value={maxIterations} onChange={(e) => setMaxIterations(Number(e.target.value))} />
+                  )}
+                </Field>
+
+                <Field label="Loop Model" hint="Override the model used for all child nodes in this loop">
+                  {(id) => (
+                    <Select
+                      id={id}
+                      value={loopModel}
+                      onValueChange={setLoopModel}
+                      options={[{ value: "", label: "(use child/pipeline default)" }, ...MODEL_OPTIONS]}
+                    />
+                  )}
+                </Field>
+              </>
             )}
-          </div>
+          </SheetSection>
         )}
 
-        {/* Model selector (AI tasks only) */}
-        {!isComment(node.type) && node.type === "ai-task" && (
-          <div>
-            <label className="mb-1 flex items-center gap-1 text-xs font-medium text-zinc-400">
-              Model
-              {isSimple && (
-                <HelpIcon text="Pick which AI model to use. Haiku is fastest, Opus is most capable." />
-              )}
-            </label>
-            <select
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
+        {/* AI tasks */}
+        {aiTask && (
+          <SheetSection title="Claude">
+            <Field
+              label="Agent"
+              help={isSimple && <HelpIcon text="Choose a pre-configured Claude agent, or leave blank for the default." />}
+              hint={
+                !isSimple &&
+                (agent
+                  ? `Will run: claude --agent ${agent} --print "..."`
+                  : "Will run: claude --print \"...\"")
+              }
             >
-              <option value="">(default)</option>
-              <option value="claude-sonnet-4-6">Sonnet 4.6</option>
-              <option value="claude-opus-4-6">Opus 4.6</option>
-              <option value="claude-haiku-4-5-20251001">Haiku 4.5</option>
-            </select>
-            {!isSimple && (
-              <p className="mt-1 text-[10px] text-zinc-600">
-                {model
+              {(id) => (
+                <Select
+                  id={id}
+                  value={agent}
+                  onValueChange={setAgent}
+                  options={[
+                    { value: "", label: "None (use instructions only)" },
+                    ...filteredAgents.map((a) => ({
+                      value: a.name,
+                      label: a.display_name ?? a.name,
+                      hint: a.origin === "pipeline" ? "pipeline" : undefined,
+                    })),
+                  ]}
+                />
+              )}
+            </Field>
+
+            <Field
+              label="Model"
+              help={isSimple && <HelpIcon text="Pick which AI model to use. Haiku is fastest, Opus is most capable." />}
+              hint={
+                !isSimple &&
+                (model
                   ? `Will use: --model ${model}`
                   : currentPipeline?.default_model
                     ? `Uses pipeline default: ${currentPipeline.default_model}`
-                    : "Uses default model"}
-              </p>
-            )}
-          </div>
-        )}
+                    : "Uses default model")
+              }
+            >
+              {(id) => (
+                <Select
+                  id={id}
+                  value={model}
+                  onValueChange={setModel}
+                  options={[{ value: "", label: "(default)" }, ...MODEL_OPTIONS]}
+                />
+              )}
+            </Field>
 
-        {/* Cache output (AI tasks only) */}
-        {!isComment(node.type) && node.type === "ai-task" && (
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              id="cache-output"
-              checked={cache}
-              onChange={(e) => setCache(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-zinc-600 bg-zinc-800 text-violet-500 focus:ring-violet-500"
-            />
-            <label htmlFor="cache-output" className="text-xs text-zinc-400">
-              Cache output
-            </label>
-            <span className="text-[10px] text-zinc-600">
-              Reuse result if instructions haven't changed
-            </span>
-          </div>
-        )}
-
-        {/* Required MCP Tools (advanced mode only) */}
-        {!isSimple && !isComment(node.type) && node.type === "ai-task" && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Required MCP Tools
-            </label>
-            <input
-              type="text"
-              value={requiresTools}
-              onChange={(e) => setRequiresTools(e.target.value)}
-              placeholder="e.g., mcp-atlassian, github-mcp"
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-            />
-            <p className="mt-1 text-[10px] text-zinc-600">
-              Comma-separated MCP server names. Pipeline will fail before running if any are missing.
-            </p>
-          </div>
-        )}
-
-        {/* Inputs (advanced mode only) */}
-        {!isSimple && !isComment(node.type) && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Inputs
-            </label>
-            <input
-              type="text"
-              value={inputs}
-              onChange={(e) => setInputs(e.target.value)}
-              placeholder="comma-separated input names"
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-            />
-          </div>
-        )}
-
-        {/* Outputs (advanced mode only) */}
-        {!isSimple && !isComment(node.type) && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Outputs
-            </label>
-            <input
-              type="text"
-              value={outputs}
-              onChange={(e) => setOutputs(e.target.value)}
-              placeholder="comma-separated output names"
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-            />
-          </div>
-        )}
-
-        {/* Retry — Simple Mode: checkbox, Advanced Mode: full controls */}
-        {!isComment(node.type) && (
-          isSimple ? (
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="simple-retry"
-                checked={simpleRetry}
-                onChange={(e) => {
-                  setSimpleRetry(e.target.checked);
-                  if (e.target.checked) {
-                    setRetryMax(3);
-                    setRetryDelay(5);
-                  } else {
-                    setRetryMax(0);
-                    setRetryDelay(0);
-                  }
-                }}
-                className="h-3.5 w-3.5 rounded border-zinc-600 bg-zinc-800 text-violet-500 focus:ring-violet-500"
-              />
-              <label htmlFor="simple-retry" className="flex items-center gap-1 text-xs text-zinc-400">
-                Retry on failure
-                <HelpIcon text="If this step fails, retry it automatically up to 3 times." />
-              </label>
-            </div>
-          ) : (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-400">
-                Retry Policy
-              </label>
-              <div className="flex gap-2">
-                <div className="flex-1">
-                  <label className="mb-0.5 block text-[10px] text-zinc-500">
-                    Max attempts
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={retryMax}
-                    onChange={(e) => setRetryMax(Number(e.target.value))}
-                    className="w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-                  />
-                </div>
-                <div className="flex-1">
-                  <label className="mb-0.5 block text-[10px] text-zinc-500">
-                    Delay (sec)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={retryDelay}
-                    onChange={(e) => setRetryDelay(Number(e.target.value))}
-                    className="w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-          )
-        )}
-
-        {/* Timeout — Simple Mode: dropdown, Advanced Mode: number input */}
-        {!isComment(node.type) && (
-          isSimple ? (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-400">
-                Timeout
-              </label>
-              <select
-                value={TIMEOUT_OPTIONS.some((o) => o.value === timeout) ? timeout : 0}
-                onChange={(e) => setTimeout_(Number(e.target.value))}
-                className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
+            {/* Required MCP Tools (advanced mode only) */}
+            {!isSimple && (
+              <Field
+                label="Required MCP Tools"
+                hint="Comma-separated MCP server names. Pipeline will fail before running if any are missing."
               >
-                {TIMEOUT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-400">
-                {isLoop(node.type) ? "Per-Iteration Timeout (seconds)" : "Timeout (seconds)"}
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={timeout}
-                onChange={(e) => setTimeout_(Number(e.target.value))}
-                placeholder="0 = no timeout"
-                className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
-              />
-            </div>
-          )
-        )}
+                {(id) => (
+                  <Input id={id} value={requiresTools} onChange={(e) => setRequiresTools(e.target.value)} placeholder="e.g., mcp-atlassian, github-mcp" />
+                )}
+              </Field>
+            )}
 
-        {/* Total Loop Timeout (advanced mode only) */}
-        {isLoop(node.type) && !isSimple && (
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
-              Total Loop Timeout (seconds)
-            </label>
-            <input
-              type="number"
-              min={0}
-              value={loopTimeout}
-              onChange={(e) => setLoopTimeout(Number(e.target.value))}
-              placeholder="0 = no limit"
-              className="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
+            <CheckField
+              id="cache-output"
+              label="Cache output"
+              hint="Reuse result if instructions haven't changed"
+              checked={cache}
+              onCheckedChange={setCache}
             />
-            <p className="mt-1 text-[10px] text-zinc-600">
-              Maximum wall-clock time for all iterations combined
-            </p>
-          </div>
+          </SheetSection>
         )}
 
-        {/* Apply */}
-        <button
-          onClick={flushDraft}
-          className="rounded bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500"
-        >
-          Apply Changes
-        </button>
-      </div>
-
-      {/* Delete */}
-      <div className="border-t border-zinc-700 px-4 py-3">
-        {confirmDelete ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-red-400">Delete this node?</span>
-            <button
-              onClick={handleDelete}
-              className="rounded bg-red-600 px-2 py-1 text-xs text-white hover:bg-red-500"
-            >
-              Confirm
-            </button>
-            <button
-              onClick={() => setConfirmDelete(false)}
-              className="rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800"
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <button
-            onClick={() => setConfirmDelete(true)}
-            className="text-xs text-zinc-500 hover:text-red-400"
-          >
-            Delete node
-          </button>
+        {/* Data (advanced mode only) */}
+        {!isSimple && !comment && (
+          <SheetSection title="Data">
+            <Field label="Inputs">
+              {(id) => (
+                <Input id={id} value={inputs} onChange={(e) => setInputs(e.target.value)} placeholder="comma-separated input names" />
+              )}
+            </Field>
+            <Field label="Outputs">
+              {(id) => (
+                <Input id={id} value={outputs} onChange={(e) => setOutputs(e.target.value)} placeholder="comma-separated output names" />
+              )}
+            </Field>
+          </SheetSection>
         )}
-      </div>
+
+        {/* Retry and timeout — Simple Mode: a box and a list, Advanced Mode: numbers */}
+        {!comment && (
+          <SheetSection title="Execution">
+            {isSimple ? (
+              <>
+                <CheckField
+                  id="simple-retry"
+                  label="Retry on failure"
+                  help={<HelpIcon text="If this step fails, retry it automatically up to 3 times." />}
+                  checked={simpleRetry}
+                  onCheckedChange={(checked) => {
+                    setSimpleRetry(checked);
+                    setRetryMax(checked ? 3 : 0);
+                    setRetryDelay(checked ? 5 : 0);
+                  }}
+                />
+                <Field label="Timeout">
+                  {(id) => (
+                    <Select
+                      id={id}
+                      value={String(TIMEOUT_OPTIONS.some((o) => o.value === timeout) ? timeout : 0)}
+                      onValueChange={(v) => setTimeout_(Number(v))}
+                      options={TIMEOUT_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))}
+                    />
+                  )}
+                </Field>
+              </>
+            ) : (
+              <>
+                <fieldset>
+                  <legend className="mb-1.5 text-xs font-medium text-muted">Retry Policy</legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label={<span className="font-normal">Max attempts</span>}>
+                      {(id) => <NumberInput id={id} min={0} value={retryMax} onChange={(e) => setRetryMax(Number(e.target.value))} />}
+                    </Field>
+                    <Field label={<span className="font-normal">Delay (sec)</span>}>
+                      {(id) => <NumberInput id={id} min={0} value={retryDelay} onChange={(e) => setRetryDelay(Number(e.target.value))} />}
+                    </Field>
+                  </div>
+                </fieldset>
+
+                <Field label={isLoop(node.type) ? "Per-Iteration Timeout (seconds)" : "Timeout (seconds)"}>
+                  {(id) => (
+                    <NumberInput id={id} min={0} value={timeout} onChange={(e) => setTimeout_(Number(e.target.value))} placeholder="0 = no timeout" />
+                  )}
+                </Field>
+
+                {isLoop(node.type) && (
+                  <Field label="Total Loop Timeout (seconds)" hint="Maximum wall-clock time for all iterations combined">
+                    {(id) => (
+                      <NumberInput id={id} min={0} value={loopTimeout} onChange={(e) => setLoopTimeout(Number(e.target.value))} placeholder="0 = no limit" />
+                    )}
+                  </Field>
+                )}
+              </>
+            )}
+          </SheetSection>
+        )}
+      </SheetBody>
+
+      <SheetFooter>
+        <ConfirmDelete label="Delete node" question="Delete this node?" asking={confirmDelete} onAsk={setConfirmDelete} onConfirm={handleDelete} />
+        {!confirmDelete && <Button variant="primary" onClick={flushDraft}>Apply Changes</Button>}
+      </SheetFooter>
     </div>
   );
 });

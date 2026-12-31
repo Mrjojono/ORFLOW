@@ -5,6 +5,10 @@ import { requestRun } from "../lib/requestRun";
 import { exportPipelineFile } from "../lib/tauri";
 import { addToast } from "../lib/errorReporter";
 
+/** Everything that already answers to Space when it has the focus. */
+const SPACE_CONTROLS =
+  "button, a[href], select, summary, [role=combobox], [role=checkbox], [role=switch], [role=radio], [role=tab], [role=menuitem], [role=option], [role=dialog]";
+
 export function useKeyboardShortcuts() {
   const savePipeline = usePipelineStore((s) => s.savePipeline);
   const selectedNodeId = usePipelineStore((s) => s.selectedNodeId);
@@ -23,6 +27,7 @@ export function useKeyboardShortcuts() {
 
       // Escape — close panel
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return; // it closed a menu or a window above the panel
         e.preventDefault();
         closePanel();
         return;
@@ -41,7 +46,7 @@ export function useKeyboardShortcuts() {
         !isMod &&
         !(e.target instanceof HTMLInputElement) &&
         !(e.target instanceof HTMLTextAreaElement) &&
-        !(e.target instanceof HTMLSelectElement)
+        !(e.target instanceof Element && e.target.closest(SPACE_CONTROLS))
       ) {
         e.preventDefault();
         triggerFitView();
@@ -57,7 +62,7 @@ export function useKeyboardShortcuts() {
         e.key === "c" &&
         !(e.target instanceof HTMLInputElement) &&
         !(e.target instanceof HTMLTextAreaElement) &&
-        !(e.target instanceof HTMLSelectElement)
+        !(e.target instanceof Element && e.target.closest("[role=combobox]"))
       ) {
         if (selectedNodeId) {
           e.preventDefault();
@@ -72,7 +77,7 @@ export function useKeyboardShortcuts() {
         e.key === "v" &&
         !(e.target instanceof HTMLInputElement) &&
         !(e.target instanceof HTMLTextAreaElement) &&
-        !(e.target instanceof HTMLSelectElement)
+        !(e.target instanceof Element && e.target.closest("[role=combobox]"))
       ) {
         e.preventDefault();
         pasteNode();

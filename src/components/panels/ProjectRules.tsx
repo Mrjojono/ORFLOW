@@ -3,22 +3,18 @@ import { getPolicy, setPolicy } from "../../lib/tauri";
 import { useProjectStore } from "../../stores/projectStore";
 import { addToast } from "../../lib/errorReporter";
 import type { Policy, RuleAction } from "../../types/policy";
+import { Lock, ShieldCheck, Trash2 } from "lucide-react";
+import { Button } from "../ui/button";
+import { Field, Hint } from "../ui/field";
+import { Input } from "../ui/input";
+import { Select } from "../ui/select";
+import { SheetSection } from "../ui/sheet";
 
-const ACTIONS: [RuleAction, string][] = [["allow", "Allowed"], ["ask", "Ask me"], ["block", "Blocked"]];
-const FIELD = "rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-200 focus:border-violet-500 focus:outline-none";
-
-function ActionSelect({ label, value, onChange, choices = ACTIONS }: {
-  label: string;
-  value: RuleAction;
-  onChange: (action: RuleAction) => void;
-  choices?: [RuleAction, string][];
-}) {
-  return (
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as RuleAction)} className={FIELD}>
-      {choices.map(([action, name]) => <option key={action} value={action}>{name}</option>)}
-    </select>
-  );
-}
+const ACTIONS: { value: RuleAction; label: string }[] = [
+  { value: "allow", label: "Allowed" },
+  { value: "ask", label: "Ask me" },
+  { value: "block", label: "Blocked" },
+];
 
 /** What the open project may do by itself. Each change is saved at once. */
 export default function ProjectRules() {
@@ -57,73 +53,94 @@ export default function ProjectRules() {
   };
 
   return (
-    <div>
-      <h3 className="mb-1.5 text-sm font-medium text-zinc-300">Rules for {project.name}</h3>
-      <div className="mb-3 flex items-center justify-between gap-2 text-xs text-zinc-400">
-        <span>{project.trusted ? "This project is trusted: it can run commands." : "Read only: nothing can run."}</span>
-        <button
+    <SheetSection title={`Rules for ${project.name}`}>
+      <div className="flex items-center gap-3 rounded-lg border border-border bg-elevated py-2 pr-2 pl-3">
+        {project.trusted
+          ? <ShieldCheck className="size-4 shrink-0 text-success" />
+          : <Lock className="size-4 shrink-0 text-warning" />}
+        <span className="min-w-0 flex-1 text-xs text-secondary">
+          {project.trusted ? "This project is trusted: it can run commands." : "Read only: nothing can run."}
+        </span>
+        <Button
+          size="sm"
+          variant={project.trusted ? "outline" : "secondary"}
           onClick={() => setTrusted(!project.trusted).catch((e) => addToast(String(e)))}
-          className="shrink-0 rounded bg-zinc-700 px-2 py-1 text-zinc-300 hover:bg-zinc-600"
         >
           {project.trusted ? "Stop trusting" : "Trust"}
-        </button>
+        </Button>
       </div>
 
-      <p className="mb-2 text-xs text-zinc-500">
-        Commands of Shell and Git steps. <code>*</code> stands for anything. The strictest rule wins, except that
-        “Allowed” overrides “Ask me”. Claude cannot ask during a run: it is refused what is “Ask me” or “Blocked”.
-      </p>
-      <ul className="flex flex-col gap-1.5">
-        {policy.rules.map((rule, i) => (
-          <li key={rule.pattern} className="flex items-center gap-1.5">
-            <code className="min-w-0 flex-1 truncate text-xs text-zinc-200">{rule.pattern}</code>
-            <ActionSelect
-              label={`Rule for ${rule.pattern}`}
-              value={rule.action}
-              onChange={(action) => save({ ...policy, rules: policy.rules.map((r, j) => (i === j ? { ...r, action } : r)) })}
-            />
-            <button
-              aria-label={`Remove the rule for ${rule.pattern}`}
-              onClick={() => save({ ...policy, rules: policy.rules.filter((_, j) => i !== j) })}
-              className="rounded px-1 text-xs text-zinc-500 hover:text-red-400"
-            >
-              x
-            </button>
-          </li>
-        ))}
-      </ul>
-      <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-        <input
-          aria-label="New rule"
-          value={pattern}
-          onChange={(e) => setPattern(e.target.value)}
-          placeholder="docker push"
-          className={`${FIELD} min-w-0 flex-1 font-mono`}
-        />
-        <button type="submit" className="rounded bg-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-600">Add</button>
-      </form>
+      <div className="flex flex-col gap-2">
+        <Hint>
+          Commands of Shell and Git steps. <code>*</code> stands for anything. The strictest rule wins, except that
+          “Allowed” overrides “Ask me”. Claude cannot ask during a run: it is refused what is “Ask me” or “Blocked”.
+        </Hint>
+        {policy.rules.length > 0 && (
+          <ul className="divide-y divide-border-subtle rounded-md border border-border bg-field">
+            {policy.rules.map((rule, i) => (
+              <li key={rule.pattern} className="flex items-center gap-1 py-0.5 pr-0.5 pl-2.5">
+                <code className="min-w-0 flex-1 truncate text-xs text-foreground" title={rule.pattern}>{rule.pattern}</code>
+                <Select
+                  size="sm"
+                  aria-label={`Rule for ${rule.pattern}`}
+                  value={rule.action}
+                  options={ACTIONS}
+                  onValueChange={(action) => save({
+                    ...policy,
+                    rules: policy.rules.map((r, j) => (i === j ? { ...r, action: action as RuleAction } : r)),
+                  })}
+                  className="w-24 border-transparent bg-transparent"
+                />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Remove the rule for ${rule.pattern}`}
+                  onClick={() => save({ ...policy, rules: policy.rules.filter((_, j) => i !== j) })}
+                  className="hover:enabled:text-danger"
+                >
+                  <Trash2 className="!size-3.5" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+          <Input
+            aria-label="New rule"
+            value={pattern}
+            onChange={(e) => setPattern(e.target.value)}
+            placeholder="docker push"
+            className="font-mono text-xs"
+          />
+          <Button type="submit">Add</Button>
+        </form>
+      </div>
 
-      <label className="mt-3 flex items-center justify-between gap-2 text-xs text-zinc-400">
-        Every other command
-        <ActionSelect
-          label="Every other command"
-          value={policy.otherwise}
-          choices={ACTIONS.slice(0, 2)}
-          onChange={(otherwise) => save({ ...policy, otherwise })}
-        />
-      </label>
-      <label className="mt-2 flex items-center justify-between gap-2 text-xs text-zinc-400">
-        Claude in AI steps
-        <select
-          value={policy.claude_mode ?? ""}
-          onChange={(e) => save({ ...policy, claude_mode: (e.target.value || null) as Policy["claude_mode"] })}
-          className={FIELD}
-        >
-          <option value="">My Claude settings</option>
-          <option value="acceptEdits">Can edit files</option>
-          <option value="plan">Reads only</option>
-        </select>
-      </label>
-    </div>
+      <Field label="Every other command">
+        {(id) => (
+          <Select
+            id={id}
+            aria-label="Every other command"
+            value={policy.otherwise}
+            options={ACTIONS.slice(0, 2)}
+            onValueChange={(otherwise) => save({ ...policy, otherwise: otherwise as RuleAction })}
+          />
+        )}
+      </Field>
+      <Field label="Claude in AI steps">
+        {(id) => (
+          <Select
+            id={id}
+            value={policy.claude_mode ?? ""}
+            onValueChange={(mode) => save({ ...policy, claude_mode: (mode || null) as Policy["claude_mode"] })}
+            options={[
+              { value: "", label: "My Claude settings" },
+              { value: "acceptEdits", label: "Can edit files" },
+              { value: "plan", label: "Reads only" },
+            ]}
+          />
+        )}
+      </Field>
+    </SheetSection>
   );
 }

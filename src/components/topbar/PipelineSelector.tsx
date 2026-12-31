@@ -1,11 +1,17 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect, type KeyboardEvent } from "react";
 import { flushDraft, usePipelineStore } from "../../stores/pipelineStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useUIStore } from "../../stores/uiStore";
 import { logError, addToast } from "../../lib/errorReporter";
 import { exportPipelineFile, importPipelineFile } from "../../lib/tauri";
+import { cn } from "../../lib/utils";
+import { Check, ChevronsUpDown, Download, LayoutTemplate, Plus, Sparkles, Trash2, Upload, Workflow, X } from "lucide-react";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Popover, PopoverContent, PopoverTrigger, menuItemStyles } from "../ui/menu";
 import GeneratePrompt from "../modals/GeneratePrompt";
 import TemplatePickerModal from "../modals/TemplatePickerModal";
+
 export default function PipelineSelector() {
   const pipelines = usePipelineStore((s) => s.pipelines);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
@@ -33,7 +39,6 @@ export default function PipelineSelector() {
   const [newName, setNewName] = useState("");
   const [generateOpen, setGenerateOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (currentProject) {
@@ -41,16 +46,19 @@ export default function PipelineSelector() {
     }
   }, [currentProject, loadPipelines]);
 
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-        setShowCreate(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, []);
+  const show = (next: boolean) => {
+    setOpen(next);
+    if (!next) setShowCreate(false);
+  };
+
+  /** Up and down go through the lines, as in a menu. */
+  const handleArrows = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const lines = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-line]")];
+    const at = lines.indexOf(document.activeElement as HTMLElement);
+    lines[e.key === "ArrowDown" ? (at + 1) % lines.length : at <= 0 ? lines.length - 1 : at - 1]?.focus();
+  };
 
   const handleCreate = () => {
     if (!currentProject || !newName.trim()) return;
@@ -58,12 +66,10 @@ export default function PipelineSelector() {
     const name = newName.trim();
     void attempt("Create", () => createPipeline(path, { name }));
     setNewName("");
-    setShowCreate(false);
-    setOpen(false);
+    show(false);
   };
 
-  const handleDelete = async (path: string, name: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDelete = async (path: string, name: string) => {
     if (!currentProject) return;
     const answer = await useUIStore.getState().ask({
       title: "Delete pipeline",
@@ -79,196 +85,103 @@ export default function PipelineSelector() {
   };
 
   return (
-    <div className="relative" ref={ref}>
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-2 rounded px-3 py-1 text-sm text-zinc-300 hover:bg-zinc-800"
-      >
-        <svg
-          className="h-4 w-4 text-zinc-500"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={1.5}
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6z"
-          />
-        </svg>
-        <span className="max-w-[200px] truncate">
-          {currentPipeline?.name ?? "No pipeline"}
-        </span>
-        <svg
-          className="h-3 w-3 text-zinc-500"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2}
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M19 9l-7 7-7-7"
-          />
-        </svg>
-      </button>
+    <>
+      <Popover open={open} onOpenChange={show}>
+        <PopoverTrigger asChild>
+          <Button variant="outline" className="min-w-0 shrink justify-between gap-2 bg-field">
+            <Workflow className="text-subtle" />
+            <span className="max-w-[200px] truncate">
+              {currentPipeline?.name ?? "No pipeline"}
+            </span>
+            <ChevronsUpDown className="!size-3.5 text-subtle" />
+          </Button>
+        </PopoverTrigger>
 
-      {open && (
-        <div className="absolute top-full left-1/2 z-50 mt-1 w-72 -translate-x-1/2 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] shadow-xl">
+        <PopoverContent aria-label="Pipelines" className="flex w-80 flex-col" onKeyDown={handleArrows}>
           {/* Pipeline list */}
           {pipelines.length > 0 && (
-            <div className="p-2">
+            <div className="max-h-72 min-h-0 overflow-y-auto border-b border-border-subtle p-1">
               {pipelines.map((p) => (
-                <div
-                  key={p.path}
-                  className={`group flex items-center justify-between rounded px-3 py-1.5 text-sm hover:bg-zinc-700 ${
-                    currentPipelinePath === p.path
-                      ? "bg-zinc-700/50 text-zinc-100"
-                      : "text-zinc-300"
-                  }`}
-                >
+                <div key={p.path} className="group relative">
                   <button
+                    data-line
                     onClick={() => {
-                      setOpen(false);
+                      show(false);
                       void attempt("Open", () => openPipeline(p.path));
                     }}
-                    className="flex-1 text-left"
+                    className={cn(menuItemStyles, "pr-9")}
                   >
-                    <div className="flex items-center gap-1.5 truncate">
-                      {p.name}
-                    </div>
-                    <div className="text-[10px] text-zinc-500">
+                    <Check className={cn(currentPipelinePath !== p.path && "invisible")} />
+                    <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                    <span className="text-2xs text-subtle">
                       {p.node_count} {p.node_count === 1 ? "step" : "steps"}
-                    </div>
+                    </span>
                   </button>
-                  <button
-                    onClick={(e) => handleDelete(p.path, p.name, e)}
-                    className="ml-2 rounded p-1 text-zinc-600 opacity-0 hover:bg-zinc-600 hover:text-zinc-300 group-hover:opacity-100"
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={`Delete ${p.name}`}
+                    onClick={() => void handleDelete(p.path, p.name)}
+                    className="absolute top-1 right-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-danger focus-visible:opacity-100"
                   >
-                    <svg
-                      className="h-3 w-3"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth={2}
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M6 18L18 6M6 6l12 12"
-                      />
-                    </svg>
-                  </button>
+                    <Trash2 />
+                  </Button>
                 </div>
               ))}
             </div>
           )}
 
-          <div className="border-t border-zinc-700 p-2">
+          <div className="p-1">
             {showCreate ? (
-              <div className="flex gap-2">
-                <input
-                  type="text"
+              <div className="flex gap-2 p-1">
+                <Input
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Pipeline name..."
-                  className="flex-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm text-zinc-200 placeholder-zinc-500 focus:border-violet-500 focus:outline-none"
                   onKeyDown={(e) => e.key === "Enter" && handleCreate()}
                   autoFocus
                 />
-                <button
-                  onClick={handleCreate}
-                  className="rounded bg-violet-600 px-2 py-1 text-xs text-white hover:bg-violet-500"
-                >
-                  Create
-                </button>
+                <Button variant="primary" onClick={handleCreate}>Create</Button>
               </div>
             ) : (
-              <button
-                onClick={() => setShowCreate(true)}
-                className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-700"
-              >
-                <svg
-                  className="h-4 w-4"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M12 6v6m0 0v6m0-6h6m-6 0H6"
-                  />
-                </svg>
+              <button data-line onClick={() => setShowCreate(true)} className={menuItemStyles}>
+                <Plus />
                 New Pipeline
               </button>
             )}
-          </div>
-
-          {/* From Template */}
-          <div className="border-t border-zinc-700 p-2">
             <button
+              data-line
               onClick={() => {
-                setOpen(false);
+                show(false);
                 setTemplateOpen(true);
               }}
-              className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-700"
+              className={menuItemStyles}
             >
-              <svg
-                className="h-4 w-4 text-cyan-400"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={1.5}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"
-                />
-              </svg>
+              <LayoutTemplate />
               From Template...
             </button>
-          </div>
-
-          {/* Generate with AI */}
-          <div className="border-t border-zinc-700 p-2">
             <button
+              data-line
               onClick={() => {
-                setOpen(false);
+                show(false);
                 setGenerateOpen(true);
               }}
-              className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-700"
+              className={menuItemStyles}
             >
-              <svg
-                className="h-4 w-4 text-violet-400"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={1.5}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 00-2.455 2.456z"
-                />
-              </svg>
+              <Sparkles />
               Generate with AI
             </button>
           </div>
 
-          {/* Import / Export */}
-          <div className="border-t border-zinc-700 p-2">
+          <div className="border-t border-border-subtle p-1">
             <button
+              data-line
               onClick={async () => {
                 try {
                   if (!currentProject) return;
                   const pipeline = await importPipelineFile();
                   if (!pipeline) return;
-                  setOpen(false);
+                  show(false);
                   await createPipeline(currentProject.path, pipeline);
                   addToast("Pipeline imported successfully", "info");
                 } catch (err) {
@@ -276,74 +189,51 @@ export default function PipelineSelector() {
                   addToast(`Import failed: ${err}`);
                 }
               }}
-              className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-700"
+              className={menuItemStyles}
             >
-              <svg
-                className="h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2}
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"
-                />
-              </svg>
+              <Upload />
               Import Pipeline
             </button>
             {currentPipeline && (
               <button
+                data-line
                 onClick={async () => {
                   try {
                     flushDraft();
                     const { currentPipeline } = usePipelineStore.getState();
                     if (!currentPipeline || !(await exportPipelineFile(currentPipeline))) return;
-                    setOpen(false);
+                    show(false);
                     addToast("Pipeline exported successfully", "info");
                   } catch (err) {
                     logError(`Export failed: ${err}`, "PipelineSelector");
                     addToast(`Export failed: ${err}`);
                   }
                 }}
-                className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-700"
+                className={menuItemStyles}
               >
-                <svg
-                  className="h-4 w-4"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"
-                  />
-                </svg>
+                <Download />
                 Export Pipeline
               </button>
             )}
           </div>
 
           {currentPipeline && (
-            <>
-              <div className="border-t border-zinc-700 p-2">
-                <button
-                  onClick={async () => {
-                    setOpen(false);
-                    if (await leavePipeline()) closePipeline();
-                  }}
-                  className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-                >
-                  Close Pipeline
-                </button>
-              </div>
-            </>
+            <div className="border-t border-border-subtle p-1">
+              <button
+                data-line
+                onClick={async () => {
+                  show(false);
+                  if (await leavePipeline()) closePipeline();
+                }}
+                className={menuItemStyles}
+              >
+                <X />
+                Close Pipeline
+              </button>
+            </div>
           )}
-        </div>
-      )}
+        </PopoverContent>
+      </Popover>
 
       <GeneratePrompt
         open={generateOpen}
@@ -365,6 +255,6 @@ export default function PipelineSelector() {
           }
         }}
       />
-    </div>
+    </>
   );
 }

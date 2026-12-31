@@ -96,6 +96,10 @@ async fn total(e: &Env) -> f64 {
 fn cancel_after(e: &Env, ms: u64) {
     let run = e.run.clone();
     tokio::spawn(async move {
+        // Counted from the start of the run: a busy machine may take long to get there.
+        while run.lock().await.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         tokio::time::sleep(Duration::from_millis(ms)).await;
         run.lock().await.as_ref().unwrap().cancel_tx.send_replace(true);
     });

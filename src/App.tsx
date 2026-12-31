@@ -41,6 +41,11 @@ export default function App() {
 
   useKeyboardShortcuts();
 
+  // On the document, not on a div: menus and windows are drawn outside of the app's root
+  useEffect(() => {
+    document.documentElement.dataset.theme = settings.theme;
+  }, [settings.theme]);
+
   useEffect(() => {
     loadRecentProjects();
     detectFromCwd();
@@ -138,8 +143,8 @@ export default function App() {
 
   if (projectLoading) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[var(--bg-primary)]">
-        <div className="text-sm text-zinc-500">Loading...</div>
+      <div className="flex h-screen w-screen items-center justify-center bg-background">
+        <div className="text-sm text-subtle">Loading...</div>
       </div>
     );
   }
@@ -149,7 +154,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]" data-theme={settings.theme}>
+    <div className="flex h-screen w-screen flex-col bg-background">
       <MemoTopBar />
       <div className="relative flex-1 overflow-hidden">
         <MemoCanvas />

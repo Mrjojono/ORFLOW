@@ -101,36 +101,5 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
     }
   }
 
-  // 5. Dead-end warnings (nodes with incoming but no outgoing, that aren't the last in chain)
-  // Helper: check if a node (or its children for parallel groups) has outgoing edges
-  const hasEffectiveOutgoing = (nodeId: string): boolean => {
-    if (pipeline.edges.some((e) => e.from === nodeId)) return true;
-    // For parallel groups, check if any child has outgoing edges
-    const n = pipeline.nodes.find((nd) => nd.id === nodeId);
-    if ((n?.type === "parallel" || n?.type === "loop") && n.children?.length) {
-      return n.children.some((childId) => pipeline.edges.some((e) => e.from === childId));
-    }
-    return false;
-  };
-
-  for (const node of pipeline.nodes) {
-    if (node.type === "comment") continue;
-    const hasIncoming = pipeline.edges.some((e) => e.to === node.id);
-    if (hasIncoming && !hasEffectiveOutgoing(node.id)) {
-      // This is a terminal node — only warn if there are other terminal nodes
-      const terminalCount = pipeline.nodes.filter((n) => {
-        if (n.type === "comment") return false;
-        return pipeline.edges.some((e) => e.to === n.id) && !hasEffectiveOutgoing(n.id);
-      }).length;
-      if (terminalCount > 1) {
-        errors.push({
-          nodeId: node.id,
-          severity: "warning",
-          message: `Node "${node.name}" is a dead end (has inputs but no outputs)`,
-        });
-      }
-    }
-  }
-
   return errors;
 }

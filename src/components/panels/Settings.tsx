@@ -2,6 +2,14 @@ import { useEffect, useState, memo } from "react";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { detectClaudeCliDetailed } from "../../lib/tauri";
 import { logWarning, addToast } from "../../lib/errorReporter";
+import { Check } from "lucide-react";
+import { Button } from "../ui/button";
+import { Switch } from "../ui/checkbox";
+import { Field, Hint } from "../ui/field";
+import { Input } from "../ui/input";
+import { Select } from "../ui/select";
+import { EmptyState, SheetBody, SheetFooter, SheetSection } from "../ui/sheet";
+import { Segmented } from "../ui/tabs";
 import ProjectRules from "./ProjectRules";
 import type { ExperienceMode } from "../../types/settings";
 
@@ -56,145 +64,82 @@ export default memo(function Settings() {
   };
 
   if (loading) {
-    return (
-      <div className="p-4 text-sm text-zinc-500">Loading settings...</div>
-    );
+    return <EmptyState title="Loading settings..." />;
   }
 
   return (
-    <div className="flex flex-col gap-6 p-4">
-      <div>
-        <h3 className="mb-1 text-xs font-medium uppercase tracking-wider text-zinc-500">
-          Global Settings
-        </h3>
-      </div>
-
-      {/* Experience Mode */}
-      <div>
-        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-          Experience Mode
-        </label>
-        <div className="flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 p-1">
-          {(["simple", "advanced"] as ExperienceMode[]).map((m) => (
-            <button
-              key={m}
-              onClick={() => setMode(m)}
-              className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                mode === m
-                  ? "bg-violet-600 text-white"
-                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700"
-              }`}
-            >
-              {m === "simple" ? "Simple" : "Advanced"}
-            </button>
-          ))}
-        </div>
-        <div className="mt-2 text-xs text-zinc-500">
-          {mode === "simple"
-            ? "Form-based configuration with friendly labels. Best for getting started."
-            : "Full control with variable syntax, loops, and parallel execution."}
-        </div>
-      </div>
-
-      {/* Claude CLI Path */}
-      <div>
-        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-          Claude Code CLI Path
-        </label>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={cliPath}
-            onChange={(e) => setCliPath(e.target.value)}
-            placeholder="/usr/bin/claude"
-            className="flex-1 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-500 focus:border-violet-500 focus:outline-none"
-          />
-          <button
-            onClick={handleDetect}
-            disabled={detecting}
-            className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-700 disabled:opacity-50"
-          >
-            {detecting ? "..." : "Detect"}
-          </button>
-        </div>
-        <p className="mt-1 text-xs text-zinc-500">
-          Path to the Claude Code CLI executable. Click Detect to auto-find it.
-        </p>
-        {detectInfo && (
-          <div className="mt-2 rounded border border-zinc-700/50 bg-zinc-800/50 px-3 py-2 text-xs">
-            {detectInfo.source && (
-              <div className="text-zinc-400">
-                Found via: <span className="text-green-400">{detectInfo.source}</span>
-              </div>
-            )}
-            {detectInfo.version && (
-              <div className="text-zinc-400">
-                Version: <span className="text-zinc-300">{detectInfo.version}</span>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Theme */}
-      <div>
-        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-          Theme
-        </label>
-        <select
-          value={settings.theme}
-          onChange={(e) => {
-            const updated = { ...settings, theme: e.target.value };
-            updateSettings(updated);
-          }}
-          className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-200 focus:border-violet-500 focus:outline-none"
-        >
-          <option value="dark">Dark</option>
-        </select>
-      </div>
-
-      {/* Notifications */}
-      <div>
-        <label className="mb-1.5 block text-sm font-medium text-zinc-300">
-          Desktop Notifications
-        </label>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => {
-              const updated = {
-                ...settings,
-                notifications_enabled: !settings.notifications_enabled,
-              };
-              updateSettings(updated);
-            }}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-              settings.notifications_enabled ? "bg-violet-600" : "bg-zinc-700"
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
-                settings.notifications_enabled ? "translate-x-5" : "translate-x-0"
-              }`}
+    <div className="flex h-full flex-col">
+      <SheetBody>
+        <SheetSection title="Global Settings">
+          <div className="flex flex-col gap-1.5">
+            <div className="text-xs font-medium text-muted">Experience Mode</div>
+            <Segmented<ExperienceMode>
+              aria-label="Experience Mode"
+              value={mode}
+              onValueChange={setMode}
+              items={[{ value: "simple", label: "Simple" }, { value: "advanced", label: "Advanced" }]}
+              className="h-8"
             />
-          </button>
-          <span className="text-sm text-zinc-400">
-            {settings.notifications_enabled ? "Enabled" : "Disabled"}
-          </span>
-        </div>
-        <p className="mt-1 text-xs text-zinc-500">
-          Get notified when pipelines complete or need approval
-        </p>
-      </div>
+            <Hint>
+              {mode === "simple"
+                ? "Form-based configuration with friendly labels. Best for getting started."
+                : "Full control with variable syntax, loops, and parallel execution."}
+            </Hint>
+          </div>
 
-      {/* Save */}
-      <button
-        onClick={handleSave}
-        className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-500"
-      >
-        Save Settings
-      </button>
+          <Field label="Claude Code CLI Path" hint="Path to the Claude Code CLI executable. Click Detect to auto-find it.">
+            {(id) => (
+              <>
+                <div className="flex gap-2">
+                  <Input id={id} value={cliPath} onChange={(e) => setCliPath(e.target.value)} placeholder="/usr/bin/claude" />
+                  <Button onClick={handleDetect} disabled={detecting}>
+                    {detecting ? "..." : "Detect"}
+                  </Button>
+                </div>
+                {detectInfo && (
+                  <div className="flex items-start gap-2 rounded-md border border-border bg-field px-3 py-2 text-xs text-muted">
+                    <Check className="mt-px size-3.5 shrink-0 text-success" />
+                    <div>
+                      {detectInfo.source && <div>Found via: <span className="text-foreground">{detectInfo.source}</span></div>}
+                      {detectInfo.version && <div>Version: <span className="text-foreground">{detectInfo.version}</span></div>}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </Field>
 
-      <ProjectRules />
+          <Field label="Theme">
+            {(id) => (
+              <Select
+                id={id}
+                value={settings.theme}
+                onValueChange={(theme) => updateSettings({ ...settings, theme })}
+                options={[{ value: "dark", label: "Dark" }]}
+              />
+            )}
+          </Field>
+
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <label htmlFor="notifications" className="cursor-pointer text-sm font-medium text-secondary">Desktop Notifications</label>
+              <Hint className="mt-0.5">Get notified when pipelines complete or need approval</Hint>
+            </div>
+            <Switch
+              id="notifications"
+              checked={settings.notifications_enabled}
+              onCheckedChange={(notifications_enabled) => updateSettings({ ...settings, notifications_enabled })}
+              className="mt-0.5"
+            />
+          </div>
+        </SheetSection>
+
+        <ProjectRules />
+      </SheetBody>
+
+      <SheetFooter className="justify-end">
+        <Button variant="primary" onClick={handleSave}>Save Settings</Button>
+      </SheetFooter>
     </div>
   );
 });

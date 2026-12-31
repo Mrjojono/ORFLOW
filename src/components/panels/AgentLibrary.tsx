@@ -3,6 +3,11 @@ import { useAgentStore } from "../../stores/agentStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useUIStore } from "../../stores/uiStore";
 import { logError, addToast } from "../../lib/errorReporter";
+import { Bot, Plus, Search } from "lucide-react";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { EmptyState, SheetBody } from "../ui/sheet";
 
 export default memo(function AgentLibrary() {
   const agents = useAgentStore((s) => s.agents);
@@ -46,116 +51,78 @@ export default memo(function AgentLibrary() {
   };
 
   return (
-    <div className="flex flex-col gap-3 p-4">
-      {/* Search */}
-      <div className="relative">
-        <svg
-          className="absolute left-3 top-2.5 h-4 w-4 text-zinc-500"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2}
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 flex-col gap-2 border-b border-border-subtle p-4">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-subtle" />
+          <Input
+            aria-label="Search agents"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search agents..."
+            className="pl-8"
           />
-        </svg>
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search agents..."
-          className="w-full rounded-lg border border-zinc-700 bg-zinc-800 py-2 pl-9 pr-3 text-sm text-zinc-200 placeholder-zinc-500 focus:border-violet-500 focus:outline-none"
-        />
+        </div>
+
+        {showCreate ? (
+          <div className="flex gap-2">
+            <Input
+              aria-label="Agent name"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Agent name..."
+              onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+              autoFocus
+            />
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setShowCreate(false);
+                setNewName("");
+              }}
+            >
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={handleCreate}>Create</Button>
+          </div>
+        ) : (
+          <Button variant="outline" onClick={() => setShowCreate(true)}>
+            <Plus />
+            New Agent
+          </Button>
+        )}
       </div>
 
-      {/* Create new */}
-      {showCreate ? (
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="Agent name..."
-            className="flex-1 rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 placeholder-zinc-500 focus:border-violet-500 focus:outline-none"
-            onKeyDown={(e) => e.key === "Enter" && handleCreate()}
-            autoFocus
-          />
-          <button
-            onClick={handleCreate}
-            className="rounded bg-violet-600 px-3 py-1.5 text-sm text-white hover:bg-violet-500"
-          >
-            Create
-          </button>
-          <button
-            onClick={() => {
-              setShowCreate(false);
-              setNewName("");
-            }}
-            className="rounded px-2 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800"
-          >
-            Cancel
-          </button>
-        </div>
-      ) : (
-        <button
-          onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 rounded-lg border border-dashed border-zinc-700 px-3 py-2 text-sm text-zinc-400 hover:border-violet-500 hover:text-violet-400"
-        >
-          <svg
-            className="h-4 w-4"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2}
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M12 6v6m0 0v6m0-6h6m-6 0H6"
-            />
-          </svg>
-          New Agent
-        </button>
-      )}
-
-      {/* Agent list */}
       {loading ? (
-        <div className="py-8 text-center text-sm text-zinc-500">
-          Loading agents...
-        </div>
+        <EmptyState title="Loading agents..." />
       ) : filtered.length === 0 ? (
-        <div className="py-8 text-center text-sm text-zinc-500">
-          {agents.length === 0
+        <EmptyState
+          icon={<Bot />}
+          title={agents.length === 0
             ? "No agents yet. Create your first one!"
             : "No agents match your search."}
-        </div>
+        />
       ) : (
-        <div className="flex flex-col gap-1">
+        <SheetBody className="p-2">
           {filtered.map((agent) => (
             <button
               key={agent.path}
               onClick={() => handleSelect(agent.path)}
-              className="rounded-lg px-3 py-2.5 text-left hover:bg-zinc-800"
+              className="flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left transition-colors duration-100 hover:bg-hover"
             >
-              <div className="flex items-center gap-1.5 text-sm font-medium text-zinc-200">
-                {agent.display_name ?? agent.name}
-                {agent.origin === "pipeline" && (
-                  <span className="rounded bg-cyan-900/50 px-1.5 py-0.5 text-[10px] text-cyan-400">
-                    pipeline
-                  </span>
+              <Bot className="mt-0.5 size-4 shrink-0 text-subtle" />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                  <span className="truncate">{agent.display_name ?? agent.name}</span>
+                  {agent.origin === "pipeline" && <Badge>pipeline</Badge>}
+                </span>
+                {agent.description && (
+                  <span className="mt-0.5 line-clamp-2 text-xs text-subtle">{agent.description}</span>
                 )}
-              </div>
-              {agent.description && (
-                <div className="mt-0.5 text-xs text-zinc-500 line-clamp-2">
-                  {agent.description}
-                </div>
-              )}
+              </span>
             </button>
           ))}
-        </div>
+        </SheetBody>
       )}
     </div>
   );

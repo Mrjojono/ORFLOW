@@ -10,6 +10,7 @@ agent-flow/
 │   ├── components/
 │   │   ├── canvas/         # React Flow canvas, BaseNode, NodeIcons, NodeConfig
 │   │   ├── panels/         # SidePanel, LiveLog, RunHistory, CostDashboard, ErrorLog, AgentLibrary, Settings
+│   │   ├── ui/             # Shared controls: Button, Field, Input, Select, Dialog, Sheet, Menu, Status...
 │   │   ├── topbar/         # TopBar, PipelineSelector
 │   │   ├── bottombar/      # BottomBar
 │   │   ├── Toast.tsx       # Toast notification stack
@@ -71,7 +72,8 @@ agent-flow/
 - **Processes**: always start them with `process::run`, so cancelling and quitting stop everything they started.
 - **Claude sessions**: resumed by id, only when `shared_session` is on. Never use `--continue`.
 - **Approvals**: several can wait at once, each identified by `request_id`.
-- **Styling**: Tailwind utility classes. Dark theme (zinc/violet palette). No CSS modules or styled-components.
+- **Styling**: Tailwind utility classes on the tokens of `src/styles/globals.css` (`bg-surface`, `text-muted`, `border-border`...). The default Tailwind palette is removed: `zinc-800` or `violet-500` do nothing. Flat colours only: no gradient, no glow, no violet. One orange `primary` per area, everything else neutral; status colours only on an icon, a dot or a short text.
+- **Controls**: only through `src/components/ui/` (Radix behaviour, shadcn/ui way of writing): no native `<select>`, checkbox or bare `<button>` with its own colours. Icons come from `lucide-react`. No Radix component inside a canvas node.
 - **Pipeline data**: JSON files in `.claude/pipelines/`. Agent markdown in `.claude/agents/`. Both are git-trackable.
 
 ## Development

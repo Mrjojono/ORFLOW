@@ -3,9 +3,17 @@ import { useRunStore } from "../../stores/runStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useProjectStore } from "../../stores/projectStore";
-import { canResume, type RunRow } from "../../types/run";
+import { canResume, type RunRow, type RunState } from "../../types/run";
 import { formatDuration } from "../../lib/format";
 import { addToast } from "../../lib/errorReporter";
+import { History } from "lucide-react";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Select } from "../ui/select";
+import { EmptyState, SheetBody } from "../ui/sheet";
+import { Status } from "../ui/status";
+import { Segmented } from "../ui/tabs";
 
 function formatCost(cost: number): string {
   if (cost < 0.01) return `$${cost.toFixed(4)}`;
@@ -23,6 +31,35 @@ function formatTime(iso: string): string {
 
 type StatusFilter = "all" | "success" | "failed" | "cancelled" | "interrupted";
 type DateFilter = "all" | "today" | "week" | "month";
+
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "success", label: "Success" },
+  { value: "failed", label: "Failed" },
+  { value: "cancelled", label: "Cancelled" },
+  { value: "interrupted", label: "Interrupted" },
+];
+
+const DATE_FILTERS: { value: DateFilter; label: string }[] = [
+  { value: "all", label: "All time" },
+  { value: "today", label: "Today" },
+  { value: "week", label: "This week" },
+  { value: "month", label: "This month" },
+];
+
+/** What is known of a run of this session. */
+function MemoryDetails({ run }: { run: RunState }) {
+  const results = Object.values(run.node_results);
+  const count = (status: string) => results.filter((r) => r.status === status).length;
+  const failed = count("Failed");
+  return (
+    <>
+      <span>{count("Success")}/{results.length} passed</span>
+      {failed > 0 && <span className="text-danger">{failed} failed</span>}
+      {run.total_cost_usd > 0 && <span className="font-medium text-secondary">{formatCost(run.total_cost_usd)}</span>}
+    </>
+  );
+}
 
 export default memo(function RunHistory() {
   const runHistory = useRunStore((s) => s.runHistory);
@@ -126,182 +163,75 @@ export default memo(function RunHistory() {
   };
 
   if (allRuns.length === 0) {
-    return (
-      <div className="flex h-full items-center justify-center p-4 text-sm text-zinc-500">
-        No run history yet. Run a pipeline to see results here.
-      </div>
-    );
+    return <EmptyState icon={<History />} title="No run history yet. Run a pipeline to see results here." />;
   }
 
   return (
     <div className="flex h-full flex-col">
       {/* Filter bar */}
-      <div className="border-b border-zinc-800 px-4 py-2">
-        <div className="mb-2 flex flex-wrap gap-1">
-          {(["all", "success", "failed", "cancelled", "interrupted"] as StatusFilter[]).map((s) => (
-            <button
-              key={s}
-              onClick={() => setStatusFilter(s)}
-              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                statusFilter === s
-                  ? s === "success" ? "bg-green-500/20 text-green-400"
-                    : s === "failed" ? "bg-red-500/20 text-red-400"
-                    : s === "cancelled" || s === "interrupted" ? "bg-yellow-500/20 text-yellow-400"
-                    : "bg-zinc-600/30 text-zinc-200"
-                  : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
-              }`}
-            >
-              {s === "all" ? "All" : s.charAt(0).toUpperCase() + s.slice(1)}
-            </button>
-          ))}
-        </div>
+      <div className="flex shrink-0 flex-col gap-2 border-b border-border p-3">
+        <Segmented<StatusFilter>
+          aria-label="Status"
+          value={statusFilter}
+          onValueChange={setStatusFilter}
+          items={STATUS_FILTERS}
+          className="[&_button]:px-1"
+        />
         <div className="flex gap-2">
-          <input
-            type="text"
+          <Input
+            aria-label="Filter by pipeline"
             value={pipelineFilter}
             onChange={(e) => setPipelineFilter(e.target.value)}
             placeholder="Filter by pipeline..."
-            className="flex-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-200 placeholder-zinc-600 focus:border-violet-500 focus:outline-none"
+            className="h-7 text-xs"
           />
-          <select
+          <Select
+            size="sm"
+            aria-label="Period"
             value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value as DateFilter)}
-            className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-200 focus:border-violet-500 focus:outline-none"
-          >
-            <option value="all">All time</option>
-            <option value="today">Today</option>
-            <option value="week">This week</option>
-            <option value="month">This month</option>
-          </select>
+            onValueChange={(v) => setDateFilter(v as DateFilter)}
+            options={DATE_FILTERS}
+            className="w-32 shrink-0"
+          />
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
-      {filteredRuns.map((entry, i) => {
-        if (entry.type === "memory") {
-          const run = entry.data;
-          const nodeCount = Object.keys(run.node_results).length;
-          const succeeded = Object.values(run.node_results).filter(
-            (r) => r.status === "Success",
-          ).length;
-          const failed = Object.values(run.node_results).filter(
-            (r) => r.status === "Failed",
-          ).length;
-          const totalCost = run.total_cost_usd;
-
+      <SheetBody className="divide-y divide-border-subtle">
+        {filteredRuns.map((entry, i) => {
+          const { data } = entry;
+          const id = entry.type === "memory" ? entry.data.run_id : entry.data.id;
           return (
-            <div
-              key={`${run.run_id}-${i}`}
-              className="border-b border-zinc-800 px-4 py-3"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-300">
-                  {run.pipeline_name}
+            <div key={`${id}-${i}`} data-run={id} className="px-4 py-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="min-w-0 truncate text-sm font-medium text-foreground">{data.pipeline_name}</span>
+                <span className="flex shrink-0 items-center gap-2">
+                  {entry.type === "persisted" && entry.data.resumed_from && <Badge>resumed</Badge>}
+                  <Status status={data.status} />
                 </span>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`text-xs font-medium ${
-                      run.status === "success"
-                        ? "text-green-400"
-                        : run.status === "failed"
-                          ? "text-red-400"
-                          : run.status === "cancelled" || run.status === "interrupted"
-                            ? "text-yellow-400"
-                            : "text-zinc-400"
-                    }`}
-                  >
-                    {run.status}
-                  </span>
-                </div>
               </div>
-              <div className="mt-1 flex items-center gap-3 text-[10px] text-zinc-500">
-                <span>{run.run_id}</span>
-                <span>
-                  {succeeded}/{nodeCount} passed
-                </span>
-                {failed > 0 && (
-                  <span className="text-red-400">{failed} failed</span>
+              <div className="mt-1 flex min-h-6 items-center gap-2.5 text-2xs whitespace-nowrap text-subtle tabular-nums">
+                {entry.type === "memory" ? (
+                  <MemoryDetails run={entry.data} />
+                ) : (
+                  <>
+                    <span>{formatTime(entry.data.started_at)}</span>
+                    {entry.data.finished_at && <span>{formatDuration(entry.data.started_at, entry.data.finished_at)}</span>}
+                  </>
                 )}
-                {totalCost > 0 && (
-                  <span className="text-violet-400">
-                    {formatCost(totalCost)}
-                  </span>
-                )}
-              </div>
-              <div className="mt-2 flex gap-2">
-                {canResume(run.status) && !running && (
-                  <button
-                    onClick={() => handleResume(run.run_id)}
-                    className="rounded bg-blue-600/20 px-2 py-0.5 text-xs text-blue-400 hover:bg-blue-600/30"
-                  >
-                    Resume
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        } else {
-          const run = entry.data;
-          return (
-            <div
-              key={`${run.id}-${i}`}
-              className="border-b border-zinc-800 px-4 py-3"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-300">
-                  {run.pipeline_name}
-                </span>
-                <div className="flex items-center gap-2">
-                  {run.resumed_from && (
-                    <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[9px] text-blue-400">
-                      resumed
-                    </span>
+                <span className="min-w-0 truncate font-mono" title={id}>{id}</span>
+                <span className="ml-auto flex shrink-0 gap-1">
+                  {canResume(data.status) && !running && (
+                    <Button size="xs" onClick={() => handleResume(id)}>Resume</Button>
                   )}
-                  <span
-                    className={`text-xs font-medium ${
-                      run.status === "success"
-                        ? "text-green-400"
-                        : run.status === "failed"
-                          ? "text-red-400"
-                          : run.status === "cancelled" || run.status === "interrupted"
-                            ? "text-yellow-400"
-                            : "text-zinc-400"
-                    }`}
-                  >
-                    {run.status}
-                  </span>
-                </div>
-              </div>
-              <div className="mt-1 flex items-center gap-3 text-[10px] text-zinc-500">
-                <span>{formatTime(run.started_at)}</span>
-                {run.finished_at && (
-                  <span className="text-zinc-400">
-                    {formatDuration(run.started_at, run.finished_at)}
-                  </span>
-                )}
-                <span>{run.id}</span>
-              </div>
-              <div className="mt-2 flex gap-2">
-                {canResume(run.status) && !running && (
-                  <button
-                    onClick={() => handleResume(run.id)}
-                    className="rounded bg-blue-600/20 px-2 py-0.5 text-xs text-blue-400 hover:bg-blue-600/30"
-                  >
-                    Resume
-                  </button>
-                )}
-                <button
-                  onClick={() => handleExportRun(run.id)}
-                  className="rounded bg-zinc-700/50 px-2 py-0.5 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-                >
-                  Export
-                </button>
+                  {entry.type === "persisted" && (
+                    <Button variant="ghost" size="xs" onClick={() => handleExportRun(id)}>Export</Button>
+                  )}
+                </span>
               </div>
             </div>
           );
-        }
-      })}
-      </div>
+        })}
+      </SheetBody>
     </div>
   );
 });
