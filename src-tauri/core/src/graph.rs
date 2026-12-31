@@ -17,6 +17,8 @@ pub struct Link {
     pub source: String,
     pub target: String,
     pub condition: Option<String>,
+    /// Way out of `from`, when there are several.
+    pub output: Option<String>,
     /// Closes a cycle: it triggers a retry instead of ordering steps.
     pub back: bool,
 }
@@ -88,6 +90,7 @@ pub fn plan(pipeline: &Pipeline, members: &[String], parents: &HashMap<String, S
                 source,
                 target,
                 condition: e.condition.clone(),
+                output: e.output.clone(),
                 back: false,
             })
         })
@@ -150,10 +153,14 @@ pub fn names_given(node: &PipelineNode) -> Vec<String> {
 }
 
 /// Every name the text of this step uses for a result: `{output.name}` and `$NAME`.
-fn names_used(node: &PipelineNode) -> HashSet<String> {
+pub fn names_used(node: &PipelineNode) -> HashSet<String> {
     let mut names: HashSet<String> = node.inputs.iter().cloned().collect();
     for text in node.texts() {
-        names.extend(text.split("{output.").skip(1).filter_map(|rest| Some(rest.split_once('}')?.0.to_string())));
+        for (name, _) in text.split("{output.").skip(1).filter_map(|rest| rest.split_once('}')) {
+            names.insert(name.to_string());
+            // `step.name`: one of the results of a called pipeline
+            names.extend(name.split_once('.').map(|(step, _)| step.to_string()));
+        }
         names.extend(text.split('$').skip(1).filter_map(|rest| {
             let rest = rest.strip_prefix('{').unwrap_or(rest);
             let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());

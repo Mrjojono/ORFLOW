@@ -19,11 +19,11 @@ fn node(id: &str, ty: &str, ins: &str) -> PipelineNode {
     }
 }
 fn edge(f: &str, t: &str, c: Option<&str>) -> PipelineEdge {
-    PipelineEdge { id: format!("{f}-{t}"), from: f.into(), to: t.into(), condition: c.map(|s| s.into()) }
+    PipelineEdge { id: format!("{f}-{t}"), from: f.into(), to: t.into(), condition: c.map(|s| s.into()), ..Default::default() }
 }
 fn pipe(nodes: Vec<PipelineNode>, edges: Vec<PipelineEdge>) -> Pipeline {
     Pipeline { id: None, format: 2, name: "main".into(), description: "".into(), version: "1".into(), variables: HashMap::new(),
-        nodes, edges, shared_session: false, default_model: None, max_cost_usd: None }
+        nodes, edges, shared_session: false, default_model: None, max_cost_usd: None, returns: Default::default() }
 }
 /// Fresh directory, unique to this process and test.
 fn temp_dir(name: &str) -> PathBuf {
@@ -80,9 +80,10 @@ async fn go_with(
     let run = Arc::new(Run { journal: Arc::new(Journal::new(Arc::new(Silent), None)), pool: e.pool.clone(), id: id.into(), cli_path: cli.into(),
         project_path: e.dir.to_str().unwrap().into(), active: e.run.clone(), cancel, prior,
         secrets: secrets::Secrets::new(secrets.iter().map(|(k, v)| (k.to_string(), Ok(v.to_string()))).collect()),
-        confirmed: Default::default() });
+        confirmed: Default::default(), lanes: Default::default() });
     runner::run_pipeline(run, p.clone(), inputs).await
 }
+fn says_yes(approved: bool) -> Answer { Answer { approved, comment: String::new() } }
 fn read(e: &Env, f: &str) -> String { std::fs::read_to_string(e.dir.join(f)).unwrap_or_default() }
 fn fake_cli(e: &Env, body: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
@@ -227,8 +228,8 @@ async fn each_approval_gets_its_own_answer() {
         let mut slot = active.lock().await;
         let approvals = &mut slot.as_mut().unwrap().questions;
         assert_eq!(approvals.len(), 2);
-        approvals.remove("g1").unwrap().answer.send(true).unwrap();
-        approvals.remove("g2").unwrap().answer.send(false).unwrap();
+        approvals.remove("g1").unwrap().answer.send(says_yes(true)).unwrap();
+        approvals.remove("g2").unwrap().answer.send(says_yes(false)).unwrap();
     });
     let p = pipe(vec![node("g1", "approval-gate", ""), node("g2", "approval-gate", "")], vec![]);
     within(3, run(&e, &p)).await;
@@ -682,7 +683,7 @@ fn answer_all(e: &Env, yes: bool) -> Arc<std::sync::Mutex<Vec<String>>> {
             if let Some(active) = run.lock().await.as_mut() {
                 for (id, question) in active.questions.drain() {
                     seen.lock().unwrap().push(id);
-                    let _ = question.answer.send(yes);
+                    let _ = question.answer.send(says_yes(yes));
                 }
             }
         }
@@ -890,7 +891,7 @@ async fn an_approval_only_holds_back_its_own_branch() {
     let seen = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(700)).await;
         let seen = std::fs::read_to_string(out).unwrap_or_default();
-        active.lock().await.as_mut().unwrap().questions.remove("gate").unwrap().answer.send(true).unwrap();
+        active.lock().await.as_mut().unwrap().questions.remove("gate").unwrap().answer.send(says_yes(true)).unwrap();
         seen
     });
     let p = pipe(
@@ -1116,7 +1117,7 @@ async fn a_window_that_knows_nothing_can_show_a_run() {
     assert_eq!(view.state.node_results["a"].status, NodeStatus::Success);
     assert!(view.logs["a"].iter().any(|l| l == "two") && view.seq > 0);
     assert_eq!(view.questions[0]["run_id"], id.as_str());
-    engine.answer(&id, view.questions[0]["request_id"].as_str().unwrap(), true).await.unwrap();
+    engine.answer(&id, view.questions[0]["request_id"].as_str().unwrap(), says_yes(true)).await.unwrap();
     ended(&engine, &id).await;
     let past = engine.past(&id).await.unwrap();
     assert_eq!((past.state.status.as_str(), past.logs["a"].len() >= 2), ("success", true));
@@ -1175,4 +1176,258 @@ async fn cleaning_forgets_results_but_not_runs() {
     let again = engine.resume(&old, None, "no-cli".into(), e.dir.to_string_lossy().into()).await.unwrap();
     ended(&engine, &again).await;
     assert_eq!(read(&e, "out"), "a\na\na\n");
+}
+
+// --- Logic: conditions, merging, loops, called pipelines, comments ---
+
+use serde_json::json;
+
+fn set(mut n: PipelineNode, config: serde_json::Value) -> PipelineNode {
+    n.config = serde_json::from_value(config).unwrap();
+    n
+}
+/// As a new run of its own.
+async fn once_more(e: &Env, p: &Pipeline) -> String {
+    go(e, &uuid::Uuid::new_v4().to_string(), p, "no-cli", None).await
+}
+/// A branch taken when `value` contains `with`.
+fn branch(id: &str, name: &str, value: &str, with: &str) -> serde_json::Value {
+    json!({ "id": id, "name": name, "rules": [{ "value": value, "test": "contains", "with": with }] })
+}
+fn way(f: &str, output: &str, t: &str) -> PipelineEdge {
+    PipelineEdge { id: format!("{f}-{output}-{t}"), output: Some(output.into()), ..edge(f, t, None) }
+}
+fn triage(kind: &str) -> Pipeline {
+    let choice = json!({ "branches": [branch("b", "Bug", "{output.read}", "bug"), branch("i", "Idea", "{output.read}", "idea")] });
+    pipe(
+        vec![
+            node("read", "shell", &format!("echo '{kind}'")), set(node("choose", "condition", ""), choice),
+            node("fix", "shell", "echo fixed"), node("note", "shell", "echo noted"), node("sort", "shell", "echo sorted"),
+            set(node("all", "merge", ""), json!({})), node("say", "shell", "echo \"$ALL/{output.fix}/{output.choose}\" > said"),
+        ],
+        vec![
+            edge("read", "choose", None), way("choose", "b", "fix"), way("choose", "i", "note"), way("choose", "else", "sort"),
+            edge("fix", "all", None), edge("note", "all", None), edge("sort", "all", None), edge("all", "say", None),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn a_condition_takes_one_branch_and_the_merge_reads_its_result() {
+    let e = env("condition").await;
+    for (kind, said, run_steps) in [
+        ("A BUG and an idea", "fixed/fixed/Bug\n", ["fix"]), ("one idea", "noted//Idea\n", ["note"]), ("hello", "sorted//Otherwise\n", ["sort"]),
+    ] {
+        assert_eq!(go(&e, kind, &triage(kind), "no-cli", None).await, "success");
+        assert_eq!(read(&e, "said"), said);
+        for id in ["fix", "note", "sort"] {
+            let expected = if run_steps.contains(&id) { NodeStatus::Success } else { NodeStatus::Skipped };
+            assert_eq!(status_of(&e, id).await, Some(expected), "{kind}: {id}");
+        }
+    }
+    // The branch is part of what is reused
+    let mut p = triage("one idea");
+    p.nodes[3].instructions = "echo changed".into();
+    assert_eq!(go(&e, "again", &p, "no-cli", Some("one idea")).await, "success");
+    assert_eq!(read(&e, "said"), "changed//Idea\n");
+}
+
+#[tokio::test]
+async fn a_condition_that_cannot_decide_fails_and_says_why() {
+    let e = env("condition-fail").await;
+    let ask = |value: &str, test: &str| {
+        let c = json!({ "branches": [{ "id": "b", "name": "Yes", "rules": [{ "value": value, "test": test, "with": "3" }] }] });
+        pipe(
+            vec![node("a", "shell", "echo many"), set(node("c", "condition", ""), c), node("no", "shell", "touch no"), node("help", "shell", "touch help")],
+            vec![edge("a", "c", None), way("c", "else", "no"), edge("c", "help", Some("failure"))],
+        )
+    };
+    for (value, test, why) in [("{output.a}", "more", "\"many\" is not a number"), ("{output.typo}", "is", "{output.typo} is not the result of any step")] {
+        assert_eq!(once_more(&e, &ask(value, test)).await, "failed");
+        assert!(output(&e, "c").await.contains(why), "{}", output(&e, "c").await);
+        assert!(!e.dir.join("no").exists() && e.dir.join("help").exists());
+    }
+}
+
+#[tokio::test]
+async fn a_branch_can_go_back_until_it_is_right() {
+    let e = env("condition-back").await;
+    let ok = json!({ "branches": [branch("ok", "Ready", "{output.try}", "2")] });
+    let p = pipe(
+        vec![node("try", "shell", "echo x >> n; wc -l < n"), set(node("c", "condition", ""), ok), node("end", "shell", "touch end")],
+        vec![edge("try", "c", None), way("c", "else", "try"), way("c", "ok", "end")],
+    );
+    assert_eq!(run(&e, &p).await, "success");
+    assert_eq!(read(&e, "n"), "x\nx\n");
+    assert!(e.dir.join("end").exists());
+}
+
+#[test]
+fn a_condition_is_checked_before_the_run() {
+    let problem = |branches: serde_json::Value, links: Vec<PipelineEdge>| {
+        let nodes = vec![set(node("c", "condition", ""), json!({ "branches": branches })), node("a", "shell", "ls")];
+        nodes::check(&pipe(nodes, links), "/").err().unwrap_or_default()
+    };
+    let good = branch("b", "Yes", "$x", "1");
+    assert_eq!(problem(json!([good]), vec![way("c", "b", "a"), way("c", "else", "a")]), "");
+    for (branches, why) in [
+        (json!([]), "no branch to choose from"), (json!([good, branch("d", "yes", "$x", "1")]), "two branches are called \"yes\""),
+        (json!([branch("b", "otherwise", "$x", "")]), "two branches are called"), (json!([branch("b", " ", "$x", "")]), "has no name"),
+        (json!([branch("b", "Yes", " ", "")]), "branch \"Yes\": a condition has no value"),
+    ] {
+        assert!(problem(branches.clone(), vec![]).contains(why), "{}", problem(branches, vec![]));
+    }
+    assert!(problem(json!([good]), vec![way("c", "gone", "a")]).contains("a branch that does not exist"));
+}
+
+#[tokio::test]
+async fn a_merge_gives_what_was_chosen() {
+    let e = env("merge").await;
+    for (gather, expected) in [("", "one\n\ntwo"), ("list", "[\"one\",\"two\"]"), ("first", "one")] {
+        let p = pipe(
+            vec![node("a", "shell", "echo one"), node("b", "shell", "echo two"), node("quiet", "shell", "true"), set(node("m", "merge", ""), json!({ "gather": gather }))],
+            vec![edge("quiet", "m", None), edge("a", "m", None), edge("b", "m", None)],
+        );
+        assert_eq!(once_more(&e, &p).await, "success");
+        assert_eq!(output(&e, "m").await, expected);
+    }
+}
+
+#[tokio::test]
+async fn a_branch_not_taken_in_a_loop_does_not_leave_its_last_result() {
+    let e = env("loop-branches").await;
+    let choice = json!({ "branches": [branch("b", "A", "$LOOP_ITEM", "a")] });
+    let p = pipe(
+        vec![
+            group("l", "loop", "a\nb\na", &["c", "x", "y", "m", "s"]), set(node("c", "condition", ""), choice),
+            node("x", "shell", "echo x$LOOP_ITEM"), node("y", "shell", "echo y$LOOP_ITEM"), node("m", "merge", ""),
+            node("s", "shell", "echo \"{output.m}/{output.x}\" >> out"), node("after", "shell", "echo \"{output.x_all}\" > all"),
+        ],
+        vec![way("c", "b", "x"), way("c", "else", "y"), edge("x", "m", None), edge("y", "m", None), edge("m", "s", None), edge("l", "after", None)],
+    );
+    assert_eq!(run(&e, &p).await, "success");
+    assert_eq!(read(&e, "out"), "xa/xa\nyb/\nxa/xa\n");
+    assert_eq!(read(&e, "all"), "xa\nxa\n");
+}
+
+fn as_long_as(value: &str, test: &str, with: &str) -> PipelineNode {
+    set(group("l", "loop", "", &["c"]), json!({ "mode": "while", "while": { "rules": [{ "value": value, "test": test, "with": with }] } }))
+}
+
+#[tokio::test]
+async fn a_loop_goes_on_as_long_as_its_condition_is_true() {
+    let e = env("while").await;
+    let c = node("c", "shell", "echo $LOOP_ITEM >> n; if [ $LOOP_INDEX = 2 ]; then echo OK; else echo no; fi");
+    let p = pipe(vec![as_long_as("{output.c}", "is_not", "ok"), c.clone()], vec![]);
+    assert_eq!(run(&e, &p).await, "success");
+    assert_eq!(read(&e, "n"), "1\n2\n3\n");
+    assert_eq!(output(&e, "l").await, "Loop completed: 3 turns");
+
+    let never = pipe(vec![as_long_as("{output.c}", "is", "ok"), c.clone()], vec![]);
+    assert_eq!(once_more(&e, &never).await, "success");
+    assert_eq!((read(&e, "n").lines().count(), output(&e, "l").await), (3, "Loop completed: 0 turns".into()));
+
+    let mut endless = as_long_as("{output.c}", "is_not", "never");
+    endless.max_iterations = Some(2);
+    assert_eq!(once_more(&e, &pipe(vec![endless, c.clone()], vec![])).await, "failed");
+    assert!(output(&e, "l").await.contains("still true after 2 turns"));
+    assert_eq!(read(&e, "n").lines().count(), 5);
+
+    let nothing = set(group("l", "loop", "", &["c"]), json!({ "mode": "while" }));
+    assert!(nodes::check(&pipe(vec![nothing, c], vec![]), "/").unwrap_err().contains("no condition chosen"));
+}
+
+#[tokio::test]
+async fn a_loop_handles_a_few_items_at_once() {
+    let e = env("loop-at-once").await;
+    // Each turn waits for another one to be there: alone, it would never end
+    let meet = "touch in$LOOP_INDEX; for i in $(seq 200); do [ $(ls in* | wc -l) -ge 2 ] && break; sleep 0.02; done; [ $(ls in* | wc -l) -ge 2 ] || exit 1
+        touch busy$LOOP_INDEX; [ $(ls busy* | wc -l) -gt 3 ] && touch toomany; sleep 0.0$LOOP_INDEX; rm busy$LOOP_INDEX; echo got $LOOP_ITEM";
+    let l = set(group("l", "loop", "a\nb\nc\nd\ne\nf", &["c"]), json!({ "at_once": 3 }));
+    let p = pipe(vec![l, node("c", "shell", meet), node("after", "shell", "echo \"{output.c_all}\" > all")], vec![edge("l", "after", None)]);
+    assert_eq!(within(20, run(&e, &p)).await, "success");
+    assert_eq!(read(&e, "all"), "got a\ngot b\ngot c\ngot d\ngot e\ngot f\n", "in the order of the list");
+    assert!(!e.dir.join("toomany").exists());
+    assert_eq!(status_of(&e, "c").await, Some(NodeStatus::Success));
+}
+
+#[tokio::test]
+async fn a_failure_among_items_handled_at_once_is_not_hidden() {
+    let e = env("loop-at-once-fail").await;
+    let l = set(group("l", "loop", "1\n2\n3\n4\n5\n6", &["c"]), json!({ "at_once": 2 }));
+    let c = node("c", "shell", "echo $LOOP_ITEM >> n; [ $LOOP_ITEM = 1 ] && exit 1; sleep 0.3");
+    let p = pipe(vec![l, c, node("after", "shell", "touch after")], vec![edge("l", "after", None)]);
+    assert_eq!(run(&e, &p).await, "failed");
+    assert_eq!(read(&e, "n").lines().count(), 2, "nothing starts after a failure");
+    assert_eq!(status_of(&e, "c").await, Some(NodeStatus::Failed));
+    assert_eq!(output(&e, "l").await, "Loop stopped by a failure at item 1/6");
+    assert!(!e.dir.join("after").exists());
+}
+
+#[tokio::test]
+async fn a_called_pipeline_receives_values_and_gives_results() {
+    let e = env("sub-values").await;
+    let mut sub = pipe(vec![node("make", "shell", "echo \"$who and $how\""), node("never", "shell", "false")], vec![edge("never", "make", Some("failure"))]);
+    sub.nodes.pop();
+    sub.edges.clear();
+    sub.name = "greet".into();
+    sub.variables = HashMap::from([("who".into(), "nobody".into()), ("how".into(), "loudly".into())]);
+    sub.returns = [("text".to_string(), "{output.make}".to_string()), ("whom".to_string(), "to $who".to_string())].into();
+    let path = e.dir.to_string_lossy().to_string();
+    save_pipeline(path.clone(), sub.clone(), None).unwrap();
+
+    let mut call = set(node("call", "sub-pipeline", ""), json!({ "inputs": { "who": "{output.name}" } }));
+    call.pipeline_ref = Some("greet".into());
+    let p = pipe(
+        // The value is data: it must not run
+        vec![node("name", "shell", "echo 'Ana; $(touch hacked)'"), call.clone(), node("say", "shell", "echo \"{output.call.text}/{output.call.whom}\" > said")],
+        vec![edge("name", "call", None)],
+    );
+    assert_eq!(run(&e, &p).await, "success");
+    assert_eq!(read(&e, "said"), "Ana; $(touch hacked) and loudly/to Ana; $(touch hacked)\n");
+    assert!(!e.dir.join("hacked").exists());
+    assert_eq!(output(&e, "call").await, r#"{"text":"Ana; $(touch hacked) and loudly","whom":"to Ana; $(touch hacked)"}"#);
+
+    call.config = serde_json::from_value(json!({ "inputs": { "whom": "x" } })).unwrap();
+    assert!(nodes::check(&pipe(vec![call], vec![]), &path).unwrap_err().contains("'greet' has no variable called 'whom'"));
+}
+
+#[tokio::test]
+async fn a_comment_goes_back_to_the_step_that_tries_again() {
+    let e = env("comment").await;
+    let p = pipe(
+        vec![node("draft", "shell", "echo \"draft [{output.gate}]\" >> drafts"), node("gate", "approval-gate", "Is it good?"), node("send", "shell", "echo \"{output.gate}\" > sent")],
+        vec![edge("draft", "gate", None), edge("gate", "draft", Some("failure")), edge("gate", "send", None)],
+    );
+    let run = e.run.clone();
+    tokio::spawn(async move {
+        for (approved, comment) in [(false, " shorter\n"), (true, "perfect")] {
+            loop {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                let mut run = run.lock().await;
+                let Some(question) = run.as_mut().and_then(|r| r.questions.remove("gate")) else { continue };
+                assert_eq!((question.asked["message"].as_str(), question.asked["comment"].as_bool()), (Some("Is it good?"), Some(true)));
+                let _ = question.answer.send(Answer { approved, comment: comment.into() });
+                break;
+            }
+        }
+    });
+    assert_eq!(within(10, super::engine_tests::run(&e, &p)).await, "success");
+    assert_eq!(read(&e, "drafts").lines().last(), Some("draft [shorter]"));
+    assert_eq!(read(&e, "sent"), "perfect\n");
+    let asked = crate::db::get_approvals(&e.pool, "r1").await.unwrap();
+    let kept: Vec<_> = asked.iter().map(|a| (a.reason.as_deref(), a.decision.as_deref(), a.comment.as_deref())).collect();
+    assert_eq!(kept, [(Some("Is it good?"), Some("rejected"), Some("shorter")), (Some("Is it good?"), Some("approved"), Some("perfect"))]);
+}
+
+#[tokio::test]
+async fn silence_can_be_an_answer() {
+    let e = env("silence").await;
+    for (no_answer, expected, decision) in [("", "failed", "no answer"), ("approve", "success", "approved without an answer")] {
+        let mut gate = set(node("gate", "approval-gate", ""), json!({ "no_answer": no_answer }));
+        gate.timeout = Some(1);
+        let id = format!("r{no_answer}");
+        assert_eq!(within(10, go(&e, &id, &pipe(vec![gate], vec![]), "no-cli", None)).await, expected);
+        assert_eq!(crate::db::get_approvals(&e.pool, &id).await.unwrap()[0].decision.as_deref(), Some(decision));
+    }
 }

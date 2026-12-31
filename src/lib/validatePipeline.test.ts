@@ -76,6 +76,12 @@ describe("disconnected nodes", () => {
     expect(errors.some((e) => e.nodeId === comment.id)).toBe(false);
   });
 
+  it("should not warn about a loop that is alone with the steps it repeats", () => {
+    const child = makeNode({ name: "Child", type: "shell" });
+    const loop = makeNode({ name: "Loop", type: "loop", instructions: "a", children: [child.id] });
+    expect(errorsBySeverity(validatePipeline(makePipeline([loop, child], [])), "warning")).toHaveLength(0);
+  });
+
   it("should not warn when all nodes are connected", () => {
     const a = makeNode({ name: "A" });
     const b = makeNode({ name: "B" });

@@ -66,21 +66,35 @@ pub struct PipelineNode {
 
 impl PipelineNode {
     /// Every text that may mention a variable, a result or a secret.
-    pub fn texts(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(self.instructions.as_str()).chain(self.config.values().filter_map(|v| v.as_str()))
+    pub fn texts(&self) -> Vec<&str> {
+        let mut texts = vec![self.instructions.as_str()];
+        self.config.values().for_each(|v| texts_in(v, &mut texts));
+        texts
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+fn texts_in<'a>(value: &'a serde_json::Value, texts: &mut Vec<&'a str>) {
+    match value {
+        serde_json::Value::String(text) => texts.push(text),
+        serde_json::Value::Array(list) => list.iter().for_each(|v| texts_in(v, texts)),
+        serde_json::Value::Object(map) => map.values().for_each(|v| texts_in(v, texts)),
+        _ => {}
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
 pub struct PipelineEdge {
     pub id: String,
     pub from: String,
     pub to: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<String>,
+    /// Way out of `from` that it starts at, when there are several. See `NodeKind::exits`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
 pub struct Pipeline {
     /// Stable identity: survives renames. Older files get one on their next save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +109,9 @@ pub struct Pipeline {
     pub version: String,
     #[serde(default, serialize_with = "sorted")]
     pub variables: HashMap<String, String>,
+    /// What it gives to a pipeline that calls it: names, and texts that mention its results.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub returns: BTreeMap<String, String>,
     pub nodes: Vec<PipelineNode>,
     pub edges: Vec<PipelineEdge>,
     /// Consecutive AI steps continue the same Claude conversation.
@@ -123,6 +140,10 @@ pub struct PipelineInfo {
     pub path: String,
     pub description: String,
     pub node_count: usize,
+    /// What a pipeline that calls it can give to it, with the usual values.
+    pub variables: BTreeMap<String, String>,
+    /// What it gives back.
+    pub returns: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -212,10 +233,16 @@ pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String>
             path: path.to_string_lossy().to_string(),
             description: val["description"].as_str().unwrap_or("").to_string(),
             node_count: val["nodes"].as_array().map_or(0, |a| a.len()),
+            variables: entries(&val["variables"]).map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect(),
+            returns: entries(&val["returns"]).map(|(k, _)| k.clone()).collect(),
         })
         .collect();
     pipelines.sort_by_key(|p| p.name.to_lowercase());
     Ok(pipelines)
+}
+
+fn entries(object: &serde_json::Value) -> impl Iterator<Item = (&String, &serde_json::Value)> {
+    object.as_object().into_iter().flatten()
 }
 
 /// Older files are brought up to date, except for what the user must decide.
@@ -403,11 +430,7 @@ fn find_called<'a>(files: &'a [File], reference: &str) -> Result<&'a File, Strin
     })
 }
 
-/// Can this step call its pipeline?
-pub fn check_called(project_path: &str, reference: &str) -> Result<(), String> {
-    find_called(&pipeline_files(project_path)?, reference).map(drop)
-}
-
+/// The pipeline that a step calls.
 pub fn load_called(project_path: &str, reference: &str) -> Result<Pipeline, String> {
     let files = pipeline_files(project_path)?;
     let (path, content) = find_called(&files, reference)?;
@@ -506,6 +529,7 @@ The JSON must match this exact schema:
       "requires_tools": [],
       "model": null,
       "cache": false,
+      "config": {},
       "position": { "x": 300, "y": 100 }
     }
   ],
@@ -514,7 +538,8 @@ The JSON must match this exact schema:
       "id": "edge-1",
       "from": "node-1",
       "to": "node-2",
-      "condition": "success | failure | always | null"
+      "condition": "success | failure | always | null",
+      "output": null
     }
   ]
 }
@@ -527,6 +552,8 @@ Field details:
 - "agent": null OR "agent-name" — only used for "ai-task" nodes, specifies a custom Claude agent.
 - "requires_tools": [] — MCP tools required by ai-task nodes.
 - "model": null OR "claude-sonnet-4-6" | "claude-opus-4-6" | "claude-haiku-4-5-20251001" — per-node model override for ai-task nodes.
+- "config": {} — settings of the node types that have their own, described below.
+- "output" of an edge: null, except when it leaves a "condition" node.
 - "cache": false — when true, reuse cached output if instructions haven't changed (ai-task only).
 - "default_model": null OR model string — pipeline-level default model for all AI nodes.
 - "max_cost_usd": null OR number — budget limit; pipeline stops if total cost exceeds this.
@@ -538,6 +565,7 @@ Rules:
 - Edge IDs: "edge-1", "edge-2", etc.
 - Lay out nodes top-to-bottom: first node at {x: 300, y: 100}, increment y by 150 for each subsequent node.
 - Connect sequential nodes with edges. Without a "condition" the target only runs on success; use "failure" for recovery steps and "always" for cleanup.
+- When the next step depends on a result, use a "condition" node, then a "merge" node where the branches meet again.
 - For parallel tasks, create a "parallel" node with children, then connect the parallel node to the next step.
 - Keep the pipeline practical and minimal — don't over-engineer.
 - In shell and git steps, variables and results are given by the environment: always quote them ("$name", "{output.node-1}"). To run a variable that holds a whole command, write: eval "$name".

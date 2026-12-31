@@ -29,10 +29,11 @@
 | Shell | `shell` | **Fonctionnelle**, S2 corrigé au sprint 3 |
 | Git | `git` | Partielle : simple alias de Shell |
 | Parallel | `parallel` | **Fonctionnelle**, M1 corrigé au sprint 2 |
-| Loop | `loop` | **Fonctionnelle**, M1 corrigé au sprint 2 |
-| Approval | `approval-gate` | **Fonctionnelle**, M4 et M5 corrigés au sprint 2 |
-| Sub-workflow | `sub-pipeline` | **Fonctionnelle**, coût corrigé au sprint 2, secrets au sprint 3 |
-| Condition | conditions sur arêtes | Partielle : succès, échec ou toujours, pas d'expression |
+| Loop | `loop` | **Fonctionnelle** : liste ou « tant que », limite, tours simultanés (sprint 7) |
+| Approval | `approval-gate` | **Fonctionnelle** : message, commentaire et délai (sprint 7) |
+| Sub-workflow | `sub-pipeline` | **Fonctionnelle**, avec entrées et sorties (sprint 7) |
+| Condition | `condition`, et conditions sur les liens | **Fonctionnelle** : plusieurs branches et règles (sprint 7) |
+| Fusion | `merge` | **Fonctionnelle** (sprint 7) |
 | LLM, HTTP Request, Webhook, Trigger | — | Absente |
 | — | `comment` | Fonctionnelle |
 

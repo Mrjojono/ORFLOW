@@ -93,9 +93,15 @@ pub struct RunStateDelta {
 
 /// A question waiting for the user.
 pub struct Question {
-    pub answer: tokio::sync::oneshot::Sender<bool>,
+    pub answer: tokio::sync::oneshot::Sender<Answer>,
     /// As it was sent to the interface.
     pub asked: serde_json::Value,
+}
+
+#[derive(Debug)]
+pub struct Answer {
+    pub approved: bool,
+    pub comment: String,
 }
 
 pub struct ActiveRun {
@@ -410,6 +416,7 @@ impl Engine {
             prior,
             secrets: Default::default(),
             confirmed: Default::default(),
+            lanes: Default::default(),
         };
         let waiting = Some(Ready { run, pipeline, inputs });
         line.entries.push(Entry { id: run_id.clone(), target, active: active.clone(), journal: journal.clone(), waiting });
@@ -449,7 +456,7 @@ impl Engine {
             let uses_secrets = |n: &PipelineNode| {
                 // Another pipeline: what it uses is only known once it is read.
                 let is_other = nodes::is(n, Role::Group) && n.children.is_none();
-                is_other || n.texts().any(|text| !secrets::used_in(text).is_empty())
+                is_other || n.texts().iter().any(|text| !secrets::used_in(text).is_empty())
             };
             if pipeline.nodes.iter().any(uses_secrets) {
                 let loading = secrets::Secrets::load(run.project_path.clone());
@@ -508,12 +515,12 @@ impl Engine {
     }
 
     /// Give the user's answer to a question of the run.
-    pub async fn answer(&self, run_id: &str, request_id: &str, approved: bool) -> Result<(), String> {
+    pub async fn answer(&self, run_id: &str, request_id: &str, answer: Answer) -> Result<(), String> {
         let active = self.active(run_id).await.ok_or("This run is over")?;
         let mut active = active.lock().await;
         let run = active.as_mut().ok_or("This run is over")?;
         let question = run.questions.remove(request_id).ok_or("This approval is no longer waiting")?;
-        question.answer.send(approved).map_err(|_| "This approval is no longer waiting".to_string())
+        question.answer.send(answer).map_err(|_| "This approval is no longer waiting".to_string())
     }
 
     fn journal_of(&self, run_id: &str) -> Option<PathBuf> {
@@ -772,6 +779,7 @@ mod tests {
             from: from.into(),
             to: to.into(),
             condition: condition.map(|s| s.to_string()),
+            output: None,
         }
     }
 
@@ -835,6 +843,7 @@ mod tests {
     #[test]
     fn hash_pipeline_deterministic() {
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -855,6 +864,7 @@ mod tests {
     #[test]
     fn hash_pipeline_changes_with_instructions() {
         let mut p1 = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -905,6 +915,7 @@ mod tests {
     #[test]
     fn exec_order_linear_chain() {
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -928,6 +939,7 @@ mod tests {
     #[test]
     fn exec_order_parallel_roots() {
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -950,6 +962,7 @@ mod tests {
     fn exec_order_diamond() {
         // a -> b, a -> c, b -> d, c -> d
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -983,6 +996,7 @@ mod tests {
     #[test]
     fn exec_order_empty_pipeline() {
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -1007,6 +1021,7 @@ mod tests {
         // Pipeline: a -> b -> c -> a (back edge on failure)
         // Without back-edge handling, Kahn's algorithm would drop b and c.
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -1040,6 +1055,7 @@ mod tests {
         // a -> b -> c -> d, d -> b (back edge on failure)
         // Should produce: [a], [b], [c], [d] with d->b as back edge
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -1072,6 +1088,7 @@ mod tests {
     #[test]
     fn find_back_edges_no_cycle() {
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -1090,6 +1107,7 @@ mod tests {
     #[test]
     fn find_back_edges_self_loop() {
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -1140,6 +1158,7 @@ mod tests {
         let mut node = make_node("a", "Sub");
         node.node_type = "sub-pipeline".into();
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -1194,6 +1213,7 @@ mod tests {
         loop_node.node_type = "loop".into();
         loop_node.children = Some(vec!["c1".into(), "c2".into()]);
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),
@@ -1224,6 +1244,7 @@ mod tests {
         loop_node.node_type = "loop".into();
         // No children set
         let p = Pipeline {
+            returns: Default::default(),
             id: None,
             format: 1,
             name: "test".into(),

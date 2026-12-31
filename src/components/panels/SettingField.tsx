@@ -4,8 +4,10 @@ import { usePipelineStore } from "../../stores/pipelineStore";
 import { useAgentStore } from "../../stores/agentStore";
 import type { PipelineNode } from "../../types/pipeline";
 import { calledPipeline, MISSING_PIPELINE } from "../../lib/calledPipeline";
-import { nodeType, type NodeField } from "../../lib/nodeTypes";
+import { branchesOf, nodeType, type NodeField, type Rules } from "../../lib/nodeTypes";
 import { MODEL_OPTIONS } from "../../data/models";
+import { BranchesField, RulesField } from "./RulesField";
+import ValueField, { useResults } from "./ValueField";
 import { Button } from "../ui/button";
 import { CheckField, Checkbox } from "../ui/checkbox";
 import { Field, Hint } from "../ui/field";
@@ -49,6 +51,10 @@ export default function SettingField({ field, node, value, onChange, isSimple }:
     return <Steps field={field} node={node} chosen={Array.isArray(value) ? value : []} onChange={onChange} />;
   }
 
+  if (input.kind === "rules" || input.kind === "branches" || input.kind === "arguments") {
+    return <Conditions field={field} node={node} value={value} onChange={onChange} />;
+  }
+
   const props = { value: text, onChange, field };
   const canPreview = input.kind === "text" && !isSimple;
   return (
@@ -73,6 +79,8 @@ export default function SettingField({ field, node, value, onChange, isSimple }:
             return <TextArea id={id} {...props} code />;
           case "number":
             return <Num id={id} {...props} min={input.min} max={input.max} />;
+          case "choice":
+            return <Select id={id} value={text} onValueChange={onChange} options={input.options} />;
           case "separator":
             return <Separator id={id} {...props} />;
           case "agent":
@@ -231,6 +239,53 @@ function OtherPipeline({ id, value, onChange }: ControlProps) {
         ...pipelines.filter((p) => p.path !== current).map((p) => ({ value: p.id ?? p.name, label: p.name })),
       ]}
     />
+  );
+}
+
+/** Settings made of several controls, which can use the results of the steps before. */
+function Conditions({ field: { label, help, input }, node, value, onChange }: Pick<SettingFieldProps, "field" | "node" | "value" | "onChange">) {
+  const results = useResults(node);
+  return (
+    <div className="flex flex-col gap-1.5" role="group" aria-label={label}>
+      <div className="text-xs font-medium text-muted">{label}</div>
+      {input.kind === "rules" && (
+        <RulesField name={label} value={(value as Rules | undefined) ?? { rules: [] }} onChange={onChange} tests={input.tests} results={results} />
+      )}
+      {input.kind === "branches" && (
+        <BranchesField value={branchesOf(value)} onChange={onChange} tests={input.tests} otherwise={input.otherwise.label} results={results} />
+      )}
+      {input.kind === "arguments" && <Arguments node={node} value={(value as Record<string, unknown> | undefined) ?? {}} onChange={onChange} />}
+      {help && <Hint>{help}</Hint>}
+    </div>
+  );
+}
+
+function Arguments({ node, value, onChange }: { node: PipelineNode; value: Record<string, unknown>; onChange: (value: unknown) => void }) {
+  const pipelines = usePipelineStore((s) => s.pipelines);
+  const results = useResults(node);
+  const variables = calledPipeline(pipelines, node.pipeline_ref ?? "")?.variables ?? {};
+  // Those it no longer has are shown too: they have to be emptied before it can run
+  const names = [...new Set([...Object.keys(variables), ...Object.keys(value)])];
+  if (names.length === 0) return <p className="text-xs text-subtle">{node.pipeline_ref ? "It has no variables." : "Choose the pipeline first."}</p>;
+  const set = (name: string, text: string) => {
+    const { [name]: _, ...others } = value;
+    onChange(text === "" ? others : { ...others, [name]: text });
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      {names.map((name) => (
+        <div key={name} className="flex items-start gap-2">
+          <span className="w-24 shrink-0 truncate pt-1.5 font-mono text-xs text-secondary" title={name}>{name}</span>
+          <ValueField
+            aria-label={`Value of ${name}`}
+            value={String(value[name] ?? "")}
+            onChange={(text) => set(name, text)}
+            results={results}
+            empty={!(name in variables) ? "No longer exists" : variables[name] ? `Usual value (${variables[name]})` : "Nothing"}
+          />
+        </div>
+      ))}
+    </div>
   );
 }
 

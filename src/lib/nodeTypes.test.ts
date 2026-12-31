@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { getSetting, nodeType, summary, withSettings } from "./nodeTypes";
+import { exitY, heightOf, NODE_H } from "./autoLayout";
+import { buildEdges, buildNodes, outputOf } from "./canvasGraph";
+import { exitsOf, getSetting, initialSettings, missingFields, nodeType, summary, withSettings } from "./nodeTypes";
+import { resultsFor } from "./results";
 import { validatePipeline } from "./validatePipeline";
 import type { PipelineNode } from "../types/pipeline";
 
@@ -45,5 +48,57 @@ describe("what a type requires", () => {
   it("is asked before a run", () => {
     expect(problems(node({}))).toEqual(['Node "a": "Seconds" is empty']);
     expect(problems(node({ config: { seconds: 0 } }))).toEqual([]);
+  });
+});
+
+describe("a step with several ways out", () => {
+  const condition = { ...node({ type: "condition", id: "c", name: "c" }), ...initialSettings("condition") };
+  const two = node({ type: "condition", id: "c", config: { branches: [{ id: "b1", name: "Bug", rules: [] }, { id: "b2", name: "Idea", rules: [] }] } });
+
+  it("starts with one branch, and always has another way", () => {
+    expect(exitsOf(condition).map((e) => e.name)).toEqual(["Yes", "Otherwise"]);
+    expect(exitsOf(node({}))).toEqual([]);
+    expect(summary(two)).toBe("Bug / Idea");
+  });
+
+  it("makes room for them, each link starting next to its own", () => {
+    expect([heightOf(node({})), heightOf(two) > heightOf(condition)]).toEqual([NODE_H, true]);
+    const ys = ["b1", "b2", "else"].map((id) => exitY(two, id));
+    expect(ys).toEqual([...ys].sort((a, b) => a - b));
+    expect(new Set([...ys, exitY(two), exitY(two, "gone")]).size).toBe(4);
+    const { drawn } = buildEdges([two, node({ id: "x", position: { x: 400, y: 0 } })], [{ id: "e", from: "c", to: "x", output: "b2" }]);
+    const [drawnNode] = buildNodes([two], []);
+    expect(drawn[0].sourceHandle).toBe("out:b2");
+    expect(outputOf(drawn[0].sourceHandle)).toBe("b2");
+    expect(drawnNode.handles?.map((h) => h.id)).toEqual(["left", "right", "out:b1", "out:b2", "out:else"]);
+    expect(drawnNode.height).toBe(heightOf(two));
+  });
+});
+
+describe("settings that depend on another one", () => {
+  const loop = (config?: Record<string, unknown>, instructions = "") => node({ type: "loop", instructions, config });
+  it("are only required and shown when they make sense", () => {
+    expect(missingFields(loop()).map((f) => f.key)).toEqual(["instructions"]);
+    expect(missingFields(loop({ mode: "while" })).map((f) => f.key)).toEqual(["config.while"]);
+    expect(summary(loop({ mode: "while" }, "old list"))).toBe("Repeat: As long as a condition is true");
+    expect(summary(loop(undefined, "a list"))).toBe("a list");
+  });
+});
+
+describe("results a step can use", () => {
+  const steps = [
+    node({ id: "a", name: "A" }), node({ id: "call", name: "Call", type: "sub-pipeline", pipeline_ref: "sub" }),
+    node({ id: "l", name: "L", type: "loop", children: ["in", "in2"] }), node({ id: "in", name: "In" }), node({ id: "in2", name: "In2" }), node({ id: "z", name: "Z" }),
+  ];
+  const p = { name: "p", description: "", version: "1", variables: {}, nodes: steps, edges: [{ id: "1", from: "a", to: "call" }, { id: "2", from: "call", to: "l" }, { id: "3", from: "l", to: "z" }] };
+  const called = [{ id: "sub", name: "Sub", path: "", description: "", node_count: 1, variables: {}, returns: ["text", "size"] }];
+  const labels = (id: string) => resultsFor(p, steps.find((n) => n.id === id)!, called).map((r) => r.label);
+
+  it("are those of the steps before it, near or far", () => {
+    expect(labels("a")).toEqual([]);
+    expect(labels("call")).toEqual(["A"]);
+    expect(labels("l")).toEqual(["A", "Call", "Call › text", "Call › size", "In", "In2"]);
+    expect(labels("in")).toEqual(["A", "Call", "Call › text", "Call › size", "In2"]);
+    expect(resultsFor(p, steps[2], called)[2].ref).toBe("{output.call.text}");
   });
 });

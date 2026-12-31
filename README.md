@@ -18,10 +18,12 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 | **Shell** | Runs a bash command |
 | **Git** | Runs a Git command |
 | **Parallel** | Runs several steps at the same time |
-| **Loop** | Repeats steps for each item of a list |
-| **Approval Gate** | Waits for you to approve or reject |
+| **Condition** | Compares results and takes one of several branches |
+| **Merge** | Brings branches back together, with their results |
+| **Loop** | Repeats steps for each item of a list, several at once if you want, or as long as a condition is true |
+| **Approval Gate** | Waits for you to approve or reject, with a comment and a time limit |
 | **Wait** | Waits for a given time before the next step |
-| **Sub-pipeline** | Calls another workflow |
+| **Sub-pipeline** | Calls another workflow, gives it values and gets its results |
 | **Comment** | A note, never executed |
 
 Links say what happens next: on success (the default), on failure, or always. Steps can have a time limit and several attempts, and pass their results on.
@@ -66,7 +68,8 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 4 | New interface, inspired by n8n | Done |
 | 5 | An engine that is easy to extend | Done |
 | 6 | Several projects and runs at once | Done |
-| 7 to 11 | New steps, agent monitor, project hub, integrations, release | Planned |
+| 7 | New steps: logic, HTTP and LLM calls, triggers | Logic done |
+| 8 to 11 | Agent monitor, project hub, integrations, release | Planned |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.
 

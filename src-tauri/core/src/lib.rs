@@ -13,6 +13,7 @@ pub mod pipelines;
 pub mod policy;
 pub mod process;
 pub mod projects;
+pub mod rules;
 pub mod runner;
 pub mod secrets;
 pub mod shell;

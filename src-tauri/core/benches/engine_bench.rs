@@ -39,6 +39,7 @@ fn make_node(id: &str, name: &str) -> PipelineNode {
 
 fn make_edge(from: &str, to: &str) -> PipelineEdge {
     PipelineEdge {
+        output: None,
         id: format!("{}->{}", from, to),
         from: from.into(),
         to: to.into(),
@@ -52,6 +53,7 @@ fn gen_linear_pipeline(n: usize) -> Pipeline {
         .map(|i| make_edge(&format!("n{i}"), &format!("n{}", i + 1)))
         .collect();
     Pipeline {
+        returns: Default::default(),
         id: None,
         format: 1,
         name: "bench".into(),
@@ -81,6 +83,7 @@ fn gen_diamond_pipeline() -> Pipeline {
     }
     nodes.push(make_node("sink", "Sink"));
     Pipeline {
+        returns: Default::default(),
         id: None,
         format: 1,
         name: "diamond".into(),
@@ -288,6 +291,7 @@ fn bench_topology_with_loop(c: &mut Criterion) {
         }
 
         let pipeline = Pipeline {
+            returns: Default::default(),
             id: None,
         format: 1,
             name: "loop_bench".into(),

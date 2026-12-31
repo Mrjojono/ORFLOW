@@ -1,8 +1,9 @@
 //! What a kind of node can use to do its work: its texts, commands, questions, children.
 
 use crate::db;
-use crate::engine::{to_env_var_name, NodeStatus, Question};
+use crate::engine::{to_env_var_name, Answer, NodeStatus, Question};
 use crate::graph;
+use crate::nodes;
 use crate::pipelines::PipelineNode;
 use crate::policy::Action;
 use crate::process::{self, cancelled, Outcome};
@@ -40,6 +41,21 @@ pub struct Step {
     pub(crate) inside: Mutex<Done>,
 }
 
+/// A question for the user.
+#[derive(Default)]
+pub struct Ask {
+    pub limit: Option<Duration>,
+    /// What the user has to look at.
+    pub message: Option<String>,
+    /// For a command: why it needs a confirmation, and what would run.
+    pub reason: Option<String>,
+    pub command: Option<String>,
+    /// The answer may come with a text, which becomes the result of the step.
+    pub comment: bool,
+    /// Go on when nobody answers in time.
+    pub silence_approves: bool,
+}
+
 /// A command ready to run: its data is in the environment, not in its text.
 struct Script {
     text: String,
@@ -67,7 +83,7 @@ impl Step {
 
     /// Show a line in the log of this step. Secrets are hidden.
     pub fn log(&self, line: impl AsRef<str>) {
-        self.run.log(&self.scope.shown_id(&self.node), line);
+        self.run.log(&self.scope.shown_id(&self.node), format!("{}{}", self.context.lane, line.as_ref()));
     }
 
     /// Time left, given the limits of the step and of what contains it.
@@ -98,13 +114,42 @@ impl Step {
         substitute(source, &self.scope, &self.context)
     }
 
+    /// The same, to decide something: a result that was not produced counts as empty, and one
+    /// that no step can produce is an error.
+    pub fn resolve(&self, source: &str) -> Result<String, String> {
+        resolve(source, &self.scope, &self.context)
+    }
+
     /// A setting of the node, `config.<key>` in its manifest.
     pub fn setting(&self, key: &str) -> Option<String> {
-        match self.node.config.get(key)? {
+        match self.fill_all(self.node.config.get(key)?) {
             serde_json::Value::Null => None,
-            serde_json::Value::String(s) => Some(self.fill(s)),
+            serde_json::Value::String(s) => Some(s),
             other => Some(other.to_string()),
         }
+    }
+
+    fn fill_all(&self, value: &serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => self.fill(text).into(),
+            Value::Array(list) => list.iter().map(|v| self.fill_all(v)).collect(),
+            Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), self.fill_all(v))).collect(),
+            other => other.clone(),
+        }
+    }
+
+    /// Results of the steps linked to this one, in the order of the links. Those that gave
+    /// nothing are left out, and so are those that only choose a way.
+    pub fn sources(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let links = self.scope.pipeline.edges.iter().filter(|e| e.to == self.node.id && seen.insert(&e.from));
+        let results = links.filter_map(|e| {
+            let source = self.scope.nodes.get(&e.from)?;
+            let chooses = nodes::find(&source.node_type).is_some_and(|k| !k.exits(source).is_empty());
+            self.context.outputs.get(&e.from).filter(|o| !chooses && !o.is_empty()).cloned()
+        });
+        results.collect()
     }
 
     /// All of them, to tell if the step changed since a previous run.
@@ -131,9 +176,9 @@ impl Step {
     /// Run a command in the project, showing what it says. `claude`: it speaks `stream-json`.
     pub async fn execute(&self, mut command: Command, input: Option<String>, claude: bool) -> Outcome {
         command.current_dir(&self.run.project_path);
-        let (run, shown) = (self.run.clone(), self.scope.shown_id(&self.node));
+        let (run, shown, lane) = (self.run.clone(), self.scope.shown_id(&self.node), self.context.lane.clone());
         let log = move |lines: Vec<String>| {
-            run.show_lines(&shown, lines.iter().map(|l| run.secrets.hide(l)).collect());
+            run.show_lines(&shown, lines.iter().map(|l| format!("{}{}", lane, run.secrets.hide(l))).collect());
         };
         command.env(process::MARK, process::mark(&self.run.id, &self.scope.shown_id(&self.node)));
         process::run(command, input, claude, self.limit(), &self.run.cancel, log).await
@@ -171,18 +216,18 @@ impl Step {
             return Err(fail(format!("Blocked by the rules of this project: {}", why)));
         }
         if action == Action::Ask {
-            let command = run.secrets.hide(&substitute(&node.instructions, scope, context));
+            let asked = run.secrets.hide(&substitute(&node.instructions, scope, context));
             let known = |command: &str| run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).contains(command);
-            if !known(&command) {
+            if !known(&asked) {
                 let remaining = context.deadline.map(|d| d.saturating_duration_since(Instant::now()));
-                let preview = text::head(&command, MAX_PREVIEW);
-                let cut = if preview.len() < command.len() { "\n[…] The end is not shown" } else { "" };
-                let question = serde_json::json!({ "reason": why, "command": format!("{}{}", preview, cut) });
-                let outcome = self.ask(remaining, question).await;
+                let preview = text::head(&asked, MAX_PREVIEW);
+                let cut = if preview.len() < asked.len() { "\n[…] The end is not shown" } else { "" };
+                let command = Some(format!("{}{}", preview, cut));
+                let outcome = self.ask(Ask { limit: remaining, reason: Some(why), command, ..Default::default() }).await;
                 if outcome.status != NodeStatus::Success {
                     return Err(Outcome { is_final: true, ..outcome });
                 }
-                run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).insert(command);
+                run.confirmed.lock().unwrap_or_else(|e| e.into_inner()).insert(asked);
             }
         }
         Ok(script)
@@ -207,40 +252,53 @@ impl Step {
 
     // --- Questions ---
 
-    /// Ask the user, who answers in the window. `question` may carry a `reason` and a `command`.
-    pub async fn ask(&self, limit: Option<Duration>, mut question: serde_json::Value) -> Outcome {
+    /// Ask the user, who answers in the window. The result is the comment, if there is one.
+    pub async fn ask(&self, ask: Ask) -> Outcome {
         let Self { run, scope, node, context, .. } = self;
         let shown = scope.shown_id(node);
         let request = format!("{}{}", context.key_prefix, node.id);
-        run.log(&shown, format!("Waiting for approval: {}", node.name));
-        let (answer, answered) = tokio::sync::oneshot::channel::<bool>();
+        self.log(format!("Waiting for approval: {}", node.name));
+        let (answer, answered) = tokio::sync::oneshot::channel::<Answer>();
+        let [message, reason, command] = [&ask.message, &ask.reason, &ask.command].map(|t| t.as_ref().map(|t| run.secrets.hide(t)));
         // A question that cannot be recorded is still asked: the answer is what matters.
-        let text = |key: &str| question[key].as_str();
-        let recorded = db::open_approval(&run.pool, &run.id, (&shown, &node.name), text("reason"), text("command")).await;
-        question["run_id"] = run.id.clone().into();
-        question["request_id"] = request.clone().into();
-        question["node_id"] = shown.clone().into();
-        question["name"] = node.name.clone().into();
+        let why = reason.as_deref().or(message.as_deref());
+        let recorded = db::open_approval(&run.pool, &run.id, (&shown, &node.name), why, command.as_deref()).await;
+        let until = ask.limit.map(|limit| (chrono::Utc::now() + limit).to_rfc3339());
+        let question = serde_json::json!({
+            "run_id": run.id, "request_id": request, "node_id": shown, "name": node.name,
+            "message": message, "reason": reason, "command": command,
+            "comment": ask.comment, "until": until, "silence_approves": ask.silence_approves,
+        });
         if let Some(active) = run.active.lock().await.as_mut() {
             active.questions.insert(request.clone(), Question { answer, asked: question.clone() });
             run.journal.send("approval-requested", question);
         }
         let time_is_up = async {
-            match limit {
+            match ask.limit {
                 Some(limit) => tokio::time::sleep(limit).await,
                 None => std::future::pending().await,
             }
         };
-        let (outcome, decision) = tokio::select! {
-            answer = answered => match answer {
-                Ok(true) => (Outcome::new(NodeStatus::Success, "Approved"), Some("approved")),
-                _ => (Outcome::new(NodeStatus::Failed, "Rejected"), Some("rejected")),
+        let mut comment = String::new();
+        let (status, said, decision) = tokio::select! {
+            answer = answered => {
+                let approved = answer.is_ok_and(|a| {
+                    comment = run.secrets.hide(a.comment.trim());
+                    a.approved
+                });
+                if approved { (NodeStatus::Success, "Approved", Some("approved")) } else { (NodeStatus::Failed, "Rejected", Some("rejected")) }
+            }
+            _ = time_is_up => if ask.silence_approves {
+                (NodeStatus::Success, "No answer in time: approved", Some("approved without an answer"))
+            } else {
+                (NodeStatus::Failed, "No answer in time", Some("no answer"))
             },
-            _ = time_is_up => (Outcome::new(NodeStatus::Failed, "No answer in time"), Some("no answer")),
-            _ = cancelled(&run.cancel) => (Outcome::new(NodeStatus::Cancelled, "Cancelled"), None),
+            _ = cancelled(&run.cancel) => (NodeStatus::Cancelled, "Cancelled", None),
         };
         let closed = match (recorded, decision) {
-            (Ok(id), Some(decision)) => db::close_approval(&run.pool, id, decision).await,
+            (Ok(id), Some(decision)) => {
+                db::close_approval(&run.pool, id, decision, Some(comment.as_str()).filter(|c| !c.is_empty())).await
+            }
             (recorded, _) => recorded.map(drop),
         };
         if let Err(e) = closed {
@@ -249,9 +307,8 @@ impl Step {
         if let Some(active) = run.active.lock().await.as_mut() {
             active.questions.remove(&request);
         }
-        run.log(&shown, outcome.output.clone());
-        // The answer is not data for the next steps.
-        Outcome { output: String::new(), ..outcome }
+        self.log(if comment.is_empty() { said.to_string() } else { format!("{}: {}", said, comment) });
+        Outcome::new(status, comment)
     }
 
     // --- Groups ---
@@ -290,6 +347,29 @@ fn substitute(source: &str, scope: &Scope, context: &Context) -> String {
         result = result.replace(&format!("{{output.{}}}", k), v);
     }
     result
+}
+
+/// See `Step::resolve`.
+pub(crate) fn resolve(source: &str, scope: &Scope, context: &Context) -> Result<String, String> {
+    const START: &str = "{output.";
+    let mut known = String::new();
+    let mut rest = source;
+    while let Some((before, after)) = rest.split_once(START) {
+        known.push_str(before);
+        let Some((name, end)) = after.split_once('}') else {
+            known.push_str(START);
+            rest = after;
+            break;
+        };
+        if context.outputs.contains_key(name) {
+            known.push_str(&format!("{}{}}}", START, name));
+        } else if !scope.gives(name) {
+            return Err(format!("{}{}}} is not the result of any step", START, name));
+        }
+        rest = end;
+    }
+    known.push_str(rest);
+    Ok(substitute(&known, scope, context))
 }
 
 fn prompt(scope: &Scope, node: &PipelineNode, context: &Context, session: Option<&Session>) -> String {
@@ -378,8 +458,8 @@ fn references(run: &Run, scope: &Scope, node: &PipelineNode, context: &Context) 
     };
     for (key, value) in by_length(&context.variables) {
         let var = if is_name(key) { key.clone() } else { var_for("VAR", key) };
-        let is_item = key == "LOOP_ITEM" && context.iteration.is_some();
-        add(vec![format!("${}", key), format!("${{{}}}", key)], var, value, is_item);
+        let is_data = context.given.contains(key) || (key == "LOOP_ITEM" && context.iteration.is_some());
+        add(vec![format!("${}", key), format!("${{{}}}", key)], var, value, is_data);
     }
     for (key, value) in by_length(&scope.inputs) {
         let mut texts = vec![format!("{{input.{}}}", key), format!("{{{}}}", key)];

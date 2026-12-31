@@ -4,7 +4,26 @@ import { listNodeTypes } from "./tauri";
 /** How a setting is edited. Mirrors `Input` in `core/src/nodes/mod.rs`. */
 export type NodeInput =
   | { kind: "text" | "code" | "switch" | "list" | "separator" | "agent" | "model" | "pipeline" | "steps" }
-  | { kind: "number"; min: number; max: number };
+  | { kind: "number"; min: number; max: number }
+  | { kind: "choice"; options: Option[] }
+  | { kind: "rules"; tests: Test[] }
+  | { kind: "branches"; tests: Test[]; otherwise: Option }
+  | { kind: "arguments" };
+
+interface Option { value: string; label: string }
+
+/** A way to compare a value. `with`: it needs something to compare it with. */
+export interface Test { id: string; label: string; with: boolean }
+
+export interface Rule { value: string; test: string; with?: string }
+
+/** `any`: one true rule is enough. Mirrors `core/src/rules.rs`. */
+export interface Rules { any?: boolean; rules: Rule[] }
+
+export interface Branch extends Rules { id: string; name: string }
+
+/** A way out of a step. Links refer to its id. */
+export interface Exit { id: string; name: string }
 
 export interface NodeField {
   /** Property of the node: `instructions`, or `config.<name>`. */
@@ -15,6 +34,10 @@ export interface NodeField {
   input: NodeInput;
   required: boolean;
   advanced: boolean;
+  /** What a new step starts with. */
+  initial?: unknown;
+  /** Only makes sense when this other setting has this value. */
+  only?: [key: string, value: string];
 }
 
 /** A kind of step, as described by the engine. The interface knows none of them by name. */
@@ -72,6 +95,36 @@ export function getSetting(node: PipelineNode, key: string): unknown {
     : (node as unknown as Record<string, unknown>)[key];
 }
 
+/** Does this setting make sense, given the others? */
+export const isShown = (field: NodeField, get: (key: string) => unknown) => !field.only || (get(field.only[0]) ?? "") === field.only[1];
+
+/** The settings of a step that make sense now. */
+const shownFields = (node: PipelineNode) => nodeType(node.type).fields.filter((f) => isShown(f, (key) => getSetting(node, key)));
+
+/** Required settings that are empty. */
+export const missingFields = (node: PipelineNode) => shownFields(node).filter((f) => f.required && isUnset(getSetting(node, f.key)));
+
+export const branchesOf = (value: unknown): Branch[] => (Array.isArray(value) ? value : []);
+
+/** Ways out of a step whose result decides which one is taken. Empty: a single one. */
+export function exitsOf(node: PipelineNode): Exit[] {
+  for (const { key, input } of nodeType(node.type).fields) {
+    if (input.kind !== "branches") continue;
+    return [
+      ...branchesOf(getSetting(node, key)).map(({ id, name }) => ({ id, name })),
+      { id: input.otherwise.value, name: input.otherwise.label },
+    ];
+  }
+  return NO_EXITS;
+}
+const NO_EXITS: Exit[] = [];
+
+/** Settings of a new step. */
+export function initialSettings(type: string): Partial<PipelineNode> {
+  const given = nodeType(type).fields.filter((f) => f.initial !== undefined);
+  return withSettings({} as PipelineNode, Object.fromEntries(given.map((f) => [f.key, f.initial])));
+}
+
 const isEmpty = (value: unknown) =>
   value === undefined || value === null || value === false || value === "" || (Array.isArray(value) && value.length === 0);
 
@@ -97,11 +150,28 @@ export function withSettings(node: PipelineNode, settings: Record<string, unknow
   return updates;
 }
 
+/** A setting in a few words. Null: there is no short way to say it. */
+function describe({ label, input }: NodeField, value: unknown): string | null {
+  switch (input.kind) {
+    case "rules":
+      return null;
+    case "branches":
+      return branchesOf(value).map((b) => b.name).join(" / ");
+    case "arguments":
+      return `${label}: ${Object.keys(value as object).join(", ")}`;
+    case "choice":
+      return `${label}: ${input.options.find((o) => o.value === value)?.label ?? value}`;
+    default:
+      return `${label}: ${String(value)}`;
+  }
+}
+
 /** What a step does, in a few words for the canvas. */
 export function summary(node: PipelineNode): string {
-  if (node.instructions) return node.instructions;
-  return nodeType(node.type).fields
+  const fields = shownFields(node);
+  if (node.instructions && (fields.some((f) => f.key === "instructions") || !isKnownType(node.type))) return node.instructions;
+  return fields
     .filter((f) => f.key.startsWith(CONFIG) && !isUnset(getSetting(node, f.key)))
-    .map((f) => `${f.label}: ${String(getSetting(node, f.key))}`)
+    .flatMap((f) => describe(f, getSetting(node, f.key)) ?? [])
     .join("\n");
 }

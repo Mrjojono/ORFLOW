@@ -1,4 +1,4 @@
-import { nodeType } from "../lib/nodeTypes";
+import { exitsOf, initialSettings, nodeType } from "../lib/nodeTypes";
 import { create } from "zustand";
 import type {
   Pipeline,
@@ -7,7 +7,7 @@ import type {
   PipelineEdge,
 } from "../types/pipeline";
 import * as api from "../lib/tauri";
-import { NODE_H } from "../lib/autoLayout";
+import { heightOf } from "../lib/autoLayout";
 import { getCachedLayout, moveCachedLayout, saveCachedLayout, type PositionMap } from "../lib/layoutCache";
 import { computePipelineDiff, samePipeline } from "../lib/pipelineDiff";
 import { logError } from "../lib/errorReporter";
@@ -124,6 +124,13 @@ function withoutMissingChildren(p: Pipeline): Pipeline {
   };
 }
 
+/** A way out of this step was removed: its links go with it. The same list if there are none. */
+function withoutLostExits(edges: PipelineEdge[], node: PipelineNode): PipelineEdge[] {
+  const exits = new Set(exitsOf(node).map((e) => e.id));
+  const isLost = (e: PipelineEdge) => e.from === node.id && e.output !== undefined && !exits.has(e.output);
+  return edges.some(isLost) ? edges.filter((e) => !isLost(e)) : edges;
+}
+
 /**
  * Bring the open document up to date with what files mean today, once it is on screen.
  * The user answers what only they can decide. Dismissing a question keeps it for later.
@@ -224,7 +231,7 @@ interface PipelineState {
   removeNode: (id: string) => void;
   /** Remove them all, with the links of the steps, in a single undo. */
   removeItems: (nodeIds: string[], edgeIds?: string[]) => void;
-  addEdge: (from: string, to: string, condition?: string) => void;
+  addEdge: (from: string, to: string, link?: Pick<PipelineEdge, "condition" | "output">) => void;
   updateEdge: (id: string, updates: Partial<PipelineEdge>) => void;
   /** `automatic` for the first layout of a pipeline: it is not a change made by the user. */
   moveNodes: (positions: PositionMap, automatic?: boolean) => void;
@@ -434,6 +441,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       outputs: [],
       requires_tools: [],
       position,
+      ...initialSettings(type),
     };
     set({
       ...remember(get()),
@@ -445,12 +453,14 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
 
   updateNode: (id, updates, key) => {
     const { currentPipeline } = get();
-    if (!currentPipeline) return;
+    const node = currentPipeline?.nodes.find((n) => n.id === id);
+    if (!currentPipeline || !node) return;
     set({
       ...remember(get(), key),
       currentPipeline: {
         ...currentPipeline,
         nodes: currentPipeline.nodes.map((n) => (n.id === id ? { ...n, ...updates } : n)),
+        edges: updates.config ? withoutLostExits(currentPipeline.edges, { ...node, ...updates }) : currentPipeline.edges,
       },
       dirty: true,
     });
@@ -475,10 +485,10 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
     });
   },
 
-  addEdge: (from, to, condition) => {
+  addEdge: (from, to, link) => {
     const { currentPipeline } = get();
-    if (!currentPipeline || currentPipeline.edges.some((e) => e.from === from && e.to === to)) return;
-    const edge: PipelineEdge = { id: nextEdgeId(), from, to, ...(condition ? { condition } : {}) };
+    if (!currentPipeline || currentPipeline.edges.some((e) => e.from === from && e.to === to && e.output === link?.output)) return;
+    const edge: PipelineEdge = { id: nextEdgeId(), from, to, ...link };
     set({
       ...remember(get()),
       currentPipeline: { ...currentPipeline, edges: [...currentPipeline.edges, edge] },
@@ -562,7 +572,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, refer(v)])) as T;
       return value;
     };
-    const shifted = clipboard.nodes.map((n) => ({ ...n, position: { x: n.position.x + 40, y: n.position.y + NODE_H + 24 } }));
+    const shifted = clipboard.nodes.map((n) => ({ ...n, position: { x: n.position.x + 40, y: n.position.y + heightOf(n) + 24 } }));
     const nodes = shifted.map((n) => ({
       ...refer(cloneNode(n)),
       id: ids.get(n.id)!,

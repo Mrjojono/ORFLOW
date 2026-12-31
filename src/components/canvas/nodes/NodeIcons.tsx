@@ -1,5 +1,5 @@
 import {
-  CircleHelp, Clock, GitBranch, Layers, MessageSquareText, Repeat, ShieldCheck, Sparkles, SquareTerminal, Workflow,
+  CircleHelp, Clock, GitBranch, Layers, Merge, MessageSquareText, Repeat, ShieldCheck, Sparkles, Split, SquareTerminal, Workflow,
   type LucideIcon,
 } from "lucide-react";
 import { nodeType } from "../../../lib/nodeTypes";
@@ -10,6 +10,8 @@ const ICONS: Record<string, [LucideIcon, string]> = {
   sparkles: [Sparkles, "var(--node-ai)"],
   terminal: [SquareTerminal, "var(--node-shell)"],
   git: [GitBranch, "var(--node-git)"],
+  split: [Split, "var(--node-approval)"],
+  merge: [Merge, "var(--node-parallel)"],
   layers: [Layers, "var(--node-parallel)"],
   repeat: [Repeat, "var(--node-loop)"],
   shield: [ShieldCheck, "var(--node-approval)"],

@@ -45,6 +45,8 @@ export interface PipelineEdge {
   to: string;
   /** Absent means "success". */
   condition?: "success" | "failure" | "always" | string;
+  /** Way out of `from` that it starts at, when there are several. */
+  output?: string;
 }
 
 export interface PipelineVariables {
@@ -60,6 +62,8 @@ export interface Pipeline {
   description: string;
   version: string;
   variables: PipelineVariables;
+  /** What it gives to a pipeline that calls it: names, and texts that mention its results. */
+  returns?: Record<string, string>;
   nodes: PipelineNode[];
   edges: PipelineEdge[];
   /** Consecutive AI steps continue the same Claude conversation. Off by default. */
@@ -75,4 +79,8 @@ export interface PipelineInfo {
   path: string;
   description: string;
   node_count: number;
+  /** What a pipeline that calls it can give to it, with the usual values. */
+  variables: Record<string, string>;
+  /** What it gives back. */
+  returns: string[];
 }

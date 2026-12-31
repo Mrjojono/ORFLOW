@@ -372,7 +372,7 @@ export default memo(function LiveLog() {
       </div>
 
       {questions.length > 0 && (
-        <div className="max-h-[60%] shrink-0 overflow-y-auto border-b border-border p-3">
+        <div className="max-h-[75%] shrink-0 overflow-y-auto border-b border-border p-3">
           <Approvals requests={questions} />
         </div>
       )}
