@@ -127,7 +127,7 @@ pub async fn init_pool(app: &AppHandle) -> Result<SqlitePool, String> {
     Ok(pool)
 }
 
-async fn run_migrations(pool: &SqlitePool) -> Result<(), String> {
+pub(crate) async fn run_migrations(pool: &SqlitePool) -> Result<(), String> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS runs (
             id TEXT PRIMARY KEY,

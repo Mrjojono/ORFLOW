@@ -27,6 +27,12 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
+      - name: Unit tests
+        run: npm test
+
+      - name: Known vulnerabilities
+        run: npm audit --audit-level=high
+
   check-backend:
     name: Backend (Rust)
     runs-on: ubuntu-latest
@@ -55,6 +61,14 @@ jobs:
       - name: Cargo test
         working-directory: src-tauri
         run: cargo test
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Known vulnerabilities
+        working-directory: src-tauri
+        run: cargo audit
 
   build:
     name: Build (${{ matrix.os }})
@@ -96,8 +110,6 @@ jobs:
 
       - name: Build Tauri app
         run: npx tauri build
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ""
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

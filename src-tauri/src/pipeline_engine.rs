@@ -140,7 +140,7 @@ pub fn list_pipelines(project_path: String) -> Result<Vec<PipelineInfo>, String>
         }
     }
 
-    pipelines.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    pipelines.sort_by_key(|p| p.name.to_lowercase());
     Ok(pipelines)
 }
 

@@ -1,6 +1,8 @@
 import { useErrorLogStore } from "../stores/errorLogStore";
 import { useUIStore } from "../stores/uiStore";
 
+const ISSUES_URL = "https://github.com/Mrjojono/agent-flow/issues/new";
+
 export function logError(message: string, context?: string) {
   const fullMessage = context ? `${message} [${context}]` : message;
   console.error("[AgentFlow]", fullMessage);
@@ -40,7 +42,7 @@ export function buildGitHubIssueUrl(opts: {
   params.set("body", body);
   params.set("labels", "bug");
 
-  return `https://github.com/anthropics/agent-flow/issues/new?${params.toString()}`;
+  return `${ISSUES_URL}?${params.toString()}`;
 }
 
 export function formatErrorsForExport(

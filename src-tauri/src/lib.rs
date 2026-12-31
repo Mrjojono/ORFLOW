@@ -1,3 +1,6 @@
+// `run` is compiled out of tests (see `AppHandle` in executor.rs), which leaves its commands unused.
+#![cfg_attr(test, allow(dead_code, unused_imports))]
+
 mod agent_manager;
 mod db;
 mod error_log;
@@ -12,6 +15,7 @@ use std::sync::Mutex;
 use tauri::Manager;
 use tokio::sync::Mutex as TokioMutex;
 
+#[cfg(not(test))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -19,7 +23,6 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Mutex::new(git_watcher::WatcherState { _watcher: None }))
         .manage(TokioMutex::new(executor::ExecutorState::new()))
         .invoke_handler(tauri::generate_handler![

@@ -101,7 +101,7 @@ pub fn list_agents(project_path: String) -> Result<Vec<AgentInfo>, String> {
         }
     }
 
-    agents.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    agents.sort_by_key(|a| a.name.to_lowercase());
     Ok(agents)
 }
 
