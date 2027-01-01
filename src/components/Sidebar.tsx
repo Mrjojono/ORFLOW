@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Activity, CircleQuestionMark, FolderKanban, History, PanelLeftClose, PanelLeftOpen, Plug, Search, Settings, Workflow, type LucideIcon } from "lucide-react";
+import { Activity, CircleQuestionMark, Download, FolderKanban, History, PanelLeftClose, PanelLeftOpen, Plug, Search, Settings, Workflow, type LucideIcon } from "lucide-react";
 import { useUIStore, type Page } from "../stores/uiStore";
 import { useRunStore } from "../stores/runStore";
+import { useUpdateStore } from "../stores/updateStore";
 import { liveRuns } from "../lib/runs";
 import { cn } from "../lib/utils";
 import AboutModal from "./AboutModal";
@@ -64,6 +65,22 @@ function MonitorSign({ wide }: { wide: boolean }) {
   );
 }
 
+/** A new version, for as long as it is not installed. The welcome screen announces it too. */
+function UpdateItem({ wide }: { wide: boolean }) {
+  const isFound = useUpdateStore((s) => !!s.found);
+  const step = useUpdateStore((s) => s.step);
+  const percent = useUpdateStore((s) => s.percent);
+  const setOpen = useUpdateStore((s) => s.setOpen);
+  if (!isFound) return null;
+  return (
+    <Item icon={Download} label={step === "installed" ? "Restart to update" : "Update"} wide={wide} onClick={() => setOpen(true)}>
+      {step === "downloading" && percent !== null && wide
+        ? <span className="text-2xs text-subtle tabular-nums">{percent}%</span>
+        : <span aria-hidden className={cn("size-1.5 rounded-full bg-info", !wide && "absolute top-1 right-1")} />}
+    </Item>
+  );
+}
+
 export default function Sidebar() {
   const page = useUIStore((s) => s.page);
   const goTo = useUIStore((s) => s.goTo);
@@ -84,6 +101,7 @@ export default function Sidebar() {
         </Item>
       ))}
       <div className="flex-1" />
+      <UpdateItem wide={wide} />
       <Item icon={Settings} label="Settings" wide={wide} current={page === "settings"} onClick={() => goTo("settings")} />
       <Item icon={CircleQuestionMark} label="About" wide={wide} onClick={() => setAboutOpen(true)} />
       <Item icon={wide ? PanelLeftClose : PanelLeftOpen} label={wide ? "Collapse" : "Expand"} wide={wide} onClick={toggle} />

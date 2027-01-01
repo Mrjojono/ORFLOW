@@ -1,0 +1,37 @@
+name: Announce an update
+
+# The apps that are installed read `stable.json` or `beta.json` in the release `updates`:
+# "latest release" of GitHub never gives a beta. They only change once a draft is published.
+
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: updates
+
+permissions:
+  contents: write
+
+jobs:
+  announce:
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Replace the lists
+        run: |
+          gh release download "$TAG" --pattern latest.json
+          # A final version also reaches those who have a beta
+          cp latest.json beta.json
+          lists=(beta.json)
+          case "$TAG" in
+            *-*) ;;
+            *) cp latest.json stable.json; lists+=(stable.json) ;;
+          esac
+          gh release view updates > /dev/null 2>&1 || gh release create updates --prerelease --target "$GITHUB_SHA" \
+            --title "Lists of versions" --notes "Read by the app to find its updates. Nothing to download here."
+          gh release upload updates "${lists[@]}" --clobber

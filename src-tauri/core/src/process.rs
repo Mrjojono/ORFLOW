@@ -5,6 +5,8 @@ use crate::text;
 use crate::work::Progress;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -310,6 +312,40 @@ async fn read_lines(source: impl AsyncRead + Unpin, mut on_line: impl FnMut(&str
     }
 }
 
+/// An AppImage points its own environment to its own libraries: Python, for one, does not even
+/// start with them. What a step asked for itself is kept.
+pub fn leave_image(command: &mut std::process::Command) {
+    let Some(image) = std::env::var_os("APPDIR").filter(|_| cfg!(target_os = "linux")) else { return };
+    let given: BTreeSet<OsString> = command.get_envs().map(|(name, _)| name.to_owned()).collect();
+    for (name, value) in outside_image(std::env::vars_os(), Path::new(&image)) {
+        if given.contains(&name) {
+            continue;
+        }
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+}
+
+/// The variables that an AppImage changed, as they were before it. None: there was nothing.
+fn outside_image(all: impl Iterator<Item = (OsString, OsString)>, image: &Path) -> Vec<(OsString, Option<OsString>)> {
+    const ITS_OWN: [&str; 4] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"];
+    all.filter_map(|(name, value)| {
+        if ITS_OWN.iter().any(|own| name == *own) {
+            return Some((name, None));
+        }
+        let parts: Vec<PathBuf> = std::env::split_paths(&value).collect();
+        if !parts.iter().any(|part| part.starts_with(image)) {
+            return None;
+        }
+        // It also leaves empty parts behind, which would mean the current folder
+        let kept: Vec<PathBuf> = parts.into_iter().filter(|part| !part.as_os_str().is_empty() && !part.starts_with(image)).collect();
+        Some((name, std::env::join_paths(kept).ok().filter(|kept| !kept.is_empty())))
+    })
+    .collect()
+}
+
 /// Run a command to its end, its time limit or the cancellation, whichever comes first.
 ///
 /// `input` is what the command reads. A text given this way has no size limit, cannot be
@@ -327,6 +363,7 @@ pub async fn run(
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     command.process_group(0);
+    leave_image(command.as_std_mut());
 
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -447,7 +484,6 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
 
     const PART: &str = "AGENTFLOW_TEST_PART";
     const FILE: &str = "AGENTFLOW_TEST_FILE";
@@ -456,6 +492,54 @@ mod tests {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.args(["--exact", "process::tests::actor_of_the_other_tests", "--nocapture"]).env(PART, part).env(FILE, file);
         command
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_an_appimage_changed_is_undone_and_nothing_else() {
+        let all = [
+            ("APPDIR", "/tmp/.mount_ab"),
+            ("OWD", "/home/me"),
+            ("PYTHONHOME", "/tmp/.mount_ab/usr/"),
+            // Its own parts come first, then an empty one when there was nothing
+            ("PYTHONPATH", "/tmp/.mount_ab/usr/share/pyshared/:"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_ab//usr/lib:/tmp/.mount_ab/usr/lib64:/opt/cuda/lib"),
+            ("PATH", "/tmp/.mount_ab/usr/bin:/tmp/.mount_abc/bin:/usr/bin"),
+            ("PROJECTS", "/home/me/a::/home/me/b"),
+            ("TEXT", "see /tmp/.mount_ab"),
+        ];
+        let all = all.into_iter().map(|(name, value)| (name.into(), value.into()));
+        let told: Vec<(String, Option<String>)> = outside_image(all, Path::new("/tmp/.mount_ab"))
+            .into_iter()
+            .map(|(name, value)| (name.into_string().unwrap(), value.map(|v| v.into_string().unwrap())))
+            .collect();
+        let expected = [
+            ("APPDIR", None),
+            ("OWD", None),
+            ("PYTHONHOME", None),
+            ("PYTHONPATH", None),
+            ("LD_LIBRARY_PATH", Some("/opt/cuda/lib")),
+            ("PATH", Some("/tmp/.mount_abc/bin:/usr/bin")),
+        ];
+        assert_eq!(told, expected.map(|(name, value)| (name.to_string(), value.map(str::to_string))));
+    }
+
+    /// In another process: the environment of the tests is shared between them.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_command_started_from_an_appimage_has_the_environment_of_the_user() {
+        let file = std::env::temp_dir().join(format!("agentflow-image-{}", std::process::id()));
+        let image = "/tmp/.mount_ab";
+        let status = actor("image", &file)
+            .env("APPDIR", image)
+            .env("PYTHONHOME", format!("{image}/usr"))
+            .env("GIVEN", format!("{image}/before"))
+            .env("LD_LIBRARY_PATH", format!("{image}/usr/lib:/opt/lib"))
+            .status();
+        assert!(status.unwrap().success());
+        let told = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(told.trim(), "none none /opt/lib /tmp/.mount_ab/asked");
     }
 
     /// Does nothing in a normal run of the tests.
@@ -470,6 +554,14 @@ mod tests {
                     std::fs::write(&file, tick.to_string()).unwrap();
                     std::thread::sleep(Duration::from_millis(50));
                 }
+            }
+            "image" => {
+                let mut command = Command::new("bash");
+                command.args(["-c", "echo ${APPDIR:-none} ${PYTHONHOME:-none} $LD_LIBRARY_PATH $GIVEN"]).env("GIVEN", "/tmp/.mount_ab/asked");
+                let (_keep, never) = watch::channel(false);
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                let done = runtime.block_on(run(command, None, None, None, &never, |_| {}));
+                std::fs::write(&file, done.output).unwrap();
             }
             "parent" => drop(actor("ticker", &file).status()),
             "grandparent" => drop(actor("parent", &file).status()),

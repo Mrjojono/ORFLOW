@@ -2,12 +2,14 @@ mod agent_manager;
 mod error_log;
 mod executor;
 mod git_watcher;
+mod links;
 mod pipeline_engine;
 mod project_manager;
 mod providers;
 mod secrets;
 mod settings;
 mod tasks;
+mod updates;
 
 use agentflow_core::{db, engine::Engine, process, providers::Providers, triggers::Triggers};
 use std::sync::{Arc, Mutex};
@@ -18,8 +20,9 @@ use tauri_plugin_log::{Target, TargetKind};
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .manage(Mutex::new(git_watcher::WatcherState { _watcher: None }))
         .invoke_handler(tauri::generate_handler![
             // Agent CRUD
@@ -99,6 +102,11 @@ pub fn run() {
             // File watcher
             git_watcher::start_watching,
             git_watcher::stop_watching,
+            links::open_link,
+            // New versions of the app
+            updates::check_update,
+            updates::download_update,
+            updates::install_update,
             // Secrets
             secrets::list_secrets,
             secrets::set_secret,

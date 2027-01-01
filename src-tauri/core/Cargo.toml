@@ -1,6 +1,6 @@
 [package]
 name = "agentflow-core"
-version = "0.2.0-beta.1"
+version = "0.3.0-beta.1"
 description = "The engine of AgentFlow, without its window"
 license = "MIT"
 repository = "https://github.com/Mrjojono/agent-flow"

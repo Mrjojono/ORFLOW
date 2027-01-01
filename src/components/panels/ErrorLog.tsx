@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, memo } from "react";
 import { useErrorLogStore } from "../../stores/errorLogStore";
 import { useUIStore } from "../../stores/uiStore";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { addToast, buildGitHubIssueUrl, formatErrorsForExport } from "../../lib/errorReporter";
+import { openLink } from "../../lib/tauri";
 import { Check, CircleCheck, CircleX, Copy, Info, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -83,7 +83,7 @@ export default memo(function ErrorLog() {
     });
     if (answer !== "empty" && answer !== "send") return;
     const errorLog = answer === "send" ? text : undefined;
-    openUrl(buildGitHubIssueUrl({ title: "Error report", errorLog })).catch((e) => addToast(`Cannot open the browser: ${e}`));
+    openLink(buildGitHubIssueUrl({ title: "Error report", errorLog })).catch((e) => addToast(`Cannot open the browser: ${e}`));
   };
 
   const handleClear = async () => {

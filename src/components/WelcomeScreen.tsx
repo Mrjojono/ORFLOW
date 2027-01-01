@@ -2,14 +2,16 @@ import { useState } from "react";
 import { TEMPLATES, type PipelineTemplate } from "../data/templates";
 import { useProjectStore } from "../stores/projectStore";
 import { usePipelineStore } from "../stores/pipelineStore";
+import { useUpdateStore } from "../stores/updateStore";
 import { open } from "@tauri-apps/plugin-dialog";
 import { logError, addToast } from "../lib/errorReporter";
-import { ChevronRight, CircleQuestionMark, FolderOpen, Plus, Workflow } from "lucide-react";
+import { ChevronRight, CircleQuestionMark, Download, FolderOpen, Plus, Workflow } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Badge } from "./ui/badge";
 import { Button, CloseButton } from "./ui/button";
 import TemplateIcon from "./TemplateIcon";
 import AboutModal from "./AboutModal";
+import UpdateDialog from "./UpdateDialog";
 
 /* ---------- Main component ---------- */
 
@@ -22,6 +24,8 @@ export default function WelcomeScreen() {
   const removeRecent = useProjectStore((s) => s.removeRecent);
   const createPipeline = usePipelineStore((s) => s.createPipeline);
   const currentProject = useProjectStore((s) => s.currentProject);
+  const update = useUpdateStore((s) => s.found);
+  const openUpdate = useUpdateStore((s) => s.setOpen);
 
   /** Open a directory picker and return the project path. */
   const pickProject = async (): Promise<string | null> => {
@@ -158,12 +162,21 @@ export default function WelcomeScreen() {
         )}
 
         {/* ---------- About link ---------- */}
-        <Button variant="ghost" size="sm" onClick={() => setAboutOpen(true)} className="-ml-2.5">
-          <CircleQuestionMark />
-          What is AgentFlow?
-        </Button>
+        <div className="-ml-2.5 flex items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={() => setAboutOpen(true)}>
+            <CircleQuestionMark />
+            What is AgentFlow?
+          </Button>
+          {update && (
+            <Button variant="ghost" size="sm" onClick={() => openUpdate(true)}>
+              <Download />
+              Update to {update.version}
+            </Button>
+          )}
+        </div>
       </div>
 
+      <UpdateDialog />
       <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   );

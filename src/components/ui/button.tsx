@@ -37,13 +37,6 @@ export function Button({ className, variant, size, ...props }: ButtonProps) {
   return <button className={cn(buttonVariants({ variant, size }), className)} {...props} />;
 }
 
-/** A link that looks like a button. */
-export function ButtonLink({ className, variant, size, ...props }: ComponentProps<"a"> & VariantProps<typeof buttonVariants>) {
-  // `enabled` only exists for form controls
-  const classes = buttonVariants({ variant, size }).replaceAll("hover:enabled:", "hover:");
-  return <a className={cn(classes, className)} {...props} />;
-}
-
 /** The same cross everywhere: panel, windows, notifications. */
 export function CloseButton({ size = "icon-sm", ...props }: Omit<ButtonProps, "children">) {
   return (

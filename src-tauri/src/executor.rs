@@ -108,6 +108,14 @@ pub async fn apply(app: &AppHandle, settings: &AppSettings) {
     }
 }
 
+/// Whether leaving now would stop something, or forget a run that waits.
+pub async fn has_runs(app: &AppHandle) -> bool {
+    match engine(app) {
+        Ok(engine) => !engine.live().await.is_empty(),
+        Err(_) => false,
+    }
+}
+
 pub async fn interrupt(app: &AppHandle) {
     if let Ok(engine) = engine(app) {
         engine.interrupt().await;
