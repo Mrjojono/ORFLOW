@@ -1,4 +1,4 @@
-//! The engine of AgentFlow: pipelines, their files and their execution. It knows nothing of
+//! The engine of ORFLOW: pipelines, their files and their execution. It knows nothing of
 //! windows: an app gives it a database and receives its events.
 
 pub mod brief;

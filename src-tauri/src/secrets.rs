@@ -1,6 +1,6 @@
-//! Commands of the interface about secrets. See `agentflow_core::secrets`.
+//! Commands of the interface about secrets. See `orflow_core::secrets`.
 
-use agentflow_core::secrets;
+use orflow_core::secrets;
 
 #[tauri::command]
 pub fn list_secrets(project_path: String) -> Result<Vec<String>, String> {

@@ -10,7 +10,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const REPO = "https://github.com/Mrjojono/agent-flow";
+const REPO = "https://github.com/Mrjojono/ORFLOW";
 
 const VERSION = /^\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?$/;
 
@@ -31,16 +31,16 @@ export function versions(read) {
     "package.json": json("package.json").version,
     "package-lock.json": lock.version === lock.packages[""].version ? lock.version : `${lock.version} and ${lock.packages[""].version}`,
     "src-tauri/tauri.conf.json": json("src-tauri/tauri.conf.json").version,
-    "src-tauri/Cargo.toml": cargo(read("src-tauri/Cargo.toml"), "agent-flow"),
-    "src-tauri/core/Cargo.toml": cargo(read("src-tauri/core/Cargo.toml"), "agentflow-core"),
-    "src-tauri/Cargo.lock (agent-flow)": cargo(read("src-tauri/Cargo.lock"), "agent-flow"),
-    "src-tauri/Cargo.lock (agentflow-core)": cargo(read("src-tauri/Cargo.lock"), "agentflow-core"),
+    "src-tauri/Cargo.toml": cargo(read("src-tauri/Cargo.toml"), "orflow"),
+    "src-tauri/core/Cargo.toml": cargo(read("src-tauri/core/Cargo.toml"), "orflow-core"),
+    "src-tauri/Cargo.lock (orflow)": cargo(read("src-tauri/Cargo.lock"), "orflow"),
+    "src-tauri/Cargo.lock (orflow-core)": cargo(read("src-tauri/Cargo.lock"), "orflow-core"),
   };
 }
 
 const json = (text, version) => text.replace(/"version": "[^"]+"/, `"version": "${version}"`);
 const cargo = (text, version) =>
-  text.replace(/(name = "(?:agent-flow|agentflow-core)"\s+version = )"[^"]+"/g, `$1"${version}"`);
+  text.replace(/(name = "(?:orflow|orflow-core)"\s+version = )"[^"]+"/g, `$1"${version}"`);
 
 /** The files of `versions` with another version. */
 export const withVersion = (read, version) => ({

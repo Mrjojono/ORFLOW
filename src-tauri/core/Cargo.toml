@@ -1,9 +1,9 @@
 [package]
-name = "agentflow-core"
+name = "orflow-core"
 version = "0.3.0-beta.1"
-description = "The engine of AgentFlow, without its window"
+description = "The engine of ORFLOW, without its window"
 license = "MIT"
-repository = "https://github.com/Mrjojono/agent-flow"
+repository = "https://github.com/Mrjojono/ORFLOW"
 edition = "2021"
 rust-version = "1.94.1"
 publish = false

@@ -37,7 +37,7 @@ export function validatePipeline(pipeline: Pipeline): ValidationError[] {
   for (const node of pipeline.nodes) {
     const problem = (message: string) => errors.push({ nodeId: node.id, severity: "error", message });
     if (!isKnownType(node.type)) {
-      problem(`Node "${node.name}": this version of AgentFlow does not know the step type "${node.type}"`);
+      problem(`Node "${node.name}": this version of ORFLOW does not know the step type "${node.type}"`);
     }
     for (const field of missingFields(node)) problem(`Node "${node.name}": "${field.label}" is empty`);
   }

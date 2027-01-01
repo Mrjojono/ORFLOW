@@ -3,7 +3,7 @@
 # Each suite has its own copy of the app, home folder, screen and ports: several run at once,
 # and none touches the data, the keychain or the Claude account of the user.
 here=$(cd "$(dirname "$0")" && pwd)
-app=${APP:-$here/../src-tauri/target/debug/agent-flow}
+app=${APP:-$here/../src-tauri/target/debug/orflow}
 out=${OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/agentflow-e2e}
 SIDE_BY_SIDE="save engine style security nodes links nav history runs logic actions triggers reference agents past project tasks providers journey"
 ALONE="canvas big long many" # they measure times
@@ -18,9 +18,9 @@ failed=$(mktemp); trap 'rm -f "$failed"' EXIT
 run() { # name, number
   local d="$out/$1" port=$((4700 + $2 * 10)) screen=$((300 + $2 * 10)) ports="" k=0
   rm -rf "$d"; mkdir -p "$d/views" "$d/images" "$d/bin"
-  cp "$here"/*.py "$here"/with-keychain.sh "$d"; cp "$app" "$d/bin/agent-flow"
+  cp "$here"/*.py "$here"/with-keychain.sh "$d"; cp "$app" "$d/bin/orflow"
   for p in 4777 4888 4999 4666 4555 4333 4222 4111 4112 4011; do ports+="s/$p/$((port + k))/g;"; k=$((k + 1)); done
-  sed -i "s#@APP@#$d/bin/agent-flow#g; s#@SUITE@#$d#g; s/af-ckeys/af-keys-$2/g; s/@SCREEN@/$screen/; $ports" "$d"/*.py "$d/with-keychain.sh"
+  sed -i "s#@APP@#$d/bin/orflow#g; s#@SUITE@#$d#g; s/af-ckeys/af-keys-$2/g; s/@SCREEN@/$screen/; $ports" "$d"/*.py "$d/with-keychain.sh"
   case $1 in
     security | providers | journey) bash "$d/with-keychain.sh" "$1" ;;
     *) (cd "$d" && timeout 130 xvfb-run -n "$screen" -s "-screen 0 1400x900x24" python3 -u "$1.py") ;;

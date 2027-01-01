@@ -36,7 +36,7 @@ export default function UpdateDialog() {
       open={open}
       onClose={() => setOpen(false)}
       icon={<Download />}
-      title={`AgentFlow ${found.version}`}
+      title={`ORFLOW ${found.version}`}
       description={step === "installed" ? "Installed. It is used after a restart." : "A new version is available"}
       footer={
         <>

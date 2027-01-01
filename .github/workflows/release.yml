@@ -109,7 +109,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: agentflow-${{ matrix.os }}
+          name: orflow-${{ matrix.os }}
           path: packages
           if-no-files-found: error
 
@@ -142,4 +142,4 @@ jobs:
           kind=()
           case "$GITHUB_REF_NAME" in *-*) kind=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag \
-            --title "AgentFlow ${GITHUB_REF_NAME#v}" --notes-file notes.md "${kind[@]}"
+            --title "ORFLOW ${GITHUB_REF_NAME#v}" --notes-file notes.md "${kind[@]}"

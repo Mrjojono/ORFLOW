@@ -2,12 +2,12 @@
 members = ["core"]
 
 [package]
-name = "agent-flow"
+name = "orflow"
 version = "0.3.0-beta.1"
 description = "Visual management of Claude Code agent pipelines"
-authors = ["AgentFlow"]
+authors = ["ORFLOW"]
 license = "MIT"
-repository = "https://github.com/Mrjojono/agent-flow"
+repository = "https://github.com/Mrjojono/ORFLOW"
 edition = "2021"
 rust-version = "1.94.1"
 
@@ -21,7 +21,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.5.4", features = [] }
 
 [dependencies]
-agentflow-core = { path = "core" }
+orflow-core = { path = "core" }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"

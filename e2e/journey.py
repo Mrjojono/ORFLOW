@@ -21,7 +21,7 @@ def x(*a): return subprocess.run(['xdotool',*a],capture_output=True,text=True,en
 def choose_folder(p):
     """The window of the system, with its keyboard."""
     mine=x('search','--onlyvisible','--name','.').split()
-    def found(): return [w for w in x('search','--onlyvisible','--name','.').split() if 'gent' not in x('getwindowname',w) and x('getwindowname',w).strip()]
+    def found(): return [w for w in x('search','--onlyvisible','--name','.').split() if 'ORFLOW' not in x('getwindowname',w) and x('getwindowname',w).strip()]
     w=wait(found,'system window'); print('      system window:',[x('getwindowname',i).strip() for i in w]); time.sleep(.6)
     there=lambda: x('search','--onlyvisible','--name','Select Folder').split()
     x('windowfocus','--sync',w[-1]); x('mousemove','60','60','click','1'); time.sleep(.7); x('key','ctrl+l'); time.sleep(.3); x('key','ctrl+a'); x('type','--delay','15',str(p)); time.sleep(.5)
@@ -41,7 +41,7 @@ submit=lambda: js('document.querySelector("[role=dialog] button[type=submit]").c
 db=lambda q: sqlite3.connect(next(data.rglob('agentflow.db'))).execute(q).fetchall()
 def close_window():
     """The window itself: a tooltip is a window too."""
-    size=lambda w: int(x('getwindowgeometry',w).split('Geometry: ')[1].split('x')[0]); subprocess.run(['python3',E2E+'wmclose.py',max(x('search','--onlyvisible','--name','^AgentFlow$').split(),key=size)])
+    size=lambda w: int(x('getwindowgeometry',w).split('Geometry: ')[1].split('x')[0]); subprocess.run(['python3',E2E+'wmclose.py',max(x('search','--onlyvisible','--name','^ORFLOW$').split(),key=size)])
 def dump(t): print('  ---',t,'---\n      ',text().replace('\n',' / ')[:1100])
 try:
     time.sleep(.8); start(); dump('first start'); snap('1-welcome')

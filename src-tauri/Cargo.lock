@@ -26,51 +26,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "agent-flow"
-version = "0.3.0-beta.1"
-dependencies = [
- "agentflow-core",
- "chrono",
- "log",
- "notify",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-log",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-updater",
- "tokio",
-]
-
-[[package]]
-name = "agentflow-core"
-version = "0.3.0-beta.1"
-dependencies = [
- "anthropic",
- "chrono",
- "chrono-tz",
- "criterion",
- "globset",
- "ignore",
- "keyring",
- "libc",
- "log",
- "notify",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "tokio",
- "unicode-normalization",
- "uuid",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3333,6 +3288,51 @@ checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
 dependencies = [
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "orflow"
+version = "0.3.0-beta.1"
+dependencies = [
+ "chrono",
+ "log",
+ "notify",
+ "orflow-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-log",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-updater",
+ "tokio",
+]
+
+[[package]]
+name = "orflow-core"
+version = "0.3.0-beta.1"
+dependencies = [
+ "anthropic",
+ "chrono",
+ "chrono-tz",
+ "criterion",
+ "globset",
+ "ignore",
+ "keyring",
+ "libc",
+ "log",
+ "notify",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "unicode-normalization",
+ "uuid",
 ]
 
 [[package]]

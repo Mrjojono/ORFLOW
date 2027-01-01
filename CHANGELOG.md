@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to AgentFlow will be documented in this file.
+All notable changes to ORFLOW will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versions up to 0.2.2 are those of the original project, [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow). This project goes on from there.
 
 ## [Unreleased]
+
+### Changed
+
+- AgentFlow is now called **ORFLOW**. Your workflows, history, settings and secrets stay where they are
+- From 0.3.0-beta.1: on Debian and Ubuntu, the new package replaces the old one, and the app may have to be opened by hand after this update. On Windows, the old one stays next to it: remove AgentFlow from the settings of Windows
 
 ### Fixed
 

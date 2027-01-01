@@ -1,17 +1,17 @@
 import { useErrorLogStore } from "../stores/errorLogStore";
 import { useUIStore } from "../stores/uiStore";
 
-const ISSUES_URL = "https://github.com/Mrjojono/agent-flow/issues/new";
+const ISSUES_URL = "https://github.com/Mrjojono/ORFLOW/issues/new";
 
 export function logError(message: string, context?: string) {
   const fullMessage = context ? `${message} [${context}]` : message;
-  console.error("[AgentFlow]", fullMessage);
+  console.error("[ORFLOW]", fullMessage);
   useErrorLogStore.getState().addError("ERROR", fullMessage);
 }
 
 export function logWarning(message: string, context?: string) {
   const fullMessage = context ? `${message} [${context}]` : message;
-  console.warn("[AgentFlow]", fullMessage);
+  console.warn("[ORFLOW]", fullMessage);
   useErrorLogStore.getState().addError("WARN", fullMessage);
 }
 
@@ -37,7 +37,7 @@ export function buildGitHubIssueUrl(opts: {
     body += "## Error Log\n\n```\n" + opts.errorLog.slice(0, 3000) + "\n```\n\n";
   }
   if (opts.appVersion) {
-    body += `## Environment\n\n- AgentFlow version: ${opts.appVersion}\n`;
+    body += `## Environment\n\n- ORFLOW version: ${opts.appVersion}\n`;
   }
   params.set("body", body);
   params.set("labels", "bug");
@@ -48,7 +48,7 @@ export function buildGitHubIssueUrl(opts: {
 export function formatErrorsForExport(
   entries: Array<{ timestamp: string; level: string; message: string }>,
 ): string {
-  const header = `AgentFlow Error Report\nGenerated: ${new Date().toISOString()}\n${"=".repeat(50)}\n\n`;
+  const header = `ORFLOW Error Report\nGenerated: ${new Date().toISOString()}\n${"=".repeat(50)}\n\n`;
   const lines = entries
     .map((e) => `[${e.timestamp || "N/A"}] [${e.level}] ${e.message}`)
     .join("\n");

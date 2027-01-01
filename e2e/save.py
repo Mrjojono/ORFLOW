@@ -92,7 +92,7 @@ try:
     openp('autre'); wait(lambda:name()=='autre','autre'); time.sleep(.5)
     # window close with unsaved work
     edit('closing')
-    w=subprocess.run(['xdotool','search','--onlyvisible','--name','AgentFlow|agent-flow'],capture_output=True,text=True,env=env).stdout.split()
+    w=subprocess.run(['xdotool','search','--onlyvisible','--name','ORFLOW|orflow'],capture_output=True,text=True,env=env).stdout.split()
     if w:
         subprocess.run(['python3',os.path.expanduser('@SUITE@/wmclose.py'),w[-1]]); wait(lambda:'Unsaved changes' in dialog(),'close dialog'); check(True,'closing the window asks first')
         click('Save'); time.sleep(1.5); check(rd(B,'autre')['nodes'][0]['instructions']=='closing','saved on close')

@@ -1,4 +1,4 @@
-use agentflow_core::{files, projects, text};
+use orflow_core::{files, projects, text};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -222,7 +222,7 @@ mod tests {
         std::fs::create_dir_all(dir.join(".claude/agents")).unwrap();
         std::fs::write(dir.join(".claude/agents/x.md"), format!("a{}", "é".repeat(100))).unwrap();
         let path = dir.to_string_lossy().to_string();
-        agentflow_core::projects::open(&dir, &path).unwrap();
+        orflow_core::projects::open(&dir, &path).unwrap();
         let listed = std::panic::catch_unwind(|| super::list_agents(path));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(listed.expect("BUG M3: listing agents panicked").unwrap().len(), 1);

@@ -141,7 +141,7 @@ async fn run(step: &Step) -> Outcome {
             }
             Err(e) => {
                 log::error!("A turn of the loop {} crashed: {}", node.id, e);
-                failed_at = Some((NodeStatus::Failed, "Internal error in AgentFlow: this loop was stopped. See the error log.".into()));
+                failed_at = Some((NodeStatus::Failed, "Internal error in ORFLOW: this loop was stopped. See the error log.".into()));
             }
         }
         while let Some(turn) = ended.remove(&next_kept) {

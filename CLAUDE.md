@@ -1,11 +1,11 @@
-# AgentFlow
+# ORFLOW
 
 Visual pipeline builder and runner for Claude Code agents.
 
 ## Project Structure
 
 ```
-agent-flow/
+orflow/
 ├── src/                    # React frontend (TypeScript)
 │   ├── components/
 │   │   ├── canvas/         # React Flow canvas, BaseNode, NodeIcons, NodeConfig
@@ -31,7 +31,7 @@ agent-flow/
 │   ├── lib/                # Utilities (tauri.ts, actions.ts, format.ts, errorReporter.ts, autoLayout.ts)
 │   └── hooks/              # Custom React hooks
 ├── src-tauri/
-│   ├── core/src/           # `agentflow-core`: the whole engine, without Tauri
+│   ├── core/src/           # `orflow-core`: the whole engine, without Tauri
 │   │   ├── engine.rs       # Runs in progress and in line: start, resume, cancel, answer, show; `Events` trait
 │   │   ├── journal.rs      # Everything that happens in a run, in `runs/<id>.jsonl`
 │   │   ├── runner.rs       # Scheduling, attempts, history, sessions, costs
@@ -101,7 +101,7 @@ agent-flow/
 - **Models**: a price or a new model goes in both `core/src/models.rs` and `src/data/models.ts`. A cost that is not known stays unknown, never zero. Tests use the mock client of the SDK, never the real API.
 - **Secrets**: `secrets.rs` only (keys of services: `providers`). Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
 - **Projects**: a command that takes a path starts with `projects::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
-- **What AI steps know of the project**: `.claude/agentflow.json`, only through `brief.rs`, read once per run (`run.brief`). A kind of step takes it with `step.brief(usual share)` and must include it in `task()`, so that a changed instruction runs the step again. Documents never leave the project, even by a link. A file that cannot be read fails the AI steps, and is never overwritten.
+- **What AI steps know of the project**: `.claude/orflow.json` (or `agentflow.json`, its name before), only through `brief.rs`, read once per run (`run.brief`). A kind of step takes it with `step.brief(usual share)` and must include it in `task()`, so that a changed instruction runs the step again. Documents never leave the project, even by a link. A file that cannot be read fails the AI steps, and is never overwritten.
 - **Changing project**: `projectStore` empties everything of the one before (`forget()`): a new store about a project must be added there. What is typed is saved with the path of the project it was typed in.
 - **Page of a project**: `showProject(view)`. Its secrets, rules and budget are there; the settings only hold what concerns all projects.
 - **Tasks**: in the database, never in the folder of the project: feedback can be private. Every query takes the project. A run made for a task has `how.task`: asking for it puts the task in progress, its success puts it to check; only the user says it is done. Partial runs and test data change nothing.
@@ -150,7 +150,7 @@ npm run test:keychain    # Secrets against a real, temporary keychain (Linux)
 
 ## Node Types
 
-To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, then run `UPDATE_NODE_TYPES=1 cargo test -p agentflow-core interface` to refresh the list used by the tests of the interface. The palette, the settings panel, the canvas and the checks before a run read it from `list_node_types`:
+To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, then run `UPDATE_NODE_TYPES=1 cargo test -p orflow-core interface` to refresh the list used by the tests of the interface. The palette, the settings panel, the canvas and the checks before a run read it from `list_node_types`:
 
 - **trigger** — Say when the pipeline starts: `config.when` (nothing, `day`, `hours`, `minutes`, `files`)
 - **ai-task** — Give a task to an agent (`runtimes::usual()`, Claude Code)
@@ -177,6 +177,10 @@ To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, the
 - **Settings of a step**: applied after a pause by `useDraft`, with no button. A panel fills its fields again only when they differ from the step.
 - **Links around steps**: `routeLinks()` picks a lane for those that go back or are blocked. Links between a group and its children are made on the way (`_synth_…`) and are not in the file.
 - **Hover**: `af-focus` on the canvas dims everything; only what is linked gets `af-lit`.
+
+## Names
+
+The app was called AgentFlow until 0.3.0-beta.1. What finds the data of its users keeps that name, and must not change without moving the data: the identifier of `tauri.conf.json` (data folder), `agentflow.db`, the entries of the keychain (`agentflow:...`), `AGENTFLOW_STEP`, the keys of `localStorage`. Everything that is shown says ORFLOW.
 
 ## Conventions
 

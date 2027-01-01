@@ -21,7 +21,7 @@ export default function UpdateSettings() {
     <SheetSection title="Updates">
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
-          <div className="text-sm font-medium text-secondary">AgentFlow {version}</div>
+          <div className="text-sm font-medium text-secondary">ORFLOW {version}</div>
           <Hint className="mt-0.5">
             {off ?? (found ? `Version ${found.version} is available.` : checkedAt ? "This is the latest version." : "Nothing is installed without asking you.")}
           </Hint>

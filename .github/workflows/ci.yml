@@ -102,7 +102,7 @@ jobs:
 
       - name: Cargo test
         working-directory: src-tauri
-        run: cargo test -p agentflow-core ${{ matrix.tests }}
+        run: cargo test -p orflow-core ${{ matrix.tests }}
 
   build:
     name: Build (${{ matrix.os }})
@@ -148,7 +148,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: agentflow-${{ matrix.os }}
+          name: orflow-${{ matrix.os }}
           path: |
             src-tauri/target/release/bundle/**/*.deb
             src-tauri/target/release/bundle/**/*.AppImage
