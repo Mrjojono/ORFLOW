@@ -174,7 +174,8 @@ export default function TaskBoard({ path, tasks }: { path: string; tasks: Task[]
                     aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
                     onPointerDown={(e) => start(e, t)}
                     onKeyDown={(e) => onKeyDown(e, t)}
-                    onClick={() => !wasDragged.current && openTask(t.id)}
+                    // The end of a drag is not a click. Enter and Space are: they have no `detail`
+                    onClick={(e) => (e.detail === 0 || !wasDragged.current) && openTask(t.id)}
                     className={cn(card, "transition-colors duration-100 hover:border-border-strong", opened === t.id && "border-ring", drag?.task.id === t.id && "opacity-40")}
                   >
                     <CardContent task={t} />
