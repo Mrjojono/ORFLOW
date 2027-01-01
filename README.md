@@ -1,18 +1,18 @@
-# AgentFlow
+# Worknest
 
 Build, run and supervise workflows of AI agents, on your own machine.
 
-AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code](https://docs.anthropic.com/en/docs/claude-code) agents with shell commands, Git, loops and human approvals. Then you run it and watch every step live.
+Worknest is a desktop app. You draw a workflow on a canvas, mixing [Claude Code](https://docs.anthropic.com/en/docs/claude-code) agents with shell commands, Git, loops and human approvals. Then you run it and watch every step live.
 
 ![A workflow on the canvas: plan, write the code, run the checks, review, commit](docs/images/canvas.png)
 
 > **Beta.** Expect changes, and keep your projects in Git. See [Status](#status) and [Security](#security).
 
-> **Credits.** AgentFlow started from [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) by Jade Soriano, under the MIT licence. It is now developed on its own.
+> **Credits.** Worknest started from [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) by Jade Soriano, under the MIT licence. It is now developed on its own.
 
 ## Download
 
-**[Get the latest version](https://github.com/Mrjojono/agent-flow/releases)** for [Linux](docs/USER-GUIDE.md), Windows or macOS (Apple silicon). Nobody has tried the Windows and macOS packages yet: [tell us](https://github.com/Mrjojono/agent-flow/issues) how it goes.
+**[Get the latest version](https://github.com/Mrjojono/worknest/releases)** for [Linux](docs/USER-GUIDE.md), Windows or macOS (Apple silicon). Nobody has tried the Windows and macOS packages yet: [tell us](https://github.com/Mrjojono/worknest/issues) how it goes.
 
 ## What it does
 
@@ -51,7 +51,7 @@ Links say what happens next: on success (the default), on failure, or always. St
 - Set a budget for a pipeline: the run stops when it is exceeded. Set one for the month: you are warned at 80%, then when it is used up.
 - Search the whole history, see when each step ran and which files changed, compare two runs, and run again from any step.
 
-A workflow with a trigger starts by itself only after you turn it on, on this computer, while AgentFlow is open. A project you download never starts anything by itself, and the steps that ask still wait for you.
+A workflow with a trigger starts by itself only after you turn it on, on this computer, while Worknest is open. A project you download never starts anything by itself, and the steps that ask still wait for you.
 
 ![A run waiting for an approval before committing](docs/images/approval.png)
 
@@ -83,7 +83,7 @@ Each run is recorded on your machine, with its results and what it cost, accordi
 
 ### Choose your models
 
-Integrations shows what AgentFlow can use on your computer, and tests it without paying for anything: Claude Code, the Claude API, and the services you add, such as Ollama or LM Studio on your computer, Mistral, OpenAI or OpenRouter online. Their models then appear in the list of every LLM step. Keys stay in the keychain of your system, and each of these services can be turned off.
+Integrations shows what Worknest can use on your computer, and tests it without paying for anything: Claude Code, the Claude API, and the services you add, such as Ollama or LM Studio on your computer, Mistral, OpenAI or OpenRouter online. Their models then appear in the list of every LLM step. Keys stay in the keychain of your system, and each of these services can be turned off.
 
 ### Keep your files
 
@@ -106,11 +106,11 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 10 | Agents and model services (GitHub, webhooks, n8n and MCP come after 1.0) | In progress |
 | 11 | Quality, release | First beta published, 1.0 after real use |
 
-Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). Packages are on the [releases page](https://github.com/Mrjojono/agent-flow/releases). They are betas: the app is tried on Linux only, and nobody has tried the Windows and macOS packages yet. What changed since the original project is in the [changelog](CHANGELOG.md).
+Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). Packages are on the [releases page](https://github.com/Mrjojono/worknest/releases). They are betas: the app is tried on Linux only, and nobody has tried the Windows and macOS packages yet. What changed since the original project is in the [changelog](CHANGELOG.md).
 
 ## Getting Started
 
-The [user guide](docs/USER-GUIDE.md) explains how to install AgentFlow, make a first workflow, update the app and find your data. What follows is to run it from source.
+The [user guide](docs/USER-GUIDE.md) explains how to install Worknest, make a first workflow, update the app and find your data. What follows is to run it from source.
 
 ### Prerequisites
 
@@ -125,8 +125,8 @@ The [user guide](docs/USER-GUIDE.md) explains how to install AgentFlow, make a f
 ### Installation
 
 ```bash
-git clone https://github.com/Mrjojono/agent-flow.git
-cd agent-flow
+git clone https://github.com/Mrjojono/worknest.git
+cd worknest
 npm install
 ```
 
@@ -166,7 +166,7 @@ Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expect
 
 ## Usage
 
-1. **Open a project**: any folder. AgentFlow creates `.claude/` in it if needed.
+1. **Open a project**: any folder. Worknest creates `.claude/` in it if needed.
 2. **Create a pipeline** from the selector in the top bar, or start from a template.
 3. **Add steps** from the palette on the left and link them. Click a step or a link to change its settings.
 4. **Run** with the button in the top bar. You are asked for the inputs, if there are any.
@@ -206,7 +206,7 @@ your-project/
     agents/                     # Claude Code agents
       test-writer.md
       _pipeline--release.md     # Generated: lets Claude Code run the pipeline without the app
-    agentflow.json              # Instructions, documents and usual model, for AI steps
+    worknest.json                 # Instructions, documents and usual model, for AI steps
     pipelines/
       release.pipeline.json     # The pipeline itself
 ```
@@ -288,4 +288,4 @@ AI Task steps go through Claude Code, with your own settings, MCP servers and sk
 
 [MIT License](LICENSE), copyright (c) 2026 Jade Soriano.
 
-The author of the [original project](https://github.com/jadessoriano/agent-flow) is not involved in this one: report problems [here](https://github.com/Mrjojono/agent-flow/issues).
+The author of the [original project](https://github.com/jadessoriano/agent-flow) is not involved in this one: report problems [here](https://github.com/Mrjojono/worknest/issues).

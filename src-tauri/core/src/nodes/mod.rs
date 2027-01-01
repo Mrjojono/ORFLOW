@@ -270,7 +270,7 @@ pub fn is(node: &PipelineNode, role: Role) -> bool {
 }
 
 pub fn unknown(kind: &str) -> String {
-    format!("this version of AgentFlow does not know the step type '{}'", kind)
+    format!("this version of Worknest does not know the step type '{}'", kind)
 }
 
 /// Texts that have a name, in a setting.
@@ -371,7 +371,7 @@ mod tests {
     }
 
     /// The tests of the interface use a copy of the list, which has to be the real one.
-    /// To write it again: `UPDATE_NODE_TYPES=1 cargo test -p agentflow-core interface`.
+    /// To write it again: `UPDATE_NODE_TYPES=1 cargo test -p worknest-core interface`.
     #[test]
     fn the_interface_is_tested_with_the_real_list() {
         let copy = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/nodeTypes.fixture.json");

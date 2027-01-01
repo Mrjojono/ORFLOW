@@ -2,7 +2,7 @@
 
 use tauri::Url;
 
-const ALLOWED: [&str; 2] = ["https://github.com/Mrjojono/agent-flow/", "https://docs.anthropic.com/"];
+const ALLOWED: [&str; 2] = ["https://github.com/Mrjojono/worknest/", "https://docs.anthropic.com/"];
 
 fn checked(link: &str) -> Result<Url, String> {
     Url::parse(link)
@@ -30,7 +30,7 @@ fn open_outside_image(url: &str) -> Result<(), String> {
     for (program, args) in [("xdg-open", &[][..]), ("gio", &["open"][..])] {
         let mut command = Command::new(program);
         command.args(args).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        agentflow_core::process::leave_image(&mut command);
+        worknest_core::process::leave_image(&mut command);
         match command.spawn() {
             Ok(mut child) => {
                 // It can last as long as the browser
@@ -49,12 +49,12 @@ mod tests {
 
     #[test]
     fn only_our_pages_can_be_opened() {
-        for link in ["https://github.com/Mrjojono/agent-flow/issues/new?title=a", "https://docs.anthropic.com/en/docs/claude-code"] {
+        for link in ["https://github.com/Mrjojono/worknest/issues/new?title=a", "https://docs.anthropic.com/en/docs/claude-code"] {
             assert!(checked(link).is_ok(), "{link}");
         }
         for link in [
-            "https://github.com/Mrjojono/agent-flow/../../someone/else",
-            "https://github.com/Mrjojono/agent-flow-other/",
+            "https://github.com/Mrjojono/worknest/../../someone/else",
+            "https://github.com/Mrjojono/worknest-other/",
             "https://docs.anthropic.com.example.com/",
             "https://docs.anthropic.com@example.com/",
             "http://docs.anthropic.com/",

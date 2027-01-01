@@ -232,7 +232,7 @@ pub async fn run(pool: &SqlitePool, copies: &Path) -> Result<(), String> {
     let version: i64 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&mut *db).await.map_err(read)?;
     let version = version as usize;
     if version > LATEST {
-        return Err("The history was made with a newer version of AgentFlow. Update the app to use it".into());
+        return Err("The history was made with a newer version of Worknest. Update the app to use it".into());
     }
     let tables: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master").fetch_one(&mut *db).await.map_err(read)?;
     if version < LATEST && tables > 0 {

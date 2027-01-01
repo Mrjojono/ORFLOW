@@ -11,7 +11,7 @@ mod settings;
 mod tasks;
 mod updates;
 
-use agentflow_core::{db, engine::Engine, process, providers::Providers, triggers::Triggers};
+use worknest_core::{db, engine::Engine, process, providers::Providers, triggers::Triggers};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri_plugin_log::{Target, TargetKind};

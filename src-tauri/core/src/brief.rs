@@ -1,5 +1,5 @@
 //! What AI steps are told about a project: its instructions, its documents, its usual model.
-//! Kept in `.claude/agentflow.json`, with the project.
+//! Kept in `.claude/worknest.json`, with the project.
 
 use crate::{files, projects};
 use serde::{Deserialize, Serialize};
@@ -49,7 +49,10 @@ pub enum Share {
 }
 
 fn path_of(project_path: &str) -> PathBuf {
-    Path::new(project_path).join(".claude").join("agentflow.json")
+    let folder = Path::new(project_path).join(".claude");
+    let (path, before) = (folder.join("worknest.json"), folder.join("agentflow.json"));
+    // The app was called AgentFlow before: a project keeps the file it has
+    if !path.exists() && before.exists() { before } else { path }
 }
 
 /// A project is not always trusted, and its documents are sent to a model: even a link must
@@ -197,6 +200,20 @@ mod tests {
             documents: paths.iter().map(|p| Document { path: p.to_string(), about: "".into() }).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_project_keeps_the_file_named_before_worknest() {
+        let (new, old) = (Project::new(), Project::new());
+        let file = |p: &Project, name: &str| Path::new(&p.path()).join(".claude").join(name);
+        fs::create_dir_all(file(&old, "")).unwrap();
+        fs::write(file(&old, "agentflow.json"), r#"{"instructions":"From before"}"#).unwrap();
+        assert_eq!(read(&old.path()).unwrap().instructions, "From before");
+        save(&old.path(), with(&[])).unwrap();
+        save(&new.path(), with(&[])).unwrap();
+        assert!(fs::read_to_string(file(&old, "agentflow.json")).unwrap().contains("Be brief"));
+        assert!(!file(&old, "worknest.json").exists());
+        assert!(file(&new, "worknest.json").exists() && !file(&new, "agentflow.json").exists());
     }
 
     #[test]

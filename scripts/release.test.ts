@@ -22,7 +22,7 @@ function signer(id = "12345678") {
   };
 }
 const ours = signer();
-const NAMES = ["AgentFlow_1.0.0_amd64.AppImage", "AgentFlow_1.0.0_amd64.deb", "AgentFlow_1.0.0_x64-setup.exe", "AgentFlow.app.tar.gz"];
+const NAMES = ["Worknest_1.0.0_amd64.AppImage", "Worknest_1.0.0_amd64.deb", "Worknest_1.0.0_x64-setup.exe", "Worknest.app.tar.gz"];
 const folder = (change: Record<string, string> = {}) => {
   const files: Record<string, string> = Object.fromEntries(NAMES.flatMap((n) => [[n, n], [`${n}.sig`, ours.sign(n, "1.0.0")]]));
   Object.assign(files, change);
@@ -56,7 +56,7 @@ describe("a release", () => {
   it("lists the packages by what installed the app", () => {
     const list = makeList(folder());
     expect(Object.keys(list.platforms)).toEqual(["linux-x86_64-appimage", "linux-x86_64-deb", "windows-x86_64-nsis", "darwin-aarch64-app"]);
-    expect(list.platforms["linux-x86_64-deb"].url).toBe("https://github.com/Mrjojono/agent-flow/releases/download/v1.0.0/AgentFlow_1.0.0_amd64.deb");
+    expect(list.platforms["linux-x86_64-deb"].url).toBe("https://github.com/Mrjojono/worknest/releases/download/v1.0.0/Worknest_1.0.0_amd64.deb");
   });
 
   it("is refused if a package is missing, changed, or signed by another key or for another version", () => {

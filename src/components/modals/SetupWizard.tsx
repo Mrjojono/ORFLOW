@@ -360,7 +360,7 @@ export default function SetupWizard({
               )}
               {projectStatus === "failed" && (
                 <>
-                  <p className="mt-1 text-xs text-muted">Which project folder should AgentFlow work on?</p>
+                  <p className="mt-1 text-xs text-muted">Which project folder should Worknest work on?</p>
                   <Button onClick={handleSelectProject} className="mt-4">
                     <Folder />
                     Choose Folder

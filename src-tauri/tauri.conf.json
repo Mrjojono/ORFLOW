@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "AgentFlow",
-  "version": "0.3.0-beta.1",
+  "productName": "Worknest",
+  "version": "0.3.0-beta.2",
   "identifier": "io.github.mrjojono.agentflow",
   "build": {
     "frontendDist": "../dist",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "AgentFlow",
+        "title": "Worknest",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
@@ -38,17 +38,23 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Build, run and supervise workflows of AI agents",
-    "homepage": "https://github.com/Mrjojono/agent-flow",
+    "homepage": "https://github.com/Mrjojono/worknest",
     "license": "MIT",
     "copyright": "Copyright (c) 2026 Jade Soriano",
     "resources": {
       "../LICENSE": "LICENSE"
+    },
+    "linux": {
+      "deb": {
+        "conflicts": ["agent-flow"],
+        "replaces": ["agent-flow"]
+      }
     }
   },
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyN0MyNzlBNkNCOUYwMDcKUldRSDhMbHNtaWQ4c2dwOEVlMXVWQ3c5RXFvMitDSGJpM25HazJZU3RFbkRpS2lzNkpoOFFJekgK",
-      "endpoints": ["https://github.com/Mrjojono/agent-flow/releases/download/updates/stable.json"],
+      "endpoints": ["https://github.com/Mrjojono/worknest/releases/download/updates/stable.json"],
       "requireSignedVersion": true
     }
   }

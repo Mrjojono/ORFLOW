@@ -104,7 +104,7 @@ export default function TopBar() {
         <MenuTrigger asChild>
           <Button variant="ghost" className="min-w-0 shrink text-foreground" aria-label={`Project: ${currentProject?.name ?? "none"}`}>
             <Folder className="text-subtle" />
-            <span className="max-w-[180px] truncate">{currentProject?.name ?? "AgentFlow"}</span>
+            <span className="max-w-[180px] truncate">{currentProject?.name ?? "Worknest"}</span>
             <ChevronsUpDown className="!size-3.5 text-subtle" />
           </Button>
         </MenuTrigger>

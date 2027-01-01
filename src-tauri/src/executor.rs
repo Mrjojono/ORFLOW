@@ -1,13 +1,13 @@
-//! Commands of the interface about runs. See `agentflow_core::engine`.
+//! Commands of the interface about runs. See `worknest_core::engine`.
 
-use agentflow_core::db;
-use agentflow_core::engine::{estimate_run as estimate, Answer, Engine, Events, Request, RunEstimate, RunView};
+use worknest_core::db;
+use worknest_core::engine::{estimate_run as estimate, Answer, Engine, Events, Request, RunEstimate, RunView};
 use crate::settings::AppSettings;
-use agentflow_core::how::How;
-use agentflow_core::pipelines::{Pipeline, Sample};
-use agentflow_core::projects;
-use agentflow_core::watch::FileChanges;
-use agentflow_core::triggers::{TriggerView, Triggers};
+use worknest_core::how::How;
+use worknest_core::pipelines::{Pipeline, Sample};
+use worknest_core::projects;
+use worknest_core::watch::FileChanges;
+use worknest_core::triggers::{TriggerView, Triggers};
 use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager, State};
 

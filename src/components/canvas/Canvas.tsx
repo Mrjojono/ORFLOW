@@ -213,7 +213,7 @@ export default function Canvas() {
   }, []);
   const onDrop = useCallback((e: DragEvent) => {
     e.preventDefault();
-    const type = e.dataTransfer.getData("application/agentflow-node");
+    const type = e.dataTransfer.getData("application/worknest-node");
     if (!isKnownType(type) || !flow.current) return;
     usePipelineStore.getState().addNode(type, flow.current.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
   }, []);

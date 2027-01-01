@@ -1,6 +1,6 @@
-//! Commands of the interface about projects. Rights are kept by `agentflow_core::projects`.
+//! Commands of the interface about projects. Rights are kept by `worknest_core::projects`.
 
-use agentflow_core::{brief, policy::Policy, projects::{self, check_trusted}};
+use worknest_core::{brief, policy::Policy, projects::{self, check_trusted}};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -176,7 +176,7 @@ pub fn add_recent_project(app: AppHandle, project_path: String) -> Result<(), St
 
     let json =
         serde_json::to_string_pretty(&recent).map_err(|e| format!("Failed to serialize: {}", e))?;
-    agentflow_core::files::write_atomic(&file_path, json).map_err(|e| format!("Failed to save recent projects: {}", e))
+    worknest_core::files::write_atomic(&file_path, json).map_err(|e| format!("Failed to save recent projects: {}", e))
 }
 
 #[tauri::command]
@@ -192,7 +192,7 @@ pub fn remove_recent_project(app: AppHandle, project_path: String) -> Result<(),
 
     let json =
         serde_json::to_string_pretty(&recent).map_err(|e| format!("Failed to serialize: {}", e))?;
-    agentflow_core::files::write_atomic(&file_path, json).map_err(|e| format!("Failed to save recent projects: {}", e))
+    worknest_core::files::write_atomic(&file_path, json).map_err(|e| format!("Failed to save recent projects: {}", e))
 }
 
 #[tauri::command]

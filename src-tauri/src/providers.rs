@@ -1,8 +1,8 @@
-//! Commands of the interface about what this computer can use. See `agentflow_core::providers`.
+//! Commands of the interface about what this computer can use. See `worknest_core::providers`.
 
 use crate::settings;
-use agentflow_core::providers::{AgentView, Draft, Providers, View};
-use agentflow_core::runtimes::{self, Found};
+use worknest_core::providers::{AgentView, Draft, Providers, View};
+use worknest_core::runtimes::{self, Found};
 use tauri::{AppHandle, State};
 
 #[tauri::command]

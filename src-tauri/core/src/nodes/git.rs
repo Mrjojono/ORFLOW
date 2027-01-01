@@ -30,7 +30,7 @@ impl NodeKind for Git {
             "commit" if missing("message") => Err("it has no message for the commit".into()),
             "branch" | "switch" if missing("branch") => Err("it has no name of branch".into()),
             "" | "status" | "diff" | "log" | "commit" | "branch" | "switch" | "pull" | "push" => Ok(()),
-            other => Err(format!("this version of AgentFlow does not know the git operation '{}'", other)),
+            other => Err(format!("this version of Worknest does not know the git operation '{}'", other)),
         }
     }
 
@@ -143,7 +143,7 @@ async fn operate(step: &Step, operation: &str) -> Result<Outcome, Outcome> {
             confirm(step, &[&args], sent).await?;
             run(step, &args).await
         }
-        other => Err(step.refuse(format!("This version of AgentFlow does not know the git operation '{}'", other))),
+        other => Err(step.refuse(format!("This version of Worknest does not know the git operation '{}'", other))),
     }
 }
 

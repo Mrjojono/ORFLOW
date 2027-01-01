@@ -1,10 +1,10 @@
-//! Commands of the interface about pipelines. See `agentflow_core::pipelines`.
+//! Commands of the interface about pipelines. See `worknest_core::pipelines`.
 
-use agentflow_core::nodes::{self, Manifest};
-use agentflow_core::formats::{self, Upgrade};
-use agentflow_core::pipelines::{self, Pipeline, PipelineInfo, SavedPipeline};
-use agentflow_core::providers::Providers;
-use agentflow_core::runtimes;
+use worknest_core::nodes::{self, Manifest};
+use worknest_core::formats::{self, Upgrade};
+use worknest_core::pipelines::{self, Pipeline, PipelineInfo, SavedPipeline};
+use worknest_core::providers::Providers;
+use worknest_core::runtimes;
 use tauri_plugin_dialog::DialogExt;
 
 /// Everything the interface needs to show the kinds of steps, and to let the user set them up.

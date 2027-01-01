@@ -26,7 +26,7 @@ try:
     check('Drag to add Wait' in labels and len(labels)==11,f'the palette lists what the engine offers: {len(labels)} simple ones')
     click('Advanced'); time.sleep(.3)
     labels=js('return [...document.querySelectorAll("[draggable=true]")].map(e=>e.title.replace("Drag to add ","").replace(", or click",""))'); check(len(labels)==14,'and all of them in advanced mode: '+', '.join(labels))
-    js('''const t=document.querySelector(".react-flow"), r=t.getBoundingClientRect(), d=new DataTransfer(); d.setData("application/agentflow-node","wait");
+    js('''const t=document.querySelector(".react-flow"), r=t.getBoundingClientRect(), d=new DataTransfer(); d.setData("application/worknest-node","wait");
       const item=document.querySelector('[title^="Drag to add Wait"]'); item.dispatchEvent(new DragEvent("dragstart",{bubbles:true,dataTransfer:d}));
       t.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:d,clientX:r.x+500,clientY:r.y+500}))''')
     wait(lambda:'unsaved' in text(),'dropped'); fit(); node('Wait'); wait(lambda:'Seconds' in aside(),'settings of the new step'); snap('wait-empty')

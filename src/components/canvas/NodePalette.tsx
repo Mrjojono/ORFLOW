@@ -27,7 +27,7 @@ export default function NodePalette({ onAdd, onAutoLayout }: NodePaletteProps) {
   const visibleTypes = isSimple ? allTypes.filter((t) => !t.advanced) : allTypes;
 
   const onDragStart = (event: DragEvent, { type }: NodeType) => {
-    event.dataTransfer.setData("application/agentflow-node", type);
+    event.dataTransfer.setData("application/worknest-node", type);
     event.dataTransfer.effectAllowed = "move";
 
     const preview = previewRefs.current[type];

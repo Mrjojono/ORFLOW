@@ -41,7 +41,7 @@ export default function TriggerSwitch({ wanted }: { wanted: boolean }) {
           <Button size="xs" onClick={() => void saveCurrent()}>Save</Button>
         </div>
       )}
-      <p className="text-xs text-subtle">On this computer, while AgentFlow is open. Steps that ask still wait for you.</p>
+      <p className="text-xs text-subtle">On this computer, while Worknest is open. Steps that ask still wait for you.</p>
     </div>
   );
 }

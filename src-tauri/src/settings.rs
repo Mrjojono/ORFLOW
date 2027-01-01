@@ -1,4 +1,4 @@
-use agentflow_core::runtimes;
+use worknest_core::runtimes;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use tauri::{AppHandle, Manager};
@@ -8,7 +8,7 @@ fn default_true() -> bool {
 }
 
 fn default_limit() -> usize {
-    agentflow_core::engine::DEFAULT_LIMIT
+    worknest_core::engine::DEFAULT_LIMIT
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -70,7 +70,7 @@ pub async fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), 
     let path = settings_path(&app);
     let json = serde_json::to_string_pretty(&settings)
         .map_err(|e| format!("Failed to serialize settings: {}", e))?;
-    agentflow_core::files::write_atomic(&path, json).map_err(|e| format!("Failed to save settings: {}", e))?;
+    worknest_core::files::write_atomic(&path, json).map_err(|e| format!("Failed to save settings: {}", e))?;
     crate::executor::apply(&app, &settings).await;
     Ok(())
 }

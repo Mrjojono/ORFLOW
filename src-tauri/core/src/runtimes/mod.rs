@@ -85,7 +85,7 @@ fn started(typed: &str, name: &str, found: Option<PathBuf>) -> String {
 }
 
 pub fn find(id: &str) -> Result<&'static dyn Runtime, String> {
-    all().iter().copied().find(|r| r.id() == id).ok_or_else(|| format!("This version of AgentFlow does not know the agent '{}'", id))
+    all().iter().copied().find(|r| r.id() == id).ok_or_else(|| format!("This version of Worknest does not know the agent '{}'", id))
 }
 
 /// A program, for the interface.

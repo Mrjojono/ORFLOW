@@ -2322,7 +2322,16 @@ async fn a_run_tells_which_files_changed() {
     let engine = e.engine();
     let id = launch_with(&engine, &e, &pipe(vec![node("a", "shell", "echo longer > kept.txt; mkdir src; echo > src/new.txt; rm old.txt; echo > logs")], vec![]), "no-cli").await;
     end_of(&engine, &id).await;
-    let files = crate::db::get_run_files(&e.pool, &id).await.unwrap().unwrap();
+    // Kept after the end of the run
+    let files = within(5, async {
+        loop {
+            match crate::db::get_run_files(&e.pool, &id).await.unwrap() {
+                Some(files) => break files,
+                None => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    })
+    .await;
     assert_eq!((files.created, files.changed, files.deleted), (vec!["src/new.txt".to_string()], vec!["kept.txt".to_string()], vec!["old.txt".to_string()]));
     assert_eq!(crate::db::get_run_files(&e.pool, "unknown").await.unwrap(), None);
 }
@@ -2357,7 +2366,7 @@ async fn ai_steps_know_the_project() {
     assert_eq!(go(&e, "r3", &p, &cli, Some("r1")).await, "success");
     assert!(read(&e, "options").lines().count() > 3 && read(&e, "told").contains("Write in English."));
 
-    std::fs::write(e.dir.join(".claude/agentflow.json"), "{").unwrap();
+    std::fs::write(e.dir.join(".claude/worknest.json"), "{").unwrap();
     assert_eq!(go(&e, "r4", &p, &cli, None).await, "failed", "not silently without its instructions");
 }
 

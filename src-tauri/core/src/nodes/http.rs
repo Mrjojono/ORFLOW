@@ -308,7 +308,7 @@ fn client(secret: bool) -> reqwest::Result<Client> {
             attempt.follow()
         }
     });
-    let agent = concat!("AgentFlow/", env!("CARGO_PKG_VERSION"));
+    let agent = concat!("Worknest/", env!("CARGO_PKG_VERSION"));
     Client::builder().user_agent(agent).connect_timeout(Duration::from_secs(30)).redirect(follow).build()
 }
 

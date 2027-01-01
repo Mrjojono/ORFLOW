@@ -29,15 +29,15 @@ export default function AboutModal({ open, onClose }: AboutModalProps) {
   }, []);
 
   return (
-    <Dialog open={open} onClose={onClose} icon={<Workflow />} title="About AgentFlow" className="max-w-xl">
+    <Dialog open={open} onClose={onClose} icon={<Workflow />} title="About Worknest" className="max-w-xl">
       <DialogBody className="flex flex-col gap-6 text-sm">
-        {/* What is AgentFlow */}
+        {/* What is Worknest */}
         <section>
           <h3 className="mb-2 text-sm font-semibold text-foreground">
-            What is AgentFlow?
+            What is Worknest?
           </h3>
           <p className="text-muted">
-            AgentFlow is a desktop application for visually creating, managing,
+            Worknest is a desktop application for visually creating, managing,
             and running Claude Code agent pipelines. It provides a drag-and-drop
             canvas for building multi-step workflows from agents and commands,
             all stored as standard files in your project's git repository.
@@ -135,7 +135,7 @@ export default function AboutModal({ open, onClose }: AboutModalProps) {
           <ul className="flex list-disc flex-col gap-1.5 pl-4 text-muted marker:text-subtle">
             <li>
               <strong className="font-medium text-foreground">No data collection.</strong>{" "}
-              AgentFlow does not collect, transmit, or store any telemetry,
+              Worknest does not collect, transmit, or store any telemetry,
               analytics, or usage data. By itself, it only asks GitHub once a day
               whether there is a new version, which you can turn off in the settings.
             </li>
@@ -164,14 +164,14 @@ export default function AboutModal({ open, onClose }: AboutModalProps) {
             How It Works
           </h3>
           <p className="text-muted">
-            AgentFlow sits between you and your existing Claude Code setup. When
+            Worknest sits between you and your existing Claude Code setup. When
             you run a pipeline, it validates MCP tool requirements, estimates
             costs, then executes each step by either spawning the{" "}
             <code className="rounded-sm bg-hover px-1 py-0.5 text-xs text-secondary">claude</code>{" "}
             CLI (for AI tasks) or running shell commands directly. Sub-pipelines
             are resolved and executed inline with circular-reference protection.
             Your authentication, MCP servers, skills, and configuration are all
-            handled by Claude Code — AgentFlow just orchestrates the sequence.
+            handled by Claude Code — Worknest just orchestrates the sequence.
           </p>
         </section>
 
@@ -194,7 +194,7 @@ export default function AboutModal({ open, onClose }: AboutModalProps) {
 
         {/* Version */}
         <div className="flex flex-col gap-1 border-t border-border-subtle pt-4 text-xs text-subtle">
-          <p>AgentFlow {version} — Built with Tauri, React, and TypeScript</p>
+          <p>Worknest {version} — Built with Tauri, React, and TypeScript</p>
           <p>
             Copyright (c) 2026 Jade Soriano. MIT License: the whole text comes with the app.
           </p>
