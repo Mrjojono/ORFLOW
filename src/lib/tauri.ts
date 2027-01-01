@@ -277,6 +277,11 @@ export async function estimateRun(pipeline: Pipeline, projectPath: string, how: 
   return invoke("estimate_run", { pipeline, projectPath, how });
 }
 
+/** Show a page in the browser. Only those of the project and of Claude Code. */
+export async function openLink(link: string): Promise<void> {
+  return invoke("open_link", { link });
+}
+
 // New versions of the app
 export async function checkUpdate(): Promise<UpdateCheck> {
   return invoke("check_update");

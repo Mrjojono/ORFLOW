@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
-import { detectClaudeCliDetailed } from "../../lib/tauri";
+import { addToast } from "../../lib/errorReporter";
+import { detectClaudeCliDetailed, openLink } from "../../lib/tauri";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useProjectStore } from "../../stores/projectStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { Check, ExternalLink, Folder, Loader, X } from "lucide-react";
-import { Button, ButtonLink } from "../ui/button";
+import { Button } from "../ui/button";
 import { Dialog, DialogBody } from "../ui/dialog";
 import { cn } from "../../lib/utils";
 
@@ -286,10 +287,10 @@ export default function SetupWizard({
                     >
                       I've installed it
                     </Button>
-                    <ButtonLink href={INSTALL_GUIDE} target="_blank" rel="noopener noreferrer">
+                    <Button onClick={() => void openLink(INSTALL_GUIDE).catch((e) => addToast(`Cannot open the browser: ${e}`))}>
                       Install Claude Code
                       <ExternalLink className="!size-3.5" />
-                    </ButtonLink>
+                    </Button>
                   </div>
                 </>
               )}
@@ -334,10 +335,10 @@ export default function SetupWizard({
                     >
                       Check again
                     </Button>
-                    <ButtonLink href={INSTALL_GUIDE} target="_blank" rel="noopener noreferrer">
+                    <Button onClick={() => void openLink(INSTALL_GUIDE).catch((e) => addToast(`Cannot open the browser: ${e}`))}>
                       Installation guide
                       <ExternalLink className="!size-3.5" />
-                    </ButtonLink>
+                    </Button>
                   </div>
                 </>
               )}
