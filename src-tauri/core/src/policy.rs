@@ -132,7 +132,7 @@ impl Policy {
             } else if let Some(rule) = of(Action::Ask) {
                 (Action::Ask, format!("contains '{}'", rule.pattern))
             } else {
-                (self.otherwise, "every command of this project is confirmed".to_string())
+                (self.otherwise, "has no rule in this project, where every other command asks first".to_string())
             };
             if found.0 > worst.0 {
                 worst = found;
@@ -196,6 +196,14 @@ mod tests {
         assert_eq!(check("git push origin dev --force"), Action::Block);
         let strict = Policy { rules: vec![rule("npm test", Action::Allow)], otherwise: Action::Ask, claude_mode: None };
         assert_eq!((strict.check("npm test").0, strict.check("ls").0), (Action::Allow, Action::Ask));
+    }
+
+    /// Shown after "This command".
+    #[test]
+    fn the_reason_ends_a_sentence() {
+        let strict = Policy { otherwise: Action::Ask, ..Policy::default() };
+        assert_eq!(strict.check("make").1, "has no rule in this project, where every other command asks first");
+        assert_eq!(strict.check("git push").1, "contains 'git push'");
     }
 
     #[test]
