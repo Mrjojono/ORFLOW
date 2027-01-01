@@ -59,9 +59,15 @@ The monitor shows what runs in all your projects, the questions that wait for yo
 
 ### Give each project its context
 
-Each project has its page: what runs, what it costs, its workflows and its latest runs. Write there the instructions that every AI step must follow, and list the documents that help to work on it. Claude Code receives the list and opens what it needs; an LLM step receives the instructions, and the documents if you ask for them. A step can also be told nothing. Secrets, rules and the budget of the month are on the same page.
+Each project has its page: what runs, what it costs, its tasks, its workflows and its latest activity. Write there the instructions that every AI step must follow, and list the documents that help to work on it. Claude Code receives the list and opens what it needs; an LLM step receives the instructions, and the documents if you ask for them. A step can also be told nothing. Secrets, rules and the budget of the month are on the same page.
 
 ![The page of a project](docs/images/project.png)
+
+### From a request to a result
+
+Keep what users say about a project, and turn it into tasks, as a board or as a list. Have a workflow work on a task: a variable named `task` receives its text. The result, the cost and the files changed stay with the task, which then waits for you to check it. Only you can say that it is done. Tasks and feedback are kept on your computer, not in the folder of the project.
+
+![The tasks of a project, one of them with the result of its run](docs/images/tasks.png)
 
 ### Keep track of costs
 
@@ -86,7 +92,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 6 | Several projects and runs at once | Done |
 | 7 | New steps: logic, HTTP and LLM calls, triggers | Done |
 | 8 | Agent monitor, history and budgets | Done |
-| 9 | Project hub: context, tasks, feedback | In progress |
+| 9 | Project hub: context, tasks, feedback | Done |
 | 10 to 11 | Integrations, release | Planned |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.

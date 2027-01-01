@@ -3,6 +3,7 @@ import type { Brief, BriefView, ProjectInfo, RecentProject } from "../types/proj
 import * as api from "../lib/tauri";
 import { useAgentStore } from "./agentStore";
 import { usePipelineStore } from "./pipelineStore";
+import { useTaskStore } from "./taskStore";
 import { useUIStore } from "./uiStore";
 
 /** Can we leave the current project? Not without settling unsaved changes. Its runs go on. */
@@ -12,7 +13,8 @@ const canLeave = () => usePipelineStore.getState().leavePipeline();
 function forget() {
   usePipelineStore.getState().reset();
   useAgentStore.getState().reset();
-  useUIStore.setState({ examined: null });
+  void useTaskStore.getState().open(null);
+  useUIStore.setState({ examined: null, openedTask: null });
 }
 
 /** One at a time: each starts from what the one before it wrote. */

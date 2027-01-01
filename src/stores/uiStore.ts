@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { DiffEntry } from "../lib/pipelineDiff";
 import type { Part } from "../types/run";
+import type { Task } from "../types/task";
 
 /** The modules of the app. The studio is where pipelines are drawn. */
 export type Page = "studio" | "monitor" | "projects" | "history" | "integrations" | "settings";
@@ -11,7 +12,7 @@ export type PanelView = "library" | "editor" | "nodeConfig" | "edgeConfig" | "pi
 export type DockView = "liveLog" | "errorLog";
 
 export type HistoryView = "runs" | "usage";
-export type ProjectView = "overview" | "context" | "access";
+export type ProjectView = "overview" | "tasks" | "feedback" | "context" | "access";
 
 /** An earlier run whose results are used, and what it was given. */
 export interface Earlier {
@@ -49,7 +50,9 @@ interface UIState {
   runPart: Part | null;
   /** The run it follows, if the user chose one. */
   runAfter: Earlier | null;
-  askToRun: (dialog: "setup" | "inputs" | null, part?: Part | null, after?: Earlier | null) => void;
+  /** The task it works on. */
+  runTask: Task | null;
+  askToRun: (dialog: "setup" | "inputs" | null, part?: Part | null, after?: Earlier | null, task?: Task | null) => void;
 
   page: Page;
   goTo: (page: Page) => void;
@@ -70,6 +73,9 @@ interface UIState {
   /** Part of the page of the project. */
   projectView: ProjectView;
   showProject: (view: ProjectView) => void;
+  /** The task read next to the others. */
+  openedTask: number | null;
+  openTask: (task: number | null) => void;
   /** What was spent: where warnings about a budget lead. */
   showUsage: () => void;
 
@@ -116,7 +122,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   runDialog: null,
   runPart: null,
   runAfter: null,
-  askToRun: (runDialog, runPart = null, runAfter = null) => set({ runDialog, runPart, runAfter }),
+  runTask: null,
+  askToRun: (runDialog, runPart = null, runAfter = null, runTask = null) => set({ runDialog, runPart, runAfter, runTask }),
 
   page: "studio",
   goTo: (page) => set({ page }),
@@ -138,6 +145,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   setHistoryView: (historyView) => set({ historyView }),
   projectView: "overview",
   showProject: (projectView) => set({ page: "projects", projectView }),
+  openedTask: null,
+  openTask: (openedTask) => set(openedTask === null ? { openedTask } : { page: "projects", projectView: "tasks", openedTask }),
   showUsage: () => set({ page: "history", historyView: "usage" }),
 
   panelView: null,

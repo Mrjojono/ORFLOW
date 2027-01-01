@@ -2,6 +2,7 @@ use crate::how::How;
 use crate::migrations;
 use crate::pipelines::Sample;
 use crate::process::{Tokens, Used};
+use crate::tasks::TaskRef;
 use crate::text::plain;
 use crate::watch::FileChanges;
 use chrono::{DateTime, Utc};
@@ -31,6 +32,8 @@ pub struct RunRow {
     pub how: How,
     /// None: made before projects were recorded.
     pub project_path: Option<String>,
+    /// The task it works on.
+    pub task: Option<TaskRef>,
 }
 
 /// What a run was started with.
@@ -184,8 +187,8 @@ async fn record_run(pool: &SqlitePool, run: &NewRun<'_>) -> Result<(), sqlx::Err
             .await?;
     }
     sqlx::query(
-        "INSERT INTO runs (id, pipeline_name, started_at, status, trigger_input, resumed_from, snapshot_hash, how_json, project_id)
-         VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, (SELECT id FROM projects WHERE path = ?))",
+        "INSERT INTO runs (id, pipeline_name, started_at, status, trigger_input, resumed_from, snapshot_hash, how_json, project_id, task_id)
+         VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, (SELECT id FROM projects WHERE path = ?), (SELECT id FROM tasks WHERE id = ?))",
     )
     .bind(run.id)
     .bind(run.pipeline_name)
@@ -195,6 +198,7 @@ async fn record_run(pool: &SqlitePool, run: &NewRun<'_>) -> Result<(), sqlx::Err
     .bind((!run.pipeline_json.is_empty()).then_some(run.pipeline_hash))
     .bind((run.how != How::default()).then(|| serde_json::json!(run.how).to_string()))
     .bind(run.project_path)
+    .bind(run.how.task)
     .execute(&mut *all)
     .await?;
     all.commit().await
@@ -293,7 +297,8 @@ pub async fn update_run_status(
     Ok(())
 }
 
-const RUN_COLUMNS: &str = "id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id, how_json,
+const RUN_COLUMNS: &str = "id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id, how_json, task_id,
+    (SELECT title FROM tasks WHERE id = runs.task_id) AS task_title,
     (SELECT path FROM projects WHERE id = runs.project_id) AS project_path,
     (SELECT node_name FROM run_steps WHERE run_id = runs.id AND node_id = runs.failed_node_id LIMIT 1) AS failed_step,
     (SELECT COUNT(DISTINCT node_id) FROM run_steps WHERE run_id = runs.id) AS steps,
@@ -316,7 +321,15 @@ fn run_row(r: &sqlx::sqlite::SqliteRow) -> RunRow {
         cost_usd: r.get("cost_usd"),
         how: read_how(r),
         project_path: r.get("project_path"),
+        task: r.get::<Option<i64>, _>("task_id").map(|id| TaskRef { id, title: r.get("task_title") }),
     }
+}
+
+/// The runs asked for a task, the latest first.
+pub async fn list_task_runs(pool: &SqlitePool, task: i64) -> Result<Vec<RunRow>, String> {
+    let query = format!("SELECT {} FROM runs WHERE task_id = ? ORDER BY started_at DESC", RUN_COLUMNS);
+    let rows = sqlx::query(AssertSqlSafe(query)).bind(task).fetch_all(pool).await;
+    Ok(rows.map_err(|e| format!("list_task_runs failed: {}", e))?.iter().map(run_row).collect())
 }
 
 /// The latest runs of a project. `None`: those made before projects were recorded.

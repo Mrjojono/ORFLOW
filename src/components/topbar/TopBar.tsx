@@ -59,6 +59,7 @@ export default function TopBar() {
   const runDialog = useUIStore((s) => s.runDialog);
   const runPart = useUIStore((s) => s.runPart);
   const runAfter = useUIStore((s) => s.runAfter);
+  const runTask = useUIStore((s) => s.runTask);
   const askToRun = useUIStore((s) => s.askToRun);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
@@ -68,7 +69,8 @@ export default function TopBar() {
   const doRun = async (inputs: Record<string, string>, how: How) => {
     if (!currentPipeline || !currentProject) return;
     askToRun(null);
-    openDock("liveLog");
+    // A task shows its own runs
+    if (!how.task) openDock("liveLog");
     try {
       await startRun(
         currentPipeline,
@@ -215,6 +217,7 @@ export default function TopBar() {
         variables={currentPipeline?.variables || {}}
         part={runPart}
         after={runAfter}
+        task={runTask}
         onRun={doRun}
         onCancel={() => askToRun(null)}
       />
@@ -248,7 +251,7 @@ export default function TopBar() {
         onComplete={() => {
           askToRun(null);
           // After wizard completes, proceed to input prompt
-          void requestRun(runPart, runAfter);
+          void requestRun(runPart, runAfter, runTask);
         }}
         onCancel={() => askToRun(null)}
       />

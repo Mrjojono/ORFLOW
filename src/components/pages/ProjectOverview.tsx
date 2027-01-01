@@ -5,12 +5,14 @@ import { levelOf } from "../../lib/budgets";
 import { formatCost, formatMoment, formatNext } from "../../lib/format";
 import { startOf } from "../../lib/period";
 import { liveRuns } from "../../lib/runs";
+import { taskState } from "../../lib/tasks";
 import { getUsageStats } from "../../lib/tauri";
 import { useAgentStore } from "../../stores/agentStore";
 import { useBudgetStore } from "../../stores/budgetStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useRunStore } from "../../stores/runStore";
+import { useTaskStore } from "../../stores/taskStore";
 import { triggerOf, useTriggerStore } from "../../stores/triggerStore";
 import { useUIStore } from "../../stores/uiStore";
 import { isFinished } from "../../types/run";
@@ -18,7 +20,8 @@ import { Button, CloseButton } from "../ui/button";
 import { Fact } from "../ui/facts";
 import { Block } from "../ui/page";
 import { StatusIcon } from "../ui/status";
-import RunLine from "./RunLine";
+import ActivityList from "./ActivityList";
+import { TaskFacts } from "./TaskBoard";
 
 const row = "flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors duration-100 hover:bg-hover focus-visible:-outline-offset-2";
 
@@ -45,6 +48,29 @@ function OtherProjects({ path }: { path: string }) {
         );
       })}
       {others.length === 0 && <p className="px-4 py-4 text-sm text-subtle">Each project keeps its own pipelines, agents, secrets and history.</p>}
+    </Block>
+  );
+}
+
+/** Shown here: the page of the tasks has the others. */
+const TASKS = 5;
+
+function OpenTasks() {
+  const tasks = useTaskStore((s) => s.tasks);
+  const showProject = useUIStore((s) => s.showProject);
+  const openTask = useUIStore((s) => s.openTask);
+  const open = ["review", "doing", "todo"].flatMap((state) => tasks.filter((t) => t.state === state));
+  return (
+    <Block title="Tasks" action={<Button size="sm" variant="ghost" onClick={() => showProject("tasks")}>{open.length > TASKS ? `All ${open.length} tasks` : "All tasks"}</Button>}>
+      {open.slice(0, TASKS).map((t) => (
+        <button key={t.id} type="button" onClick={() => openTask(t.id)} className={row}>
+          <StatusIcon status={taskState(t.state).icon} />
+          <span className="min-w-0 flex-1 truncate text-sm text-foreground">{t.title}</span>
+          <TaskFacts task={t} />
+          <span className="w-24 text-right text-xs whitespace-nowrap text-subtle">{taskState(t.state).label}</span>
+        </button>
+      ))}
+      {open.length === 0 && <p className="px-4 py-4 text-sm text-subtle">{tasks.length === 0 ? "No task yet. Write what there is to do, then have a pipeline work on it." : "Everything is done."}</p>}
     </Block>
   );
 }
@@ -91,6 +117,8 @@ export default function ProjectOverview({ path }: { path: string }) {
         )}
       </Block>
 
+      <OpenTasks />
+
       <Block title="Pipelines" action={<Button size="sm" variant="ghost" onClick={() => goTo("studio")}>Go to the studio</Button>}>
         {pipelines.map((p) => {
           const running = here.find((r) => (p.id && r.state.pipeline_id ? r.state.pipeline_id === p.id : r.state.pipeline_name === p.name));
@@ -118,11 +146,7 @@ export default function ProjectOverview({ path }: { path: string }) {
         </button>
       </Block>
 
-      {past.length > 0 && (
-        <Block title="Latest runs" action={<Button size="sm" variant="ghost" onClick={() => goTo("history")}>All the history</Button>}>
-          {past.slice(0, 5).map((r) => <RunLine key={r.id} row={r} />)}
-        </Block>
-      )}
+      <ActivityList path={path} />
 
       <OtherProjects path={path} />
     </>

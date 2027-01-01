@@ -23,6 +23,7 @@ agent-flow/
 │   │   ├── runStore.ts
 │   │   ├── agentStore.ts
 │   │   ├── projectStore.ts
+│   │   ├── taskStore.ts
 │   │   ├── settingsStore.ts
 │   │   ├── uiStore.ts
 │   │   └── errorLogStore.ts
@@ -47,6 +48,7 @@ agent-flow/
 │   │   ├── policy.rs       # Allowed, to confirm, blocked
 │   │   ├── secrets.rs      # System keychain, hiding values
 │   │   ├── brief.rs        # What AI steps are told about a project: instructions, documents, usual model
+│   │   ├── tasks.rs        # Tasks of a project, feedback of its users, activity
 │   │   ├── projects.rs     # Open projects, trust, limits on paths
 │   │   ├── pipelines.rs    # Pipeline files, agent markdown
 │   │   ├── formats.rs      # Numbered changes of the file format, questions for older files
@@ -97,6 +99,9 @@ agent-flow/
 - **What AI steps know of the project**: `.claude/agentflow.json`, only through `brief.rs`, read once per run (`run.brief`). A kind of step takes it with `step.brief(usual share)` and must include it in `task()`, so that a changed instruction runs the step again. Documents never leave the project, even by a link. A file that cannot be read fails the AI steps, and is never overwritten.
 - **Changing project**: `projectStore` empties everything of the one before (`forget()`): a new store about a project must be added there. What is typed is saved with the path of the project it was typed in.
 - **Page of a project**: `showProject(view)`. Its secrets, rules and budget are there; the settings only hold what concerns all projects.
+- **Tasks**: in the database, never in the folder of the project: feedback can be private. Every query takes the project. A run made for a task has `how.task`: asking for it puts the task in progress, its success puts it to check; only the user says it is done. Partial runs and test data change nothing.
+- **Text of a task in a run**: fills the variables `task`, `task_title` and `task_details`. It can come from anyone, so variables changed for a run are given as data (`context.given`), never run as commands without asking.
+- **Changing tasks in the interface**: through `taskStore`, which saves one change after the other, then reads again. Wait for `tasksSaved()` before using what was just typed.
 - **Rules**: `policy.rs` decides if a command runs, asks or is blocked. Claude gets the same rules through `claude_args`.
 - **Several runs**: `Engine` keeps them in a line, up to `max_runs` at once and never the same pipeline of a project twice. Anything about a run takes its id. Lock the line before a run, never the other way.
 - **Events of a run**: only through `run.journal`, which numbers, keeps and shows them, and always while holding the run when its state changes: `live()` relies on it. After a reload, `restoreRuns()` takes the views, then applies the events that follow them.

@@ -22,6 +22,7 @@ pub mod schedule;
 pub mod secrets;
 pub mod shell;
 pub mod step;
+pub mod tasks;
 pub mod text;
 pub mod triggers;
 pub mod watch;

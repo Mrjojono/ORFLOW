@@ -6,6 +6,7 @@ mod pipeline_engine;
 mod project_manager;
 mod secrets;
 mod settings;
+mod tasks;
 
 use agentflow_core::{db, engine::Engine, process, triggers::Triggers};
 use std::sync::{Arc, Mutex};
@@ -68,6 +69,19 @@ pub fn run() {
             project_manager::add_recent_project,
             project_manager::remove_recent_project,
             project_manager::detect_project_from_cwd,
+            // Tasks
+            tasks::list_tasks,
+            tasks::add_task,
+            tasks::edit_task,
+            tasks::move_task,
+            tasks::remove_task,
+            tasks::list_task_runs,
+            tasks::list_feedback,
+            tasks::add_feedback,
+            tasks::sort_feedback,
+            tasks::plan_feedback,
+            tasks::remove_feedback,
+            tasks::list_activity,
             // Settings
             settings::get_settings,
             settings::save_settings,

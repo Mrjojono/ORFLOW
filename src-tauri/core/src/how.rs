@@ -18,6 +18,9 @@ pub struct How {
     /// The run whose results are used by the steps of that part.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    /// The task it works on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<i64>,
     /// Steps that have test data give it instead of doing their work.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub samples: bool,

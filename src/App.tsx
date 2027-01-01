@@ -5,6 +5,7 @@ import { useAgentStore } from "./stores/agentStore";
 import { receive, restoreRuns, useRunStore, type RunEvent } from "./stores/runStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { spent, useBudgetStore } from "./stores/budgetStore";
+import { useTaskStore } from "./stores/taskStore";
 import { useTriggerStore } from "./stores/triggerStore";
 import { useUIStore } from "./stores/uiStore";
 import { startWatching, stopWatching } from "./lib/tauri";
@@ -98,12 +99,16 @@ export default function App() {
       });
     const listeners = [
       on<Extract<RunEvent, { name: "run-update" }>>("run-update", (state) => {
+        // It moves its task when it starts and when it ends
+        if (state.how?.task) void useTaskStore.getState().load();
         if (!isFinished(state.status)) return;
         if (isNotified() && ["success", "failed", "cancelled"].includes(state.status)) {
           import("./lib/notifications").then((n) => n.notifyRunComplete(state.pipeline_name, state.status)).catch(() => {});
         }
         // It ended while the user was looking at something else
-        const isSeen = useUIStore.getState().page === "studio" && studioRun()?.state.run_id === state.run_id;
+        const { page, projectView, openedTask } = useUIStore.getState();
+        const isSeen = (page === "studio" && studioRun()?.state.run_id === state.run_id)
+          || (page === "projects" && projectView === "tasks" && !!openedTask && openedTask === state.how?.task);
         if (!isSeen && state.status !== "cancelled") {
           const ended = state.status === "success" ? "is done" : "stopped before the end";
           const level = state.status === "success" ? "info" : "warning";
@@ -142,6 +147,7 @@ export default function App() {
     };
 
     refreshData();
+    void useTaskStore.getState().open(projectPath);
     startWatching(projectPath).catch(() => {});
 
     // Listen for file changes and refresh (debounced to prevent rapid-fire)

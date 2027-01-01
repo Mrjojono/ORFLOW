@@ -178,10 +178,15 @@ impl Done {
 }
 
 pub async fn run_pipeline(run: Arc<Run>, mut pipeline: Pipeline, inputs: HashMap<String, String>) -> String {
-    // What the user typed when starting the run replaces the default values.
+    // What the user typed when starting the run replaces the default values. For a task, it
+    // may be what someone else wrote: nothing in it may be run as a command.
+    let mut given = HashSet::new();
     for (key, value) in &mut pipeline.variables {
-        if let Some(input) = inputs.get(key) {
+        if let Some(input) = inputs.get(key).filter(|input| *input != value) {
             value.clone_from(input);
+            if run.how.task.is_some() {
+                given.insert(key.clone());
+            }
         }
     }
     let scope = Scope::new(pipeline, inputs).and_then(|mut scope| {
@@ -203,6 +208,7 @@ pub async fn run_pipeline(run: Arc<Run>, mut pipeline: Pipeline, inputs: HashMap
     let context = Context {
         variables: scope.pipeline.variables.clone(),
         default_model: scope.pipeline.default_model.clone(),
+        given,
         reuse: !run.prior.is_empty(),
         ..Default::default()
     };

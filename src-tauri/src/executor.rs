@@ -23,7 +23,7 @@ impl Events for Window {
 /// Why there is no engine.
 pub struct NoEngine(pub String);
 
-fn engine(app: &AppHandle) -> Result<State<'_, Engine>, String> {
+pub fn engine(app: &AppHandle) -> Result<State<'_, Engine>, String> {
     app.try_state::<Engine>().ok_or_else(|| {
         app.try_state::<NoEngine>().map_or_else(|| "Database not available".into(), |why| why.0.clone())
     })

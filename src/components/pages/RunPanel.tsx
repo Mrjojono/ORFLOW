@@ -100,6 +100,7 @@ const STARTS = { schedule: "Its schedule", files: "Changed files" };
 
 function Details({ id, details, view }: { id: string; details: RunDetails; view: RunView | null }) {
   const project = useProjectStore((s) => s.currentProject?.path);
+  const openTask = useUIStore((s) => s.openTask);
   const [all, setAll] = useState(false);
   const [comparing, setComparing] = useState(false);
   const { run, steps, approvals, files, pipeline } = details;
@@ -142,6 +143,11 @@ function Details({ id, details, view }: { id: string; details: RunDetails; view:
             <Fact label="Steps">{String(run.steps)}</Fact>
             <Fact label="Tokens">{tokens.input + tokens.output > 0 ? formatTokens(tokens) : ""}</Fact>
           </dl>
+          {run.task && (
+            <p className="truncate text-xs text-subtle">
+              For the task {isHere ? <button type="button" onClick={() => openTask(run.task!.id)} className="text-secondary hover:text-foreground hover:underline">{run.task.title}</button> : run.task.title}
+            </p>
+          )}
           {run.project_path && !isHere && <p className="truncate text-xs text-subtle" title={run.project_path}>In {folderName(run.project_path)}</p>}
         </SheetSection>
 

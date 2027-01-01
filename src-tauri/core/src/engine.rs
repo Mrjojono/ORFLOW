@@ -8,7 +8,7 @@ use crate::nodes::{self, Role};
 use crate::journal::{self, Journal};
 use crate::process::Tokens;
 use crate::watch::Picture;
-use crate::{db, graph, projects, secrets};
+use crate::{db, graph, projects, secrets, tasks};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -358,6 +358,11 @@ impl Engine {
     }
 
     pub async fn start(&self, request: Request) -> Result<String, String> {
+        if let Some(task) = request.how.task {
+            if !tasks::exists(&self.pool, &request.project_path, task).await? {
+                return Err("This task no longer exists".into());
+            }
+        }
         self.launch(request, HashMap::new(), None).await
     }
 
@@ -432,6 +437,7 @@ impl Engine {
             },
         )
         .await?;
+        tasks::run_asked(&self.pool, &how).await;
         *line.asked.entry(project_path.clone()).or_default() += 1;
 
         let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
@@ -789,6 +795,7 @@ async fn finish_run(pool: &SqlitePool, journal: &Journal, active: &ActiveRunHand
     if let Err(e) = db::update_run_status(pool, &active.state.run_id, &active.state.status, failed).await {
         log::error!("{}", e);
     }
+    tasks::run_ended(pool, &active.state.how, &active.state.status).await;
     show_run(journal, &active.state);
 }
 

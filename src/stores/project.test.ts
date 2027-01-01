@@ -33,10 +33,10 @@ beforeEach(async () => {
 
 describe("changing project", () => {
   it("leaves nothing of the one before", async () => {
-    useUIStore.setState({ examined: "run-of-A" });
+    useUIStore.setState({ examined: "run-of-A", openedTask: 3 });
     useAgentStore.setState({ agents: [agent("a")], selectedAgent: { path: "a", content: "" } as never });
     await project().openProject("/B");
-    expect([useUIStore.getState().examined, useAgentStore.getState().agents, useAgentStore.getState().selectedAgent]).toEqual([null, [], null]);
+    expect([useUIStore.getState().examined, useUIStore.getState().openedTask, useAgentStore.getState().agents, useAgentStore.getState().selectedAgent]).toEqual([null, null, [], null]);
     await vi.waitFor(() => expect(project().about?.brief.instructions).toBe("of B"));
   });
 

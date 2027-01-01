@@ -1,3 +1,4 @@
+import type { Activity, Feedback, Task, TaskState } from "../types/task";
 import type { Dialog } from "../stores/uiStore";
 import type { NodeType } from "./nodeTypes";
 import { invoke } from "@tauri-apps/api/core";
@@ -341,4 +342,57 @@ export async function deleteSecret(
   key: string,
 ): Promise<void> {
   return invoke("delete_secret", { projectPath, key });
+}
+
+/** Tasks of a project, each state in the order chosen by the user. */
+export async function listTasks(projectPath: string): Promise<Task[]> {
+  return invoke("list_tasks", { projectPath });
+}
+
+export async function addTask(projectPath: string, title: string, details: string): Promise<number> {
+  return invoke("add_task", { projectPath, title, details });
+}
+
+export async function editTask(projectPath: string, id: number, changes: { title?: string; details?: string }): Promise<void> {
+  return invoke("edit_task", { projectPath, id, title: changes.title ?? null, details: changes.details ?? null });
+}
+
+/** `before`: another task of that state. `null`: after them all. */
+export async function moveTask(projectPath: string, id: number, to: TaskState, before: number | null): Promise<void> {
+  return invoke("move_task", { projectPath, id, to, before });
+}
+
+export async function removeTask(projectPath: string, id: number): Promise<void> {
+  return invoke("remove_task", { projectPath, id });
+}
+
+/** The latest first. */
+export async function listTaskRuns(projectPath: string, id: number): Promise<RunRow[]> {
+  return invoke("list_task_runs", { projectPath, id });
+}
+
+export async function listFeedback(projectPath: string): Promise<Feedback[]> {
+  return invoke("list_feedback", { projectPath });
+}
+
+export async function addFeedback(projectPath: string, text: string, source: string): Promise<number> {
+  return invoke("add_feedback", { projectPath, text, source });
+}
+
+export async function sortFeedback(projectPath: string, id: number, task: number | null, aside: boolean): Promise<void> {
+  return invoke("sort_feedback", { projectPath, id, task, aside });
+}
+
+/** Make a task of it. Returns the task. */
+export async function planFeedback(projectPath: string, id: number): Promise<number> {
+  return invoke("plan_feedback", { projectPath, id });
+}
+
+export async function removeFeedback(projectPath: string, id: number): Promise<void> {
+  return invoke("remove_feedback", { projectPath, id });
+}
+
+/** Tasks, what users said and runs, the latest first. */
+export async function listActivity(projectPath: string, limit: number): Promise<Activity[]> {
+  return invoke("list_activity", { projectPath, limit });
 }

@@ -2359,3 +2359,65 @@ async fn ai_steps_know_the_project() {
     std::fs::write(e.dir.join(".claude/agentflow.json"), "{").unwrap();
     assert_eq!(go(&e, "r4", &p, &cli, None).await, "failed", "not silently without its instructions");
 }
+
+// --- Runs asked for a task ---
+
+/// A pipeline that asks for the text of a task.
+fn for_task(script: &str) -> Pipeline {
+    Pipeline { variables: [("task".to_string(), String::new())].into(), ..pipe(vec![node("a", "shell", script)], vec![]) }
+}
+fn asked_for(e: &Env, p: &Pipeline, task: i64, text: &str) -> Request {
+    let inputs = [("task".to_string(), text.to_string())].into();
+    Request { inputs, how: How { task: Some(task), ..Default::default() }, ..request(e, p) }
+}
+
+#[tokio::test]
+async fn a_task_is_followed_from_its_run_to_its_result() {
+    let e = env("task-run").await;
+    let (engine, path) = (e.engine(), e.dir.to_string_lossy().to_string());
+    let task = tasks::add(&e.pool, &path, "panier", "").await.unwrap();
+    let state = || async { tasks::list(&e.pool, &path).await.unwrap()[0].state };
+    let p = for_task("echo \"$task\" >> said; [ -e fixed ] || { touch began; while [ ! -e go ]; do sleep 0.02; done; exit 1; }");
+    let id = engine.start(asked_for(&e, &p, task, "panier\n\ndétail")).await.unwrap();
+    until(|| e.dir.join("began").exists()).await;
+    assert_eq!(state().await, tasks::State::Doing);
+    std::fs::write(e.dir.join("go"), "").unwrap();
+    ended(&engine, &id).await;
+    assert_eq!((state_of(&e, &id).await.as_str(), state().await), ("failed", tasks::State::Doing));
+
+    // Going on with it is still work on the task, with the same text
+    std::fs::write(e.dir.join("fixed"), "").unwrap();
+    let again = engine.resume(&id, None, "no-cli".into(), path.clone()).await.unwrap();
+    ended(&engine, &again).await;
+    assert_eq!((state_of(&e, &again).await.as_str(), state().await), ("success", tasks::State::Review));
+    assert_eq!(read(&e, "said"), "panier\n\ndétail\n".repeat(2));
+    assert_eq!(tasks::runs(&e.pool, &path, task).await.unwrap().len(), 2);
+
+    tasks::remove(&e.pool, &path, task).await.unwrap();
+    let refused = engine.start(asked_for(&e, &p, task, "x")).await.unwrap_err();
+    assert!(refused.contains("no longer exists"), "{refused}");
+}
+
+#[tokio::test]
+async fn what_a_user_wrote_in_a_task_is_never_run_without_asking() {
+    let e = env("task-hostile").await;
+    let engine = e.engine();
+    let task = tasks::add(&e.pool, &e.dir.to_string_lossy(), "piège", "").await.unwrap();
+    let text = "x\"; touch INJECTED; $(touch INJECTED) `touch INJECTED`";
+    let id = engine.start(asked_for(&e, &for_task("echo \"$task\" > said"), task, text)).await.unwrap();
+    ended(&engine, &id).await;
+    assert_eq!((read(&e, "said").trim_end(), e.dir.join("INJECTED").exists()), (text, false));
+
+    // The author wrote it to run a command: the user has to see which one
+    let id = engine.start(asked_for(&e, &for_task("eval \"$task\""), task, "touch INJECTED")).await.unwrap();
+    within(10, async {
+        while engine.live().await.iter().all(|v| v.questions.is_empty()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(!e.dir.join("INJECTED").exists());
+    engine.cancel(&id).await.unwrap();
+    ended(&engine, &id).await;
+    assert!(!e.dir.join("INJECTED").exists());
+}

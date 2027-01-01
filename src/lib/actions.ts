@@ -2,6 +2,7 @@ import { usePipelineStore } from "../stores/pipelineStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useRunStore } from "../stores/runStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import { tasksSaved, useTaskStore } from "../stores/taskStore";
 import { useTriggerStore } from "../stores/triggerStore";
 import { useUIStore } from "../stores/uiStore";
 import { isFinished, type RunRow, type RunState, type TriggerView } from "../types/run";
@@ -106,7 +107,17 @@ export const runAgainFrom = (run: RunRow, step: string) =>
     try {
       inputs = JSON.parse(run.trigger_input ?? "{}") ?? {};
     } catch { /* an older run: nothing to fill */ }
-    await requestRun({ extent: "from", step }, { run: run.id, started_at: run.started_at, inputs });
+    const task = useTaskStore.getState().tasks.find((t) => t.id === run.task?.id);
+    await requestRun({ extent: "from", step }, { run: run.id, started_at: run.started_at, inputs }, task);
+  });
+
+/** Have a pipeline work on a task, with its text as it was just typed. The page stays where it is. */
+export const runForTask = (id: number, pipeline: string) =>
+  attempt("Run", async () => {
+    await tasksSaved();
+    if (!(await usePipelineStore.getState().openPipeline(pipeline))) return;
+    const task = useTaskStore.getState().tasks.find((t) => t.id === id);
+    if (task) await requestRun(null, null, task);
   });
 
 const resuming = new Set<string>();

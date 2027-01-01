@@ -1,4 +1,5 @@
 import type { Pipeline } from "./pipeline";
+import type { TaskRef } from "./task";
 
 export type NodeStatus =
   | "Pending"
@@ -32,6 +33,8 @@ export interface How {
   part?: Part;
   /** The run whose results are used by the steps of that part. */
   after?: string;
+  /** The task it works on. */
+  task?: number;
   /** Steps that have test data give it instead of doing their work. */
   samples?: boolean;
 }
@@ -181,6 +184,8 @@ export interface RunRow {
   cost_usd: number;
   /** `null`: made before projects were recorded. */
   project_path: string | null;
+  /** The task it works on. */
+  task?: TaskRef | null;
 }
 
 export interface RunStepRow {
