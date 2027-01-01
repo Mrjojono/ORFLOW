@@ -6,7 +6,7 @@ use crate::work::Progress;
 use crate::engine::NodeStatus;
 use crate::models;
 use crate::pipelines::PipelineNode;
-use crate::process::{cancelled, Outcome, Tokens};
+use crate::process::{cancelled, Outcome, Tokens, Used};
 use crate::secrets;
 use crate::step::Step;
 use anthropic::error::RequestError;
@@ -172,7 +172,7 @@ async fn ask(client: &Client, request: MessageCreateParams, parts: &[Part], log:
                 log(&why);
                 // What was written so far is paid for.
                 let spent = stream.message_so_far().map(spent).unwrap_or_default();
-                return Outcome { cost_usd: spent.0, tokens: spent.1, ..failed(why) };
+                return Outcome { cost_usd: spent.0, tokens: spent.1, models: spent.2, ..failed(why) };
             }
         }
     }
@@ -211,7 +211,7 @@ fn is_paid(output: i64, declined: Option<Option<String>>) -> bool {
 }
 
 /// What this answer costs and used, with the models that declined first.
-fn spent(message: &BetaMessage) -> (Option<f64>, Option<Tokens>) {
+fn spent(message: &BetaMessage) -> (Option<f64>, Option<Tokens>, Vec<Used>) {
     let refused = match &message.stop_details {
         Some(BetaStopDetails::Refusal(details)) => Some(details.category.as_ref().map(|c| c.to_string())),
         _ => (message.stop_reason == Some(BetaStopReason::Refusal)).then_some(None),
@@ -239,18 +239,19 @@ fn spent(message: &BetaMessage) -> (Option<f64>, Option<Tokens>) {
     }
     let mut tokens = Tokens::default();
     let mut cost = Some(0.0);
+    let mut models = Vec::new();
     for (model, used, why) in attempts {
         tokens += used;
-        if is_paid(used.output, why) {
-            // One unknown price makes the total unknown.
-            cost = cost.zip(models::cost(&model, used)).map(|(a, b)| a + b);
-        }
+        let own = if is_paid(used.output, why) { models::cost(&model, used) } else { Some(0.0) };
+        // One unknown price makes the total unknown.
+        cost = cost.zip(own).map(|(a, b)| a + b);
+        models::add(&mut models, Used { model, cost_usd: own, tokens: used });
     }
-    (cost, Some(tokens))
+    (cost, Some(tokens), models)
 }
 
 fn read(message: &BetaMessage, parts: &[Part], log: &dyn Fn(&str)) -> Outcome {
-    let (cost_usd, tokens) = spent(message);
+    let (cost_usd, tokens, models) = spent(message);
     if let Some(Tokens { input, output }) = tokens {
         log(&format!("{} tokens read, {} written, by {}", input, output, message.model));
     }
@@ -259,7 +260,7 @@ fn read(message: &BetaMessage, parts: &[Part], log: &dyn Fn(&str)) -> Outcome {
     }
     let stop = |why: String, is_final: bool| {
         log(&why);
-        Outcome { is_final, cost_usd, tokens, ..failed(why) }
+        Outcome { is_final, cost_usd, tokens, models: models.clone(), ..failed(why) }
     };
     match &message.stop_reason {
         Some(BetaStopReason::EndTurn | BetaStopReason::StopSequence) => {}
@@ -294,7 +295,7 @@ fn read(message: &BetaMessage, parts: &[Part], log: &dyn Fn(&str)) -> Outcome {
             results.insert(part.name.clone(), value);
         }
     }
-    Outcome { cost_usd, tokens, results, exit_code: None, ..Outcome::new(NodeStatus::Success, text) }
+    Outcome { cost_usd, tokens, models: models.clone(), results, exit_code: None, ..Outcome::new(NodeStatus::Success, text) }
 }
 
 pub fn llm() -> Llm {
@@ -421,6 +422,9 @@ mod tests {
         let (_, outcome, _) = answered(&[], &["Yes"], usage(50)).await;
         assert!((outcome.cost_usd.unwrap() - 0.0125).abs() < 1e-9, "{:?}", outcome.cost_usd);
         assert_eq!(outcome.tokens, Some(Tokens { input: 2000, output: 150 }));
+        let shares: Vec<_> = outcome.models.iter().map(|u| (u.model.as_str(), u.tokens.output)).collect();
+        assert_eq!(shares, [("claude-opus-5-6", 50), ("claude-opus-4-8", 100)]);
+        assert!((outcome.models.iter().filter_map(|u| u.cost_usd).sum::<f64>() - 0.0125).abs() < 1e-9);
     }
 
     #[tokio::test]

@@ -49,9 +49,12 @@
 | Reprise après échec | ✓ | **Fonctionnelle** | M7 corrigé au sprint 2 ; aussi après une fermeture |
 | Nouvel essai, délai par nœud | ✓ | **Fonctionnelle** | Attente annulable depuis le sprint 2 |
 | Cache des résultats | ✓ | Partielle | Partagé entre projets (D5) |
-| Coûts et budget | ✓ | **Fonctionnelle** | M8 corrigé au sprint 2 |
+| Coûts et budget | ✓ | **Fonctionnelle** | M8 corrigé au sprint 2 ; par projet, workflow et modèle (8.2) |
 | Tokens | `llm`, `ai-task` | Fonctionnelle : par étape, dans l'historique (7.2) | |
-| Historique | ✓ | Partielle | 50 entrées, sans purge ni export |
+| Historique | `core/src/db.rs` (`search_runs`), `components/pages/HistoryPage.tsx`, `RunPanel.tsx` | Fonctionnelle (sprints 6 et 8.2) | Recherche, filtres et pages sur tout l'historique ; rapport, nettoyage réglable |
+| Chronologie et fichiers modifiés | `lib/runDetails.ts`, `core/src/watch.rs` | Fonctionnelle (8.2) | Inclut ce que d'autres programmes ont changé pendant l'exécution ; inconnu pour une exécution interrompue ou un très grand projet |
+| Comparaison de deux exécutions | `components/modals/CompareRuns.tsx` | Fonctionnelle (8.2) | Même workflow seulement |
+| Alertes de budget mensuel | `lib/budgets.ts`, `stores/budgetStore.ts` | Fonctionnelle (8.2) | À 80 % et 100 % ; avertit sans arrêter |
 | Pause | — | **Fonctionnelle** | L'étape en cours se termine, les suivantes attendent (7.3) |
 | Plusieurs exécutions | — | **Fonctionnelle** | M10 corrigé au sprint 6 : file d'attente, limite réglable, plusieurs projets |
 | Tableau de suivi des agents | `components/pages/Monitor.tsx`, `AgentPanel.tsx`, `core/src/work.rs` | Fonctionnelle (sprint 8.1) | Activité, outils, tokens lus en direct ; coût connu à la fin seulement |

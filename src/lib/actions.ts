@@ -4,9 +4,11 @@ import { useRunStore } from "../stores/runStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useTriggerStore } from "../stores/triggerStore";
 import { useUIStore } from "../stores/uiStore";
-import { isFinished, type RunState, type TriggerView } from "../types/run";
+import { isFinished, type RunRow, type RunState, type TriggerView } from "../types/run";
 import { getPastRun, pauseRun, stopStep } from "./tauri";
 import { addToast, logError } from "./errorReporter";
+import { requestRun } from "./requestRun";
+import { canRunPart } from "./runPart";
 
 /*
  * What several places of the app can ask for: buttons, keyboard, command palette.
@@ -45,25 +47,28 @@ export async function chooseProject() {
  * Show a run in the studio, on its pipeline: steps, results and logs. One that is over is
  * read again from the disk.
  */
-export const showRun = ({ run_id, status, pipeline_name, pipeline_id, project_path }: ShownRun) =>
-  attempt("Show", async () => {
-    const open = useProjectStore.getState();
-    if (project_path && project_path !== open.currentProject?.path && !(await open.openProject(project_path))) return;
-    const project = useProjectStore.getState().currentProject;
-    if (!project) return;
-    await usePipelineStore.getState().loadPipelines(project.path);
-    const view = isFinished(status) && !useRunStore.getState().runs[run_id] ? await getPastRun(run_id) : null;
-    const id = view ? view.state.pipeline_id : pipeline_id;
-    const { pipelines } = usePipelineStore.getState();
-    const found = (id && pipelines.find((p) => p.id === id)) || pipelines.find((p) => p.name === pipeline_name);
-    if (!found) {
-      addToast(`"${pipeline_name}" is no longer in this project`, "warning");
-      return;
-    }
-    if (!(await usePipelineStore.getState().openPipeline(found.path))) return;
-    if (view) useRunStore.getState().show(view);
-    useUIStore.getState().openDock("liveLog");
-  });
+export const showRun = (run: ShownRun) => attempt("Show", () => openRun(run));
+
+/** Returns false if it could not be shown, which was told. */
+async function openRun({ run_id, status, pipeline_name, pipeline_id, project_path }: ShownRun): Promise<boolean> {
+  const open = useProjectStore.getState();
+  if (project_path && project_path !== open.currentProject?.path && !(await open.openProject(project_path))) return false;
+  const project = useProjectStore.getState().currentProject;
+  if (!project) return false;
+  await usePipelineStore.getState().loadPipelines(project.path);
+  const view = isFinished(status) && !useRunStore.getState().runs[run_id] ? await getPastRun(run_id) : null;
+  const id = view ? view.state.pipeline_id : pipeline_id;
+  const { pipelines } = usePipelineStore.getState();
+  const found = (id && pipelines.find((p) => p.id === id)) || pipelines.find((p) => p.name === pipeline_name);
+  if (!found) {
+    addToast(`"${pipeline_name}" is no longer in this project`, "warning");
+    return false;
+  }
+  if (!(await usePipelineStore.getState().openPipeline(found.path))) return false;
+  if (view) useRunStore.getState().show(view);
+  useUIStore.getState().openDock("liveLog");
+  return true;
+}
 
 type ShownRun = Pick<RunState, "run_id" | "status" | "pipeline_name" | "pipeline_id" | "project_path">;
 
@@ -85,6 +90,24 @@ export const allowTrigger = (on: boolean) =>
 
 export const stopTrigger = ({ project_path, pipeline_id }: TriggerView) =>
   attempt("Turn off", () => useTriggerStore.getState().allow(project_path, pipeline_id, false));
+
+/** Start again from a step of an earlier run, with the results of the steps before it. */
+export const runAgainFrom = (run: RunRow, step: string) =>
+  attempt("Run again", async () => {
+    const shown = await openRun({ run_id: run.id, status: run.status, pipeline_name: run.pipeline_name, project_path: run.project_path });
+    const pipeline = usePipelineStore.getState().currentPipeline;
+    if (!shown || !pipeline) return;
+    const node = pipeline.nodes.find((n) => n.id === step);
+    if (!node || !canRunPart(pipeline, node)) {
+      addToast("This step is no longer in the pipeline, or cannot start a run by itself", "warning");
+      return;
+    }
+    let inputs = {};
+    try {
+      inputs = JSON.parse(run.trigger_input ?? "{}") ?? {};
+    } catch { /* an older run: nothing to fill */ }
+    await requestRun({ extent: "from", step }, { run: run.id, started_at: run.started_at, inputs });
+  });
 
 const resuming = new Set<string>();
 

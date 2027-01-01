@@ -26,6 +26,7 @@ notify = "7"
 ignore = "0.4"
 globset = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy", "http2", "gzip"] }
+unicode-normalization = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

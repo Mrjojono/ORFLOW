@@ -24,6 +24,9 @@ pub struct AppSettings {
     /// Days during which results and logs are kept. None: for ever.
     #[serde(default)]
     pub keep_days: Option<u32>,
+    /// A warning is shown near this amount, for all projects together. None: no limit.
+    #[serde(default)]
+    pub month_budget_usd: Option<f64>,
 }
 
 impl Default for AppSettings {
@@ -34,6 +37,7 @@ impl Default for AppSettings {
             notifications_enabled: true,
             max_runs: default_limit(),
             keep_days: None,
+            month_budget_usd: None,
         }
     }
 }

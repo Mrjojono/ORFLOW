@@ -1,156 +1,158 @@
-import { useState, useMemo, memo } from "react";
+import { useEffect, useRef, useState, memo } from "react";
 import { useRunStore } from "../../stores/runStore";
-import { canResume, type RunRow } from "../../types/run";
+import { useUIStore } from "../../stores/uiStore";
+import { canResume, type RunFilter, type RunPage } from "../../types/run";
 import { formatCost, formatDuration, formatMoment } from "../../lib/format";
 import { resume, showRun } from "../../lib/actions";
-import { busyPipelines, unusual } from "../../lib/runs";
+import { startOf, type Period } from "../../lib/period";
+import { busyPipelines, folderName, statusName, unusual } from "../../lib/runs";
+import { searchRuns } from "../../lib/tauri";
 import { useProjectStore } from "../../stores/projectStore";
-import { addToast } from "../../lib/errorReporter";
 import { History } from "lucide-react";
+import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { ErrorBox } from "../ui/field";
 import { Input } from "../ui/input";
 import { Select } from "../ui/select";
-import { EmptyState, SheetBody } from "../ui/sheet";
+import { EmptyState } from "../ui/sheet";
 import { Status } from "../ui/status";
-import { Segmented } from "../ui/tabs";
 
-type StatusFilter = "all" | "success" | "failed" | "cancelled" | "interrupted";
-type DateFilter = "all" | "today" | "week" | "month";
-
-const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
-  { value: "all", label: "All" },
+const STATUSES = [
+  { value: "", label: "Any result" },
   { value: "success", label: "Success" },
   { value: "failed", label: "Failed" },
+  { value: "budget_exceeded", label: "Over budget" },
   { value: "cancelled", label: "Cancelled" },
   { value: "interrupted", label: "Interrupted" },
 ];
 
-const DATE_FILTERS: { value: DateFilter; label: string }[] = [
-  { value: "all", label: "All time" },
-  { value: "today", label: "Today" },
-  { value: "week", label: "This week" },
-  { value: "month", label: "This month" },
+const CAUSES = [
+  { value: "", label: "Any cause" },
+  { value: "user", label: "Started by you" },
+  { value: "schedule", label: "Scheduled" },
+  { value: "files", label: "Files changed" },
 ];
 
-interface Props {
-  /** As recorded, the latest first. */
-  rows: RunRow[];
-  /** Runs that no longer have what is needed to go on. */
-  over?: boolean;
-}
+const PAGE = 50;
+/** The most that is read again when something changes. */
+const MOST = 200;
 
-export default memo(function RunHistory({ rows, over = false }: Props) {
+/** Every run that matches, page by page: the whole history can be long. */
+export default memo(function RunHistory({ whose, period }: { whose: RunFilter["whose"]; period: Period }) {
   const project = useProjectStore((s) => s.currentProject?.path);
   const busy = useRunStore((s) => busyPipelines(s.runs, project)).split("\n");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [pipelineFilter, setPipelineFilter] = useState("");
-  const [dateFilter, setDateFilter] = useState<DateFilter>("all");
+  // Read again each time a run starts or ends
+  const latest = useRunStore((s) => s.persistedHistory);
+  const examined = useUIStore((s) => s.examined);
+  const examine = useUIStore((s) => s.examine);
+  const [typed, setTyped] = useState("");
+  const [text, setText] = useState("");
+  const [status, setStatus] = useState("");
+  const [by, setBy] = useState<NonNullable<RunFilter["by"]> | "">("");
+  const [page, setPage] = useState<RunPage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const count = useRef(PAGE);
+  const asked = useRef(0);
 
-  // Apply filters — precompute date thresholds once instead of per-row
-  const filteredRuns = useMemo(() => {
-    const nowMs = Date.now();
-    const todayStr = dateFilter === "today" ? new Date(nowMs).toDateString() : "";
-    const weekAgoMs = nowMs - 7 * 24 * 60 * 60 * 1000;
-    const monthAgoMs = nowMs - 30 * 24 * 60 * 60 * 1000;
-    const lowerFilter = pipelineFilter.toLowerCase();
+  useEffect(() => {
+    const timer = setTimeout(() => setText(typed), 200);
+    return () => clearTimeout(timer);
+  }, [typed]);
 
-    return rows.filter(({ status, pipeline_name: pName, started_at: startedAt }) => {
+  const filterKey = JSON.stringify({
+    whose, text, statuses: status ? [status] : [], by: by || null, since: startOf(period),
+  } satisfies RunFilter);
+  const shownFilter = useRef(filterKey);
 
-      if (statusFilter !== "all" && status !== statusFilter) return false;
-      if (lowerFilter && !pName.toLowerCase().includes(lowerFilter)) return false;
-      if (dateFilter !== "all" && startedAt) {
-        const dMs = new Date(startedAt).getTime();
-        if (dateFilter === "today") {
-          if (new Date(dMs).toDateString() !== todayStr) return false;
-        } else if (dateFilter === "week") {
-          if (dMs < weekAgoMs) return false;
-        } else if (dateFilter === "month") {
-          if (dMs < monthAgoMs) return false;
-        }
-      }
-      return true;
-    });
-  }, [rows, statusFilter, pipelineFilter, dateFilter]);
+  useEffect(() => {
+    if (shownFilter.current !== filterKey) count.current = PAGE;
+    shownFilter.current = filterKey;
+    const request = ++asked.current;
+    searchRuns(JSON.parse(filterKey), Math.min(MOST, count.current)).then(
+      (found) => {
+        if (request !== asked.current) return; // a newer answer is coming
+        setPage(found);
+        setError(null);
+      },
+      (e) => request === asked.current && setError(String(e)),
+    );
+  }, [filterKey, latest]);
 
-  const handleExportRun = async (runId: string) => {
+  const more = async () => {
+    const last = page?.runs[page.runs.length - 1];
+    if (!last || loading) return;
+    setLoading(true);
+    const request = ++asked.current;
     try {
-      const { getPastRun, getRunDetails } = await import("../../lib/tauri");
-      const [{ state, logs }, [, , approvals]] = await Promise.all([getPastRun(runId), getRunDetails(runId)]);
-      const { generateRunReport } = await import("../../lib/exportReport");
-      const report = generateRunReport(state, logs, null, approvals);
-      await navigator.clipboard.writeText(report);
-      addToast("Run report copied to clipboard", "info");
-    } catch {
-      addToast("Failed to export run report", "warning");
+      const next = await searchRuns({ ...JSON.parse(filterKey), after: [last.started_at, last.id] }, PAGE);
+      if (request !== asked.current) return;
+      count.current = page.runs.length + next.runs.length;
+      setPage({ runs: [...page.runs, ...next.runs], total: next.total });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
     }
   };
 
-  if (rows.length === 0) {
-    return <EmptyState icon={<History />} title="No run history yet. Run a pipeline to see results here." />;
-  }
-
+  const isFiltered = !!(text || status || by || period !== "all");
+  const runs = page?.runs ?? [];
   return (
-    <div className="flex h-full flex-col">
-      {/* Filter bar */}
-      <div className="flex shrink-0 flex-col gap-2 border-b border-border p-3">
-        <Segmented<StatusFilter>
-          aria-label="Status"
-          value={statusFilter}
-          onValueChange={setStatusFilter}
-          items={STATUS_FILTERS}
-          className="[&_button]:px-1"
-        />
-        <div className="flex gap-2">
-          <Input
-            aria-label="Filter by pipeline"
-            value={pipelineFilter}
-            onChange={(e) => setPipelineFilter(e.target.value)}
-            placeholder="Filter by pipeline..."
-            className="h-7 text-xs"
-          />
-          <Select
-            size="sm"
-            aria-label="Period"
-            value={dateFilter}
-            onValueChange={(v) => setDateFilter(v as DateFilter)}
-            options={DATE_FILTERS}
-            className="w-32 shrink-0"
-          />
-        </div>
+    <>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <Input aria-label="Search runs" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Pipeline, or id of a run..." className="min-w-48 flex-1" />
+        <Select aria-label="Result" value={status} onValueChange={setStatus} options={STATUSES} className="w-36" />
+        <Select aria-label="Cause" value={by} onValueChange={(v) => setBy(v as typeof by)} options={CAUSES} className="w-40" />
       </div>
-
-      <SheetBody className="divide-y divide-border-subtle">
-        {filteredRuns.map((row) => { const { id, status } = row; return (
-          <div key={id} data-run={id} className="px-4 py-3">
-            <div className="flex items-center justify-between gap-3">
-              <span className="min-w-0 truncate text-sm font-medium text-foreground">{row.pipeline_name}</span>
-              <span className="flex shrink-0 items-center gap-2">
-                {unusual(row.how).map((label) => <Badge key={label}>{label}</Badge>)}
-                {row.resumed_from && <Badge>resumed</Badge>}
-                <Status status={status} />
-              </span>
+      {error && <ErrorBox className="mb-3">{error}</ErrorBox>}
+      <div className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border bg-surface">
+        {runs.map((row) => {
+          const { id } = row;
+          const isHere = row.project_path === project;
+          const isBusy = isHere && busy.includes(row.pipeline_name);
+          return (
+            <div key={id} data-run={id} className={cn("px-4 py-3", examined === id && "bg-hover")}>
+              <div className="flex items-center justify-between gap-3">
+                <button type="button" onClick={() => examine(id)} className="min-w-0 truncate text-left text-sm font-medium text-foreground hover:underline">
+                  {row.pipeline_name}
+                </button>
+                <span className="flex shrink-0 items-center gap-2">
+                  {row.project_path && !isHere && <Badge title={row.project_path}>{folderName(row.project_path)}</Badge>}
+                  {unusual(row.how).map((label) => <Badge key={label}>{label}</Badge>)}
+                  {row.resumed_from && <Badge>resumed</Badge>}
+                  <Status status={row.status} label={statusName(row.status)} />
+                </span>
+              </div>
+              <div className="mt-1 flex min-h-6 items-center gap-2.5 text-2xs whitespace-nowrap text-subtle tabular-nums">
+                <span>{formatMoment(row.started_at)}</span>
+                {row.finished_at && <span>{formatDuration(row.started_at, row.finished_at)}</span>}
+                {row.steps > 0 && <span>{row.steps} {row.steps === 1 ? "step" : "steps"}</span>}
+                {row.failed_steps > 0 && <span className="text-danger">{row.failed_steps} failed</span>}
+                {row.cost_usd > 0 && <span className="font-medium text-secondary">{formatCost(row.cost_usd)}</span>}
+                {row.failed_step && <span className="min-w-0 truncate">stopped at “{row.failed_step}”</span>}
+                <span className="ml-auto flex shrink-0 gap-1">
+                  <Button variant="ghost" size="xs" onClick={() => examine(id)}>Details</Button>
+                  {row.project_path && !isBusy && (
+                    <Button variant="ghost" size="xs" onClick={() => void showRun({ run_id: id, status: row.status, pipeline_name: row.pipeline_name, project_path: row.project_path })}>Show</Button>
+                  )}
+                  {isHere && !isBusy && canResume(row.status) && <Button size="xs" onClick={() => void resume(id)}>Resume</Button>}
+                </span>
+              </div>
             </div>
-            <div className="mt-1 flex min-h-6 items-center gap-2.5 text-2xs whitespace-nowrap text-subtle tabular-nums">
-              <span>{formatMoment(row.started_at)}</span>
-              {row.finished_at && <span>{formatDuration(row.started_at, row.finished_at)}</span>}
-              {row.steps > 0 && <span>{row.steps} {row.steps === 1 ? "step" : "steps"}</span>}
-              {row.failed_steps > 0 && <span className="text-danger">{row.failed_steps} failed</span>}
-              {row.cost_usd > 0 && <span className="font-medium text-secondary">{formatCost(row.cost_usd)}</span>}
-              {row.failed_step && <span className="min-w-0 truncate">stopped at “{row.failed_step}”</span>}
-              <span className="min-w-0 truncate font-mono" title={id}>{id}</span>
-              <span className="ml-auto flex shrink-0 gap-1">
-                {!over && !busy.includes(row.pipeline_name) && (
-                  <Button variant="ghost" size="xs" onClick={() => void showRun({ run_id: id, status, pipeline_name: row.pipeline_name })}>Show</Button>
-                )}
-                {canResume(status) && !over && !busy.includes(row.pipeline_name) && <Button size="xs" onClick={() => void resume(id)}>Resume</Button>}
-                <Button variant="ghost" size="xs" onClick={() => handleExportRun(id)}>Export</Button>
-              </span>
-            </div>
-          </div>
-        ); })}
-        {filteredRuns.length === 0 && <p className="px-4 py-6 text-center text-xs text-subtle">No run matches these filters.</p>}
-      </SheetBody>
-    </div>
+          );
+        })}
+        {page && runs.length === 0 && (isFiltered
+          ? <p className="px-4 py-6 text-center text-xs text-subtle">No run matches these filters.</p>
+          : <EmptyState icon={<History />} title="No run yet. Run a pipeline to see results here." />)}
+      </div>
+      {page && runs.length > 0 && (
+        <div className="flex items-center justify-between py-3 text-xs text-subtle tabular-nums">
+          <span>{runs.length} of {page.total} {page.total === 1 ? "run" : "runs"}</span>
+          {runs.length < page.total && <Button size="sm" disabled={loading} onClick={() => void more()}>Show more</Button>}
+        </div>
+      )}
+    </>
   );
 });

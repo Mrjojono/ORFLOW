@@ -23,6 +23,8 @@ pub struct Outcome {
     pub exit_code: Option<i32>,
     pub cost_usd: Option<f64>,
     pub tokens: Option<Tokens>,
+    /// The same for each model, when it is told.
+    pub models: Vec<Used>,
     /// What it gives besides its output, as `{output.step.name}`.
     pub results: BTreeMap<String, String>,
     pub output: String,
@@ -37,6 +39,15 @@ pub struct Outcome {
 pub struct Tokens {
     pub input: i64,
     pub output: i64,
+}
+
+/// What one model did, and cost if it is known.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Used {
+    /// Empty: it was not recorded.
+    pub model: String,
+    pub cost_usd: Option<f64>,
+    pub tokens: Tokens,
 }
 
 /// What a command tells while it runs.
@@ -65,6 +76,7 @@ impl Outcome {
             exit_code,
             cost_usd: None,
             tokens: None,
+            models: Vec::new(),
             results: BTreeMap::new(),
             output: output.into(),
             session_id: None,
@@ -234,6 +246,7 @@ struct Capture {
     answer: Option<String>,
     cost_usd: Option<f64>,
     tokens: Option<Tokens>,
+    models: Vec<Used>,
     session_id: Option<String>,
     reported_error: bool,
     cut: bool,
@@ -324,7 +337,8 @@ impl Capture {
             Some("result") => {
                 self.answer = event["result"].as_str().map(str::to_string);
                 self.cost_usd = event["total_cost_usd"].as_f64();
-                self.tokens = tokens_by_model(&event["modelUsage"]).or_else(|| {
+                self.models = used_by_model(&event["modelUsage"]);
+                self.tokens = total(&self.models).or_else(|| {
                     let usage = &event["usage"];
                     usage["output_tokens"].as_i64().map(|output| Tokens { input: tokens_read(usage), output })
                 });
@@ -348,13 +362,18 @@ fn tokens_read(usage: &serde_json::Value) -> i64 {
 }
 
 /// The same for a whole conversation: `usage` leaves out the agents that Claude started.
-fn tokens_by_model(models: &serde_json::Value) -> Option<Tokens> {
-    let mut total = Tokens::default();
-    for usage in models.as_object()?.values() {
+fn used_by_model(models: &serde_json::Value) -> Vec<Used> {
+    let used = models.as_object().into_iter().flatten().map(|(model, usage)| {
         let count = |name: &str| usage[name].as_i64().unwrap_or(0);
         let input = count("inputTokens") + count("cacheReadInputTokens") + count("cacheCreationInputTokens");
-        total += Tokens { input, output: count("outputTokens") };
-    }
+        Used { model: model.clone(), cost_usd: usage["costUSD"].as_f64(), tokens: Tokens { input, output: count("outputTokens") } }
+    });
+    used.collect()
+}
+
+fn total(models: &[Used]) -> Option<Tokens> {
+    let mut total = Tokens::default();
+    models.iter().for_each(|used| total += used.tokens);
     (total != Tokens::default()).then_some(total)
 }
 
@@ -497,6 +516,7 @@ pub async fn run(
         exit_code: code,
         cost_usd: if claude { done.cost_usd.or_else(|| parse_cost_from_stderr(&done.stderr)) } else { None },
         tokens: done.tokens,
+        models: done.models,
         session_id: done.session_id,
         ..Outcome::new(NodeStatus::Success, done.answer.unwrap_or(done.stdout))
     }

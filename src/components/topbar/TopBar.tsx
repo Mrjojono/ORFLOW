@@ -58,6 +58,7 @@ export default function TopBar() {
   const inStudio = useUIStore((s) => s.page === "studio");
   const runDialog = useUIStore((s) => s.runDialog);
   const runPart = useUIStore((s) => s.runPart);
+  const runAfter = useUIStore((s) => s.runAfter);
   const askToRun = useUIStore((s) => s.askToRun);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
@@ -213,6 +214,7 @@ export default function TopBar() {
         pipeline={currentPipeline}
         variables={currentPipeline?.variables || {}}
         part={runPart}
+        after={runAfter}
         onRun={doRun}
         onCancel={() => askToRun(null)}
       />
@@ -246,7 +248,7 @@ export default function TopBar() {
         onComplete={() => {
           askToRun(null);
           // After wizard completes, proceed to input prompt
-          void requestRun(runPart);
+          void requestRun(runPart, runAfter);
         }}
         onCancel={() => askToRun(null)}
       />

@@ -4,6 +4,7 @@ import { usePipelineStore } from "./stores/pipelineStore";
 import { useAgentStore } from "./stores/agentStore";
 import { receive, restoreRuns, useRunStore, type RunEvent } from "./stores/runStore";
 import { useSettingsStore } from "./stores/settingsStore";
+import { spent, useBudgetStore } from "./stores/budgetStore";
 import { useTriggerStore } from "./stores/triggerStore";
 import { useUIStore } from "./stores/uiStore";
 import { startWatching, stopWatching } from "./lib/tauri";
@@ -111,7 +112,9 @@ export default function App() {
           useUIStore.getState().addToast(`${name} ${ended}`, level, () => void showRun(state));
         }
       }),
-      on("run-update-delta"),
+      on<Extract<RunEvent, { name: "run-update-delta" }>>("run-update-delta", ({ node_result }) => {
+        if (node_result?.cost_usd && node_result.finished_at) spent();
+      }),
       on("node-log"),
       on("node-log-batch"),
       on("agent-update"),
@@ -121,6 +124,7 @@ export default function App() {
     ];
     listeners.push(listen<TriggerView[]>("triggers-changed", ({ payload }) => useTriggerStore.getState().receive(payload)));
     void restoreRuns(Promise.all(listeners));
+    void useBudgetStore.getState().load();
     void useTriggerStore.getState().load(Promise.all(listeners));
     return () => {
       listeners.forEach((p) => p.then((stop) => stop()));

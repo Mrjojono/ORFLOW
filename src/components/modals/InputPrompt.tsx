@@ -1,4 +1,4 @@
-import { formatCost } from "../../lib/format";
+import { formatCost, formatMoment } from "../../lib/format";
 import { useState, useEffect } from "react";
 import type { PipelineVariables, Pipeline } from "../../types/pipeline";
 import { nodeType } from "../../lib/nodeTypes";
@@ -6,6 +6,10 @@ import { estimateRun, type RunEstimate } from "../../lib/tauri";
 import { describePart } from "../../lib/runPart";
 import { lastRunOf } from "../../lib/runs";
 import { useProjectStore } from "../../stores/projectStore";
+import { useBudgetStore } from "../../stores/budgetStore";
+import type { Earlier } from "../../stores/uiStore";
+import { describeBudget, levelOf } from "../../lib/budgets";
+import { StatusIcon } from "../ui/status";
 import type { How, Part } from "../../types/run";
 import { Play } from "lucide-react";
 import { Button } from "../ui/button";
@@ -20,6 +24,8 @@ interface InputPromptProps {
   variables: PipelineVariables;
   /** What to run, if it is not the whole pipeline. */
   part: Part | null;
+  /** The run whose results are used. None: the last one. */
+  after: Earlier | null;
   onRun: (inputs: Record<string, string>, how: How) => void;
   onCancel: () => void;
 }
@@ -29,6 +35,7 @@ export default function InputPrompt({
   pipeline,
   variables,
   part,
+  after,
   onRun,
   onCancel,
 }: InputPromptProps) {
@@ -76,6 +83,10 @@ export default function InputPrompt({
   const [estimate, setEstimate] = useState<RunEstimate | null>(null);
   const [costLoading, setCostLoading] = useState(true);
 
+  const project = useProjectStore((s) => s.currentProject?.path);
+  const budgets = useBudgetStore((s) => s.budgets);
+  const low = budgets.filter((b) => levelOf(b) !== "fine" && (!b.project_path || b.project_path === project));
+
   const [samples, setSamples] = useState(false);
   // To try a part, what was kept for that is what one wants
   useEffect(() => setSamples(!!part), [open, part]);
@@ -100,9 +111,10 @@ export default function InputPrompt({
     rootInputKeys.forEach((k) => {
       init[k] = "";
     });
+    for (const [k, value] of Object.entries(after?.inputs ?? {})) if (k in init) init[k] = value;
     setValues(init);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variables, pipeline]);
+  }, [variables, pipeline, after]);
 
   if (!open) return null;
 
@@ -132,7 +144,7 @@ export default function InputPrompt({
     e.preventDefault();
     onRun(values, {
       part: part ?? undefined,
-      after: (part && pipeline && lastRunOf(pipeline)) || undefined,
+      after: (part && pipeline && (after?.run ?? lastRunOf(pipeline))) || undefined,
       samples: (samples && sampleCount > 0) || undefined,
     });
   };
@@ -194,7 +206,7 @@ export default function InputPrompt({
           )}
 
           {part && part.extent !== "until" && (
-            <p className="text-xs text-subtle">The steps before are not run again: their last results are used.</p>
+            <p className="text-xs text-subtle">The steps before are not run again: {after ? `their results of ${formatMoment(after.started_at)} are used` : "their last results are used"}.</p>
           )}
           {sampleCount > 0 && (
             <CheckField
@@ -236,6 +248,12 @@ export default function InputPrompt({
                   {estimate?.max_cost_usd != null && (
                     <p className="text-muted">Budget cap: {formatCost(estimate.max_cost_usd)}</p>
                   )}
+                  {low.map((budget) => (
+                    <p key={budget.project_path} className="flex items-center gap-1.5 text-secondary">
+                      <StatusIcon status="budget_exceeded" />
+                      {describeBudget(budget)}
+                    </p>
+                  ))}
                 </div>
               )}
             </section>

@@ -6,6 +6,8 @@ export interface AppSettings {
   max_runs: number;
   /** Days during which results and logs are kept. `null`: for ever. */
   keep_days: number | null;
+  /** For all projects together. `null`: no limit. */
+  month_budget_usd: number | null;
 }
 
 export type ExperienceMode = "simple" | "advanced";

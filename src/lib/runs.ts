@@ -37,6 +37,9 @@ export function unusual(how: How = {}): string[] {
   return labels.filter((l) => typeof l === "string");
 }
 
+/** Name of a state of a run, as the user reads it. */
+export const statusName = (status: string) => (status === "budget_exceeded" ? "over budget" : status);
+
 /** The run whose results a part of this pipeline can use: the one on screen, or the last one. */
 export function lastRunOf(pipeline: { id?: string | null; name: string }): string | undefined {
   const { runs, shown, persistedHistory } = useRunStore.getState();

@@ -79,6 +79,24 @@ const MIGRATIONS: &[Migration] = &[
             PRIMARY KEY (project_id, pipeline_id)
         );",
     ),
+    // 6: what each model cost, the files that changed during a run, a budget for each project.
+    Migration::Sql(
+        "CREATE TABLE model_costs (
+            id INTEGER PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+            model TEXT NOT NULL,
+            cost_usd REAL,
+            input_tokens INTEGER NOT NULL,
+            output_tokens INTEGER NOT NULL
+        );
+        CREATE INDEX idx_model_costs_run ON model_costs(run_id, model, cost_usd, input_tokens, output_tokens);
+        -- Until now only the model asked for was recorded, not the one that answered. Never guessed.
+        INSERT INTO model_costs (run_id, model, cost_usd, input_tokens, output_tokens)
+            SELECT run_id, '', cost_usd, COALESCE(input_tokens, 0), COALESCE(output_tokens, 0) FROM run_steps
+            WHERE cost_usd IS NOT NULL OR input_tokens IS NOT NULL;
+        ALTER TABLE runs ADD COLUMN files_json TEXT;
+        ALTER TABLE projects ADD COLUMN month_budget_usd REAL;",
+    ),
 ];
 
 /// The shape this version knows.
@@ -272,6 +290,9 @@ mod tests {
         assert_eq!((unsorted.len(), unsorted[0].pipeline_name.as_str()), (1, "Déploiement"));
         assert!(db::list_runs(&pool, Some("/a"), 50).await.unwrap().is_empty());
         assert_eq!(db::get_run_steps(&pool, "old").await.unwrap()[0].log_output.as_deref(), Some("résultat"));
+        // Its cost is kept, under a model that is not known
+        let models = db::get_usage_stats(&pool, None, None).await.unwrap().models;
+        assert_eq!((models.len(), models[0].model.as_str(), models[0].cost_usd), (1, "", 0.5));
 
         let copy = dir.connect("agentflow.v0.db").await;
         assert_eq!(count(&copy, "SELECT COUNT(*) FROM run_steps").await, 1);

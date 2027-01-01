@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef } from "react";
 import { usePanelSize } from "../../hooks/usePanelSize";
 import { pause, resume, showRun, stopOne } from "../../lib/actions";
 import { agentStep, doing } from "../../lib/agents";
@@ -12,20 +12,10 @@ import { useUIStore } from "../../stores/uiStore";
 import { canResume } from "../../types/run";
 import ToolList from "../panels/ToolList";
 import { Button, CloseButton } from "../ui/button";
+import { Fact, outputBox } from "../ui/facts";
 import { Resizer } from "../ui/resizer";
 import { EmptyState, SheetBody, SheetFooter, SheetSection } from "../ui/sheet";
 import { AgentIcon, AgentTime, agentTokens } from "./AgentLine";
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-2xs text-subtle">{label}</dt>
-      <dd className="truncate text-sm text-foreground tabular-nums">{children || "—"}</dd>
-    </div>
-  );
-}
-
-const box = "overflow-y-auto rounded-md border border-border bg-background px-2.5 py-2 text-2xs leading-relaxed break-words whitespace-pre-wrap";
 
 /** The log, which follows its end unless the user looks at something above. */
 function Log({ lines }: { lines: string[] }) {
@@ -38,7 +28,7 @@ function Log({ lines }: { lines: string[] }) {
     <pre
       ref={ref}
       onScroll={({ currentTarget: e }) => { isAtEnd.current = e.scrollHeight - e.scrollTop - e.clientHeight < 40; }}
-      className={`${box} max-h-96 font-mono text-muted`}
+      className={`${outputBox} max-h-96 font-mono text-muted`}
     >
       {lines.slice(-500).join("\n")}
     </pre>
@@ -87,7 +77,7 @@ function Details({ runId, stepId }: { runId: string; stepId: string }) {
           {role && <p className="text-xs text-muted">{role}</p>}
         </SheetSection>
         <SheetSection title="Task">
-          <pre className={`${box} max-h-40 font-sans text-xs text-secondary`}>{work.task || "No instructions"}</pre>
+          <pre className={`${outputBox} max-h-40 font-sans text-xs text-secondary`}>{work.task || "No instructions"}</pre>
         </SheetSection>
         {work.tools.length > 0 && (
           <SheetSection title="Tools">
@@ -96,7 +86,7 @@ function Details({ runId, stepId }: { runId: string; stepId: string }) {
         )}
         {!live && result?.output && (
           <SheetSection title="Result">
-            <pre className={`${box} max-h-64 font-mono text-secondary`}>{result.output}</pre>
+            <pre className={`${outputBox} max-h-64 font-mono text-secondary`}>{result.output}</pre>
           </SheetSection>
         )}
         <SheetSection title="Log">

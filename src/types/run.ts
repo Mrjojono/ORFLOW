@@ -1,3 +1,5 @@
+import type { Pipeline } from "./pipeline";
+
 export type NodeStatus =
   | "Pending"
   | "Running"
@@ -177,6 +179,8 @@ export interface RunRow {
   steps: number;
   failed_steps: number;
   cost_usd: number;
+  /** `null`: made before projects were recorded. */
+  project_path: string | null;
 }
 
 export interface RunStepRow {
@@ -194,6 +198,70 @@ export interface RunStepRow {
   model: string | null;
   approval_state: string | null;
   instructions_hash: string | null;
+  /** Unique place in the run, turns of loops and called pipelines included: `loop[0]/step`. */
+  step_key: string | null;
+  tokens: { input: number; output: number } | null;
+  results: Record<string, string>;
+}
+
+/** Which runs of the history to show. Mirrors `RunFilter` in `core/src/db.rs`. */
+export interface RunFilter {
+  whose: "all" | "unsorted" | { project: string };
+  text?: string;
+  /** Empty: all of them. */
+  statuses?: string[];
+  by?: "user" | "schedule" | "files" | null;
+  since?: string | null;
+  /** The last one already shown: when it started, and its id. */
+  after?: [string, string] | null;
+}
+
+export interface RunPage {
+  runs: RunRow[];
+  /** All those that match, shown or not. */
+  total: number;
+}
+
+/** What changed in the folder of the project during a run, by it or not. */
+export interface FileChanges {
+  created: string[];
+  changed: string[];
+  deleted: string[];
+  /** How many others are not in these lists. */
+  more: number;
+}
+
+export interface RunDetails {
+  run: RunRow;
+  steps: RunStepRow[];
+  approvals: ApprovalRow[];
+  /** `null`: not known. */
+  files: FileChanges | null;
+  /** As it was when it ran. `null`: an older version did not keep it. */
+  pipeline: Pipeline | null;
+}
+
+/** What can be spent in a month, and what was. */
+export interface Budget {
+  /** `null`: all projects together. */
+  project_path: string | null;
+  limit_usd: number;
+  spent_usd: number;
+}
+
+export interface ModelCost {
+  /** Empty: it was not recorded. */
+  model: string;
+  cost_usd: number;
+  /** How many times its cost is not known. */
+  unknown: number;
+  tokens: { input: number; output: number };
+}
+
+export interface ProjectCost {
+  project_path: string | null;
+  cost_usd: number;
+  runs: number;
 }
 
 /** A question asked during a run, and what was answered. */
@@ -226,6 +294,9 @@ export interface UsageStats {
   runs: RunCost[];
   top_nodes: NodeCostEntry[];
   top_pipelines: PipelineCostEntry[];
+  models: ModelCost[];
+  /** Empty when a single one was asked for. */
+  projects: ProjectCost[];
 }
 
 export interface NodeCostEntry {
@@ -240,6 +311,7 @@ export interface NodeCostEntry {
 
 export interface PipelineCostEntry {
   pipeline_name: string;
+  project_path: string | null;
   total_cost_usd: number;
   run_count: number;
   avg_cost_per_run: number;

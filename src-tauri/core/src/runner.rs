@@ -7,9 +7,10 @@ use crate::engine::{
 use crate::graph::{self, Link, Plan};
 use crate::how::{Extent, How, Part};
 use crate::journal::Journal;
+use crate::models::{add, share};
 use crate::nodes::{self, Manifest, NodeKind, Role};
 use crate::pipelines::{Pipeline, PipelineNode, Sample};
-use crate::process::{cancelled, Outcome, Tokens};
+use crate::process::{cancelled, Outcome, Tokens, Used};
 use crate::secrets::Secrets;
 use crate::step::Step;
 use crate::text;
@@ -568,7 +569,7 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
         let outputs = if status == NodeStatus::Success || kind.manifest().asks { outputs_of(&node, &output, &results) } else { HashMap::new() };
         let result = NodeResult::new(&node, status, &output);
         run.enter(&scope, &node, &context);
-        run.finish(&scope, &node, &context, &result, Details { results, hash, model: None }).await;
+        run.finish(&scope, &node, &context, &result, Details { results, hash, ..Default::default() }).await;
         return Done { fresh: false, outputs, ..Done::step(&node.id, result) };
     }
     let known = if let Some(prior) = run.prior.get(&key).filter(|p| context.reuse && p.hash == hash) {
@@ -587,7 +588,7 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
         // Paid when it was first run: it costs nothing here.
         let result = NodeResult::new(&node, NodeStatus::Success, &output);
         run.enter(&scope, &node, &context);
-        run.finish(&scope, &node, &context, &result, Details { results: results.clone(), hash: &hash, model: None }).await;
+        run.finish(&scope, &node, &context, &result, Details { results: results.clone(), hash: &hash, ..Default::default() }).await;
         return Done { fresh, outputs: outputs_of(&node, &output, &results), ..Done::step(&node.id, result) };
     }
 
@@ -606,6 +607,7 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
     step.cancel = orders.order.stop.subscribe();
     let mut cost: Option<f64> = None;
     let mut tokens: Option<Tokens> = None;
+    let mut models = Vec::new();
     let mut attempt = 1;
     let outcome = loop {
         if orders.starts_over() {
@@ -635,6 +637,9 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
         }
         if let Some(used) = outcome.tokens {
             *tokens.get_or_insert_default() += used;
+        }
+        for used in share(outcome.cost_usd, outcome.tokens, outcome.models.clone(), model.as_deref().unwrap_or("")) {
+            add(&mut models, used);
         }
         if outcome.status != NodeStatus::Success && orders.must_start_over() {
             continue;
@@ -668,7 +673,7 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
         ..NodeResult::new(&node, outcome.status, &output)
     };
     let model = ai.then(|| model.as_deref().unwrap_or("claude"));
-    run.finish(&scope, &node, &context, &result, Details { results: results.clone(), hash: &hash, model }).await;
+    run.finish(&scope, &node, &context, &result, Details { results: results.clone(), hash: &hash, model, models: &models }).await;
 
     let succeeded = result.status == NodeStatus::Success;
     let next_session = match outcome.session_id.filter(|_| talks && succeeded) {
@@ -748,6 +753,7 @@ struct Details<'a> {
     results: BTreeMap<String, String>,
     hash: &'a str,
     model: Option<&'a str>,
+    models: &'a [Used],
 }
 
 /// What a step gives to the others: its output, and `step.name` for each result that has a name.
@@ -890,7 +896,7 @@ impl Run {
         node: &PipelineNode,
         context: &Context,
         result: &NodeResult,
-        Details { results, hash, model }: Details<'_>,
+        Details { results, hash, model, models }: Details<'_>,
     ) {
         let kind = nodes::find(&node.node_type).map(|k| k.manifest());
         let is_group = kind.is_some_and(|k| k.role == Role::Group);
@@ -910,6 +916,7 @@ impl Run {
             tokens: result.tokens,
             results: Some(&results),
             model,
+            models,
             approval_state: kind.is_some_and(|k| k.asks).then_some(match result.status {
                 NodeStatus::Success => "approved",
                 NodeStatus::Failed => "rejected",

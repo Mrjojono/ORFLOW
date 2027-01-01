@@ -9,6 +9,7 @@ import { Field, Hint } from "../ui/field";
 import { Select } from "../ui/select";
 import { EmptyState, SheetSection } from "../ui/sheet";
 import { Segmented } from "../ui/tabs";
+import BudgetSettings from "./BudgetSettings";
 import ProjectRules from "./ProjectRules";
 import type { AppSettings, ExperienceMode } from "../../types/settings";
 
@@ -125,6 +126,8 @@ export default memo(function Settings() {
         </SheetSection>
 
         <Runs />
+
+        <BudgetSettings />
 
         <ProjectRules />
     </>

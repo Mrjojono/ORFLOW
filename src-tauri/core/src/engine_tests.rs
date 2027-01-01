@@ -635,11 +635,11 @@ async fn usage_statistics_can_be_read_after_a_run() {
     let p = pipe(vec![node("a", "ai-task", "hello"), node("b", "shell", "echo hi")], vec![edge("a", "b", None)]);
     assert_eq!(go(&e, "r1", &p, &cli, None).await, "success");
     for project in [None, e.dir.to_str()] {
-        let stats = crate::db::get_usage_stats(&e.pool, project).await.unwrap();
+        let stats = crate::db::get_usage_stats(&e.pool, project, None).await.unwrap();
         assert_eq!((stats.total_runs, stats.total_ai_steps, stats.total_cost_usd), (1, 1, 0.25));
         assert_eq!((stats.runs.len(), stats.top_nodes.len(), stats.top_pipelines.len()), (1, 1, 1));
     }
-    let other = crate::db::get_usage_stats(&e.pool, Some("/other")).await.unwrap();
+    let other = crate::db::get_usage_stats(&e.pool, Some("/other"), None).await.unwrap();
     assert_eq!((other.total_runs, other.total_cost_usd), (0, 0.0));
     assert!(other.runs.is_empty() && other.top_nodes.is_empty() && other.top_pipelines.is_empty());
 }
@@ -2206,4 +2206,122 @@ async fn a_question_or_a_pause_does_not_prevent_from_stopping_a_step() {
     engine.stop_step(&id, "ask", false).await.unwrap();
     engine.stop_step(&id, "slow", false).await.unwrap();
     assert_eq!(end_of(&engine, &id).await.state.status, "cancelled");
+}
+
+// --- The whole history ---
+
+/// A run of the history, started at this time.
+async fn past_run(e: &Env, id: &str, name: &str, project_path: &str, at: &str, status: &str, by: Option<Cause>) {
+    let how = How { by, ..Default::default() };
+    crate::db::insert_run(&e.pool, &crate::db::NewRun { id, pipeline_name: name, project_path, how, ..Default::default() }).await.unwrap();
+    sqlx::query("UPDATE runs SET started_at = ?, status = ? WHERE id = ?").bind(at).bind(status).bind(id).execute(&e.pool).await.unwrap();
+}
+
+#[tokio::test]
+async fn any_run_can_be_found_page_by_page() {
+    use crate::db::{search_runs, RunFilter, Whose};
+    let e = env("search").await;
+    for i in 0..120 {
+        // Several at the same time: none must be lost between two pages
+        let at = format!("2026-05-{:02}T10:00:00+00:00", 1 + i / 10);
+        past_run(&e, &format!("run-{i:03}"), "Tests", "/a", &at, if i % 2 == 0 { "success" } else { "failed" }, None).await;
+    }
+    past_run(&e, "run-first", "Déploiement d'été", "/a", "2026-01-01T10:00:00+00:00", "interrupted", Some(Cause::Schedule)).await;
+    past_run(&e, "run-other", "Déploiement", "/b", "2026-06-01T10:00:00+00:00", "success", None).await;
+    sqlx::query("INSERT INTO runs (id, pipeline_name, started_at, status) VALUES ('old', 'Déploiement', '2025-01-01', 'success')").execute(&e.pool).await.unwrap();
+
+    let here = || RunFilter { whose: Whose::Project("/a".into()), ..Default::default() };
+    let mut filter = here();
+    let mut seen = Vec::new();
+    loop {
+        let page = search_runs(&e.pool, &filter, 50).await.unwrap();
+        assert_eq!(page.total, 121);
+        let Some(last) = page.runs.last() else { break };
+        filter.after = Some((last.started_at.clone(), last.id.clone()));
+        seen.extend(page.runs.iter().map(|r| r.id.clone()));
+        // Started meanwhile: the next pages do not move
+        past_run(&e, &format!("new-{}", seen.len()), "Tests", "/b", "2027-01-01T10:00:00+00:00", "success", None).await;
+    }
+    let unique: HashSet<_> = seen.iter().collect();
+    assert_eq!((seen.len(), unique.len(), seen[120].as_str()), (121, 121, "run-first"));
+
+    let found = async |filter: RunFilter| {
+        let page = search_runs(&e.pool, &filter, 50).await.unwrap();
+        (page.total, page.runs.first().map(|r| r.id.clone()).unwrap_or_default())
+    };
+    let first = || (1, "run-first".to_string());
+    assert_eq!(found(RunFilter { text: "ÉTÉ deploi".into(), ..here() }).await, first());
+    assert_eq!(found(RunFilter { text: "run-fir".into(), ..here() }).await, first());
+    assert_eq!(found(RunFilter { by: Some("schedule".into()), ..here() }).await, first());
+    assert_eq!(found(RunFilter { statuses: vec!["interrupted".into(), "cancelled".into()], ..here() }).await, first());
+    assert_eq!(found(RunFilter { text: "50%".into(), ..here() }).await.0, 0);
+    assert_eq!(found(RunFilter { by: Some("user".into()), statuses: vec!["failed".into()], ..here() }).await.0, 60);
+    assert_eq!(found(RunFilter { since: Some("2026-05-12T00:00:00.000Z".into()), ..here() }).await.0, 10);
+    assert_eq!(found(RunFilter { whose: Whose::Unsorted, ..Default::default() }).await, (1, "old".into()));
+    let everywhere = search_runs(&e.pool, &RunFilter { text: "deploiement".into(), ..Default::default() }, 50).await.unwrap();
+    let projects: Vec<_> = everywhere.runs.iter().map(|r| r.project_path.as_deref()).collect();
+    assert_eq!(projects, [Some("/b"), Some("/a"), None]);
+}
+
+#[tokio::test]
+async fn costs_are_shared_between_the_models_that_worked() {
+    let e = env("models").await;
+    // Fails once, then succeeds: both are paid for. The second model is a helper.
+    let cli = fake_cli(&e, r#"[ -f tried ] && bad=false || bad=true; touch tried
+echo '{"type":"result","is_error":'$bad',"result":"ok","total_cost_usd":0.30,"session_id":"s","modelUsage":{
+"claude-opus-5-6[1m]":{"inputTokens":10,"outputTokens":5,"costUSD":0.25},"claude-haiku-4-5-20251001":{"inputTokens":100,"outputTokens":1,"costUSD":0.05}}}' | tr -d '\n'; echo"#);
+    let mut ask = node("a", "ai-task", "hello");
+    ask.retry = serde_json::from_value(serde_json::json!({"max": 2, "delay": 0})).unwrap();
+    assert_eq!(go(&e, "r1", &pipe(vec![ask], vec![]), &cli, None).await, "success");
+    // This one tells nothing of its models
+    let silent = fake_cli(&e, r#"echo '{"type":"result","result":"ok","total_cost_usd":0.10,"session_id":"s"}'"#);
+    assert_eq!(go(&e, "r2", &pipe(vec![node("a", "ai-task", "again")], vec![]), &silent, None).await, "success");
+
+    let stats = crate::db::get_usage_stats(&e.pool, None, None).await.unwrap();
+    let models: Vec<_> = stats.models.iter().map(|m| (m.model.as_str(), (m.cost_usd * 100.0).round(), m.tokens.input, m.unknown)).collect();
+    assert_eq!(models, [("claude-opus-5-6", 50.0, 20, 0), ("", 10.0, 0, 0), ("claude-haiku-4-5", 10.0, 200, 0)]);
+    assert!((stats.models.iter().map(|m| m.cost_usd).sum::<f64>() - stats.total_cost_usd).abs() < 1e-9);
+    assert_eq!((stats.projects.len(), stats.projects[0].runs), (1, 2));
+
+    sqlx::query("UPDATE runs SET started_at = '2026-01-01T00:00:00+00:00' WHERE id = 'r1'").execute(&e.pool).await.unwrap();
+    let recent = crate::db::get_usage_stats(&e.pool, e.dir.to_str(), Some("2026-02-01T00:00:00.000Z")).await.unwrap();
+    assert_eq!((recent.total_runs, recent.total_cost_usd, recent.models.len(), recent.top_pipelines[0].run_count), (1, 0.10, 1, 1));
+    assert!(recent.projects.is_empty());
+}
+
+#[tokio::test]
+async fn a_budget_counts_what_this_month_has_cost() {
+    use crate::db::{list_budgets, month_start, set_budget};
+    let e = env("budgets").await;
+    let here = e.dir.to_str().unwrap();
+    let cli = fake_cli(&e, r#"echo '{"type":"result","result":"ok","total_cost_usd":2.0,"session_id":"s"}'"#);
+    let p = pipe(vec![node("a", "ai-task", "hello")], vec![]);
+    for id in ["old", "new"] {
+        assert_eq!(go(&e, id, &p, &cli, None).await, "success");
+    }
+    let since = month_start();
+    sqlx::query("UPDATE runs SET started_at = '2020-01-01T00:00:00+00:00' WHERE id = 'old'").execute(&e.pool).await.unwrap();
+    assert!(list_budgets(&e.pool, None, &since).await.unwrap().is_empty());
+    set_budget(&e.pool, here, Some(5.0)).await.unwrap();
+    let told: Vec<_> = list_budgets(&e.pool, Some(10.0), &since).await.unwrap().into_iter().map(|b| (b.project_path, b.limit_usd, b.spent_usd)).collect();
+    assert_eq!(told, [(None, 10.0, 2.0), (Some(here.to_string()), 5.0, 2.0)]);
+    for refused in [0.0, -1.0, f64::NAN] {
+        assert!(set_budget(&e.pool, here, Some(refused)).await.is_err());
+    }
+    set_budget(&e.pool, here, None).await.unwrap();
+    assert!(list_budgets(&e.pool, None, &since).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_run_tells_which_files_changed() {
+    let e = env("run-files").await;
+    std::fs::write(e.dir.join(".gitignore"), "t.db*\nruns\nlogs\n").unwrap();
+    std::fs::write(e.dir.join("kept.txt"), "before").unwrap();
+    std::fs::write(e.dir.join("old.txt"), "").unwrap();
+    let engine = e.engine();
+    let id = launch_with(&engine, &e, &pipe(vec![node("a", "shell", "echo longer > kept.txt; mkdir src; echo > src/new.txt; rm old.txt; echo > logs")], vec![]), "no-cli").await;
+    end_of(&engine, &id).await;
+    let files = crate::db::get_run_files(&e.pool, &id).await.unwrap().unwrap();
+    assert_eq!((files.created, files.changed, files.deleted), (vec!["src/new.txt".to_string()], vec!["kept.txt".to_string()], vec!["old.txt".to_string()]));
+    assert_eq!(crate::db::get_run_files(&e.pool, "unknown").await.unwrap(), None);
 }

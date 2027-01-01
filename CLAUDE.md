@@ -103,6 +103,11 @@ agent-flow/
 - **Starting a run**: only through `requestRun(part?)` (`src/lib/requestRun.ts`).
 - **Navigation**: `uiStore.page` is the module shown, changed with `goTo()`. The studio stays mounted but `inert` behind the others: anything that listens to the whole window must check `page === "studio"`. `openPanel()` shows settings on the right, `openDock()` what happens, below; both go to the studio.
 - **Shared actions**: what several places can ask for (save, open, resume...) is in `src/lib/actions.ts`, and in the command palette.
+- **Looking in the history**: `search_runs(filter, limit)` reads all of it, page by page: the last run shown (`after`) is where the next page starts. `persistedHistory` only keeps the last 50, for the monitor and the last results.
+- **Costs by model**: `Outcome.models` says what each model cost in a step, `models::share` makes it add up to the total, the table `model_costs` keeps it. An empty model is one that was not recorded.
+- **Files of a run**: `watch::Picture` lists the files of the project before and after, without those git ignores. The difference includes what others changed meanwhile: say so. Saved after the end of the run, then told by the event `run-files`.
+- **Budgets of a month**: for all projects in the settings, for one in `projects.month_budget_usd`. They warn (`budgetStore`, `lib/budgets.ts`), they never stop a run: `max_cost` of a pipeline does.
+- **Running again from a step of an old run**: `runAgainFrom()`, which gives `requestRun` the run whose results are used.
 - **History**: `list_runs` and `get_usage_stats` take the project. For the first, none means the runs made before projects were recorded; for the second, all projects. `runStore.setProject()` empties and reloads it. `Engine::past()` gives a whole run back, with its logs. `clean()` removes results and logs, never the runs.
 - **Markdown**: only through `renderMarkdown()` (`src/lib/markdown.ts`).
 - **Processes**: always start them with `process::run`, so cancelling and quitting stop everything they started.

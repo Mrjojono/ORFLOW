@@ -10,6 +10,15 @@ export type PanelView = "library" | "editor" | "nodeConfig" | "edgeConfig" | "pi
 /** Below the canvas, so that it can be read next to the settings of a step. */
 export type DockView = "liveLog" | "errorLog";
 
+export type HistoryView = "runs" | "usage";
+
+/** An earlier run whose results are used, and what it was given. */
+export interface Earlier {
+  run: string;
+  started_at: string;
+  inputs: Record<string, string>;
+}
+
 export interface Toast {
   id: string;
   message: string;
@@ -37,7 +46,9 @@ interface UIState {
   runDialog: "setup" | "inputs" | null;
   /** What to run, if it is not the whole pipeline. */
   runPart: Part | null;
-  askToRun: (dialog: "setup" | "inputs" | null, part?: Part | null) => void;
+  /** The run it follows, if the user chose one. */
+  runAfter: Earlier | null;
+  askToRun: (dialog: "setup" | "inputs" | null, part?: Part | null, after?: Earlier | null) => void;
 
   page: Page;
   goTo: (page: Page) => void;
@@ -49,6 +60,14 @@ interface UIState {
   /** The step followed in the monitor. */
   watched: { run: string; step: string } | null;
   watch: (watched: { run: string; step: string } | null) => void;
+
+  /** The run read in the history. */
+  examined: string | null;
+  examine: (run: string | null) => void;
+  historyView: HistoryView;
+  setHistoryView: (view: HistoryView) => void;
+  /** What was spent: where warnings about a budget lead. */
+  showUsage: () => void;
 
   panelView: PanelView | null;
   panelOpen: boolean;
@@ -92,7 +111,8 @@ export const useUIStore = create<UIState>((set, get) => ({
 
   runDialog: null,
   runPart: null,
-  askToRun: (runDialog, runPart = null) => set({ runDialog, runPart }),
+  runAfter: null,
+  askToRun: (runDialog, runPart = null, runAfter = null) => set({ runDialog, runPart, runAfter }),
 
   page: "studio",
   goTo: (page) => set({ page }),
@@ -107,6 +127,12 @@ export const useUIStore = create<UIState>((set, get) => ({
 
   watched: null,
   watch: (watched) => set({ watched }),
+
+  examined: null,
+  examine: (examined) => set({ examined }),
+  historyView: "runs",
+  setHistoryView: (historyView) => set({ historyView }),
+  showUsage: () => set({ page: "history", historyView: "usage" }),
 
   panelView: null,
   panelOpen: false,

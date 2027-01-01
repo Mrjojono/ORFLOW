@@ -1,11 +1,12 @@
 import type { Dialog } from "../stores/uiStore";
 import type { NodeType } from "./nodeTypes";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { AgentInfo, AgentContent } from "../types/agent";
 import type { AppSettings } from "../types/settings";
 import type { ProjectInfo, RecentProjects } from "../types/project";
 import type { Pipeline, PipelineInfo, Sample } from "../types/pipeline";
-import type { How, RunView, RunRow, RunStepRow, ApprovalRow, TriggerView, UsageStats } from "../types/run";
+import type { Budget, How, RunDetails, RunFilter, RunPage, RunView, RunRow, TriggerView, UsageStats } from "../types/run";
 import type { Pipeline as RunPipeline } from "../types/pipeline";
 import type { LogInfo } from "../types/errorLog";
 import type { Policy } from "../types/policy";
@@ -216,10 +217,27 @@ export async function listRunHistory(projectPath: string | null, limit?: number)
   return invoke("list_run_history", { projectPath, limit: limit ?? null });
 }
 
-export async function getRunDetails(
-  runId: string,
-): Promise<[RunRow, RunStepRow[], ApprovalRow[]]> {
+/** Look in the whole history, the latest first. */
+export async function searchRuns(filter: RunFilter, limit: number): Promise<RunPage> {
+  return invoke("search_runs", { filter, limit });
+}
+
+export async function getRunDetails(runId: string): Promise<RunDetails> {
   return invoke("get_run_details", { runId });
+}
+
+/** The files that changed during a run are known a little after its end. */
+export const onRunFiles = (then: (runId: string) => void) =>
+  listen<{ run_id: string }>("run-files", ({ payload }) => then(payload.run_id));
+
+/** What can be spent this month, and what was. */
+export async function listBudgets(): Promise<Budget[]> {
+  return invoke("list_budgets");
+}
+
+/** `null`: no limit. */
+export async function setProjectBudget(projectPath: string, limitUsd: number | null): Promise<void> {
+  return invoke("set_project_budget", { projectPath, limitUsd });
 }
 
 export async function resumeRun(
@@ -236,9 +254,9 @@ export async function resumeRun(
   });
 }
 
-/** `null`: all projects together. */
-export async function getUsageStats(projectPath: string | null): Promise<UsageStats> {
-  return invoke("get_usage_stats", { projectPath });
+/** `null`: all projects together, from the start. */
+export async function getUsageStats(projectPath: string | null, since: string | null = null): Promise<UsageStats> {
+  return invoke("get_usage_stats", { projectPath, since });
 }
 
 export interface RunEstimate {

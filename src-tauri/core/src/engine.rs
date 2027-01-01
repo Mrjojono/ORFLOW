@@ -7,6 +7,7 @@ use crate::runner::{self, PriorStep, Run};
 use crate::nodes::{self, Role};
 use crate::journal::{self, Journal};
 use crate::process::Tokens;
+use crate::watch::Picture;
 use crate::{db, graph, projects, secrets};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -519,6 +520,7 @@ impl Engine {
                 }
             }
             let run = Arc::new(run);
+            let before = picture(&run.project_path).await;
             // In its own task: whatever happens inside, its place in line is freed.
             let status = tokio::spawn(runner::run_pipeline(run.clone(), pipeline, inputs)).await;
             let status = status.unwrap_or_else(|e| {
@@ -526,6 +528,13 @@ impl Engine {
                 "failed".into()
             });
             finish_run(&self.pool, &run.journal, &run.active, status).await;
+            // After its end is recorded: the app may be quitting.
+            if let (Some(before), Some(after)) = (before, picture(&run.project_path).await) {
+                match db::set_run_files(&self.pool, &run.id, &before.changes_until(&after)).await {
+                    Ok(()) => self.events.send("run-files", serde_json::json!({"run_id": run.id})),
+                    Err(e) => log::error!("{}", e),
+                }
+            }
             let mut line = self.line.lock().await;
             line.entries.retain(|e| e.id != run.id);
             self.advance(&mut line).await;
@@ -746,6 +755,11 @@ impl Engine {
         let files = self.logs.as_deref().and_then(|folder| std::fs::read_dir(folder).ok());
         files.into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum()
     }
+}
+
+async fn picture(project_path: &str) -> Option<Picture> {
+    let project = PathBuf::from(project_path);
+    tokio::task::spawn_blocking(move || Picture::take(&project)).await.ok().flatten()
 }
 
 /// What never runs twice at once.

@@ -1,7 +1,9 @@
 use crate::how::How;
 use crate::migrations;
 use crate::pipelines::Sample;
-use crate::process::Tokens;
+use crate::process::{Tokens, Used};
+use crate::text::plain;
+use crate::watch::FileChanges;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -27,6 +29,8 @@ pub struct RunRow {
     pub failed_steps: i64,
     pub cost_usd: f64,
     pub how: How,
+    /// None: made before projects were recorded.
+    pub project_path: Option<String>,
 }
 
 /// What a run was started with.
@@ -92,6 +96,28 @@ pub struct UsageStats {
     pub runs: Vec<RunCost>,
     pub top_nodes: Vec<NodeCostEntry>,
     pub top_pipelines: Vec<PipelineCostEntry>,
+    pub models: Vec<ModelCost>,
+    /// Empty when a single one was asked for.
+    pub projects: Vec<ProjectCost>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelCost {
+    /// Empty: it was not recorded.
+    pub model: String,
+    /// What is known of it.
+    pub cost_usd: f64,
+    /// How many times its cost is not known.
+    pub unknown: i64,
+    pub tokens: Tokens,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectCost {
+    /// None: runs made before projects were recorded.
+    pub project_path: Option<String>,
+    pub cost_usd: f64,
+    pub runs: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +134,7 @@ pub struct NodeCostEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PipelineCostEntry {
     pub pipeline_name: String,
+    pub project_path: Option<String>,
     pub total_cost_usd: f64,
     pub run_count: u32,
     pub avg_cost_per_run: f64,
@@ -267,6 +294,7 @@ pub async fn update_run_status(
 }
 
 const RUN_COLUMNS: &str = "id, pipeline_name, started_at, finished_at, status, trigger_input, resumed_from, failed_node_id, how_json,
+    (SELECT path FROM projects WHERE id = runs.project_id) AS project_path,
     (SELECT node_name FROM run_steps WHERE run_id = runs.id AND node_id = runs.failed_node_id LIMIT 1) AS failed_step,
     (SELECT COUNT(DISTINCT node_id) FROM run_steps WHERE run_id = runs.id) AS steps,
     (SELECT COUNT(DISTINCT node_id) FROM run_steps WHERE run_id = runs.id AND status = 'Failed') AS failed_steps,
@@ -287,6 +315,7 @@ fn run_row(r: &sqlx::sqlite::SqliteRow) -> RunRow {
         failed_steps: r.get("failed_steps"),
         cost_usd: r.get("cost_usd"),
         how: read_how(r),
+        project_path: r.get("project_path"),
     }
 }
 
@@ -299,6 +328,148 @@ pub async fn list_runs(pool: &SqlitePool, project_path: Option<&str>, limit: u32
     let query = format!("SELECT {} FROM runs WHERE project_id IS ? ORDER BY started_at DESC LIMIT ?", RUN_COLUMNS);
     let rows = sqlx::query(AssertSqlSafe(query)).bind(project).bind(limit).fetch_all(pool).await;
     Ok(rows.map_err(|e| format!("list_runs failed: {}", e))?.iter().map(run_row).collect())
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Whose {
+    #[default]
+    All,
+    Project(String),
+    /// Made before projects were recorded.
+    Unsorted,
+}
+
+/// Which runs of the history to show.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunFilter {
+    pub whose: Whose,
+    /// Words of the name of the pipeline, or a piece of the id of the run.
+    pub text: String,
+    /// Empty: all of them.
+    pub statuses: Vec<String>,
+    /// `user`, `schedule` or `files`.
+    pub by: Option<String>,
+    pub since: Option<String>,
+    /// The last one already shown: when it started, and its id.
+    pub after: Option<(String, String)>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RunPage {
+    pub runs: Vec<RunRow>,
+    /// All those that match, shown or not.
+    pub total: i64,
+}
+
+/// Look in the whole history, the latest first. New runs do not move the pages: each one
+/// starts after a given run, not at a position.
+pub async fn search_runs(pool: &SqlitePool, filter: &RunFilter, limit: u32) -> Result<RunPage, String> {
+    let failed = |e: sqlx::Error| format!("search_runs failed: {}", e);
+    let (whose, project) = match &filter.whose {
+        Whose::All => ("?1 IS NULL", None),
+        Whose::Project(path) => ("project_id = ?1", Some(project_id(pool, path).await?)),
+        Whose::Unsorted => ("project_id IS ?1", None),
+    };
+    // SQLite does not know that é is an e: names are compared here. There are few of them.
+    let words: Vec<String> = plain(&filter.text).split_whitespace().map(String::from).collect();
+    let mut names = Vec::new();
+    if !words.is_empty() {
+        let query = format!("SELECT DISTINCT pipeline_name FROM runs WHERE {}", whose);
+        let all: Vec<String> = sqlx::query_scalar(AssertSqlSafe(query)).bind(project).fetch_all(pool).await.map_err(failed)?;
+        names.extend(all.into_iter().filter(|name| {
+            let name = plain(name);
+            words.iter().all(|word| name.contains(word))
+        }));
+    }
+    let matching = format!(
+        "{} AND (?2 = '' OR instr(id, ?2) > 0 OR pipeline_name IN (SELECT value FROM json_each(?3)))
+         AND (?4 = '[]' OR status IN (SELECT value FROM json_each(?4)))
+         AND (?5 IS NULL OR COALESCE(json_extract(how_json, '$.by'), 'user') = ?5)
+         AND (?6 IS NULL OR started_at >= ?6)",
+        whose
+    );
+    let (names, statuses) = (serde_json::json!(names).to_string(), serde_json::json!(filter.statuses).to_string());
+    let count = format!("SELECT COUNT(*) FROM runs WHERE {}", matching);
+    let total = sqlx::query_scalar(AssertSqlSafe(count));
+    let total = total.bind(project).bind(filter.text.trim()).bind(&names).bind(&statuses).bind(&filter.by).bind(&filter.since);
+    let total = total.fetch_one(pool).await.map_err(failed)?;
+
+    let (at, id) = filter.after.clone().unzip();
+    let page = format!(
+        "SELECT {} FROM runs WHERE {} AND (?7 IS NULL OR (started_at, id) < (?7, ?8)) ORDER BY started_at DESC, id DESC LIMIT ?9",
+        RUN_COLUMNS, matching
+    );
+    let page = sqlx::query(AssertSqlSafe(page));
+    let page = page.bind(project).bind(filter.text.trim()).bind(&names).bind(&statuses).bind(&filter.by).bind(&filter.since);
+    let rows = page.bind(at).bind(id).bind(limit).fetch_all(pool).await.map_err(failed)?;
+    Ok(RunPage { runs: rows.iter().map(run_row).collect(), total })
+}
+
+pub async fn set_run_files(pool: &SqlitePool, run_id: &str, files: &FileChanges) -> Result<(), String> {
+    let query = sqlx::query("UPDATE runs SET files_json = ? WHERE id = ?");
+    let done = query.bind(serde_json::json!(files).to_string()).bind(run_id).execute(pool).await;
+    done.map(drop).map_err(|e| format!("set_run_files failed: {}", e))
+}
+
+/// None: it is not known.
+pub async fn get_run_files(pool: &SqlitePool, run_id: &str) -> Result<Option<FileChanges>, String> {
+    let json: Option<Option<String>> = sqlx::query_scalar("SELECT files_json FROM runs WHERE id = ?")
+        .bind(run_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("get_run_files failed: {}", e))?;
+    Ok(json.flatten().and_then(|json| serde_json::from_str(&json).ok()))
+}
+
+// --- Budgets ---
+
+/// What can be spent in a month, and what was.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Budget {
+    /// None: all projects together.
+    pub project_path: Option<String>,
+    pub limit_usd: f64,
+    pub spent_usd: f64,
+}
+
+/// None: no limit for this project.
+pub async fn set_budget(pool: &SqlitePool, project_path: &str, limit: Option<f64>) -> Result<(), String> {
+    if limit.is_some_and(|l| !l.is_finite() || l <= 0.0) {
+        return Err("A budget is an amount above zero".into());
+    }
+    let id = project_id(pool, project_path).await?;
+    let done = sqlx::query("UPDATE projects SET month_budget_usd = ? WHERE id = ?").bind(limit).bind(id).execute(pool).await;
+    done.map(drop).map_err(|e| format!("set_budget failed: {}", e))
+}
+
+/// Every budget, with what the runs started since then have cost.
+pub async fn list_budgets(pool: &SqlitePool, all: Option<f64>, since: &str) -> Result<Vec<Budget>, String> {
+    let failed = |e: sqlx::Error| format!("list_budgets failed: {}", e);
+    let mut budgets = Vec::new();
+    if let Some(limit_usd) = all {
+        let spent = "SELECT COALESCE(SUM(cost_usd), 0.0) FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE started_at >= ?)";
+        let spent_usd = sqlx::query_scalar(spent).bind(since).fetch_one(pool).await.map_err(failed)?;
+        budgets.push(Budget { project_path: None, limit_usd, spent_usd });
+    }
+    let rows = sqlx::query(
+        "SELECT path, month_budget_usd, (SELECT COALESCE(SUM(cost_usd), 0.0) FROM run_steps WHERE run_id IN
+            (SELECT id FROM runs WHERE project_id = projects.id AND started_at >= ?)) AS spent
+         FROM projects WHERE month_budget_usd IS NOT NULL ORDER BY path",
+    );
+    let rows = rows.bind(since).fetch_all(pool).await.map_err(failed)?;
+    budgets.extend(rows.iter().map(|r| Budget { project_path: r.get("path"), limit_usd: r.get("month_budget_usd"), spent_usd: r.get("spent") }));
+    Ok(budgets)
+}
+
+/// When this month started, where the user is.
+pub fn month_start() -> String {
+    use chrono::{Datelike, Local, NaiveTime};
+    let now = Local::now();
+    let first = now.date_naive().with_day(1).unwrap_or(now.date_naive()).and_time(NaiveTime::MIN);
+    let first = first.and_local_timezone(Local).earliest().unwrap_or(now);
+    first.with_timezone(&Utc).to_rfc3339()
 }
 
 pub async fn get_run(pool: &SqlitePool, run_id: &str) -> Result<Option<RunRow>, String> {
@@ -406,12 +577,16 @@ pub struct NewStep<'a> {
     pub tokens: Option<Tokens>,
     pub results: Option<&'a BTreeMap<String, String>>,
     pub model: Option<&'a str>,
+    /// Its cost and tokens again, for each model that worked.
+    pub models: &'a [Used],
     pub approval_state: Option<&'a str>,
     pub iteration_index: Option<u32>,
     pub loop_parent_id: Option<&'a str>,
 }
 
 pub async fn insert_step(pool: &SqlitePool, step: &NewStep<'_>) -> Result<(), String> {
+    let failed = |e| format!("insert_step failed: {}", e);
+    let mut all = pool.begin().await.map_err(failed)?;
     sqlx::query(
         "INSERT INTO run_steps (run_id, step_key, node_id, node_name, started_at, finished_at, status, attempt, instructions_hash, exit_code, log_output, cost_usd, model, approval_state, iteration_index, loop_parent_id, input_tokens, output_tokens, results_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -435,10 +610,21 @@ pub async fn insert_step(pool: &SqlitePool, step: &NewStep<'_>) -> Result<(), St
     .bind(step.tokens.map(|t| t.input))
     .bind(step.tokens.map(|t| t.output))
     .bind(step.results.filter(|r| !r.is_empty()).map(|r| serde_json::json!(r).to_string()))
-    .execute(pool)
+    .execute(&mut *all)
     .await
-    .map_err(|e| format!("insert_step failed: {}", e))?;
-    Ok(())
+    .map_err(failed)?;
+    for used in step.models {
+        sqlx::query("INSERT INTO model_costs (run_id, model, cost_usd, input_tokens, output_tokens) VALUES (?, ?, ?, ?, ?)")
+            .bind(step.run_id)
+            .bind(&used.model)
+            .bind(used.cost_usd)
+            .bind(used.tokens.input)
+            .bind(used.tokens.output)
+            .execute(&mut *all)
+            .await
+            .map_err(failed)?;
+    }
+    all.commit().await.map_err(failed)
 }
 
 pub async fn get_run_steps(pool: &SqlitePool, run_id: &str) -> Result<Vec<RunStepRow>, String> {
@@ -559,14 +745,15 @@ pub async fn get_run_cost(pool: &SqlitePool, run_id: &str) -> Result<f64, String
     Ok(row.get::<f64, _>("total"))
 }
 
-/// What a project has cost. `None`: all of them.
-pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> Result<UsageStats, String> {
+/// What a project has cost, by the runs started since then. `None`: all projects, from the start.
+pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>, since: Option<&str>) -> Result<UsageStats, String> {
     let project = match project_path {
         Some(path) => Some(project_id(pool, path).await?),
         None => None,
     };
     let stats_row = sqlx::query(
-        "WITH chosen AS (SELECT id, started_at, finished_at FROM runs WHERE ?1 IS NULL OR project_id = ?1),
+        "WITH chosen AS (SELECT id, started_at, finished_at FROM runs
+                         WHERE (?1 IS NULL OR project_id = ?1) AND (?2 IS NULL OR started_at >= ?2)),
               costs AS (SELECT cost_usd FROM run_steps WHERE run_id IN (SELECT id FROM chosen))
          SELECT
             (SELECT COALESCE(SUM(cost_usd), 0.0) FROM costs) as total_cost,
@@ -576,6 +763,7 @@ pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> R
              FROM chosen WHERE finished_at IS NOT NULL) as avg_dur",
     )
     .bind(project)
+    .bind(since)
     .fetch_one(pool)
     .await
     .map_err(|e| format!("get_usage_stats stats failed: {}", e))?;
@@ -601,10 +789,11 @@ pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> R
         "SELECT r.id as run_id, r.pipeline_name, r.started_at, r.finished_at,
                 COALESCE(SUM(s.cost_usd), 0.0) as cost_usd
          FROM runs r LEFT JOIN run_steps s ON r.id = s.run_id
-         WHERE ?1 IS NULL OR r.project_id = ?1
+         WHERE (?1 IS NULL OR r.project_id = ?1) AND (?2 IS NULL OR r.started_at >= ?2)
          GROUP BY r.id ORDER BY r.started_at DESC LIMIT 100",
     )
     .bind(project)
+    .bind(since)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("get_usage_stats runs failed: {}", e))?;
@@ -630,10 +819,11 @@ pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> R
         "SELECT s.node_name, s.node_id, s.run_id, r.pipeline_name, s.cost_usd,
                 s.started_at, s.finished_at
          FROM run_steps s JOIN runs r ON s.run_id = r.id
-         WHERE s.cost_usd > 0 AND (?1 IS NULL OR r.project_id = ?1)
+         WHERE s.cost_usd > 0 AND (?1 IS NULL OR r.project_id = ?1) AND (?2 IS NULL OR r.started_at >= ?2)
          ORDER BY s.cost_usd DESC LIMIT 10",
     )
     .bind(project)
+    .bind(since)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("get_usage_stats top nodes failed: {}", e))?;
@@ -659,19 +849,17 @@ pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> R
 
     // Top pipelines (most expensive by total spend)
     let pipeline_rows = sqlx::query(
-        "SELECT r.pipeline_name,
-                COALESCE(SUM(s.cost_usd), 0.0) as total_cost_usd,
-                COUNT(DISTINCT r.id) as run_count,
-                AVG(CASE WHEN r.finished_at IS NOT NULL
-                    THEN (julianday(r.finished_at) - julianday(r.started_at)) * 86400
-                    ELSE NULL END) as avg_dur
-         FROM runs r LEFT JOIN run_steps s ON r.id = s.run_id
-         WHERE ?1 IS NULL OR r.project_id = ?1
-         GROUP BY r.pipeline_name
+        "SELECT pipeline_name, (SELECT path FROM projects WHERE id = project_id) AS project_path,
+                SUM(cost) AS total_cost_usd, COUNT(*) AS run_count, AVG(duration) AS avg_dur
+         FROM (SELECT pipeline_name, project_id, (julianday(finished_at) - julianday(started_at)) * 86400 AS duration,
+                      (SELECT COALESCE(SUM(cost_usd), 0.0) FROM run_steps WHERE run_id = runs.id) AS cost
+               FROM runs WHERE (?1 IS NULL OR project_id = ?1) AND (?2 IS NULL OR started_at >= ?2))
+         GROUP BY project_id, pipeline_name
          HAVING total_cost_usd > 0
          ORDER BY total_cost_usd DESC LIMIT 10",
     )
     .bind(project)
+    .bind(since)
     .fetch_all(pool)
     .await
     .map_err(|e| format!("get_usage_stats top pipelines failed: {}", e))?;
@@ -683,6 +871,7 @@ pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> R
             let count: i32 = r.get("run_count");
             PipelineCostEntry {
                 pipeline_name: r.get("pipeline_name"),
+                project_path: r.get("project_path"),
                 total_cost_usd: total,
                 run_count: count as u32,
                 avg_cost_per_run: if count > 0 {
@@ -695,6 +884,40 @@ pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> R
         })
         .collect();
 
+    let model_rows = sqlx::query(
+        "SELECT model, COALESCE(SUM(cost_usd), 0.0) AS cost, COUNT(*) - COUNT(cost_usd) AS unknown,
+                SUM(input_tokens) AS input, SUM(output_tokens) AS output
+         FROM model_costs WHERE run_id IN
+            (SELECT id FROM runs WHERE (?1 IS NULL OR project_id = ?1) AND (?2 IS NULL OR started_at >= ?2))
+         GROUP BY model ORDER BY cost DESC, model",
+    )
+    .bind(project)
+    .bind(since)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("get_usage_stats models failed: {}", e))?;
+    let model_cost = |r: &sqlx::sqlite::SqliteRow| ModelCost {
+        model: r.get("model"),
+        cost_usd: r.get("cost"),
+        unknown: r.get("unknown"),
+        tokens: Tokens { input: r.get("input"), output: r.get("output") },
+    };
+    let models = model_rows.iter().map(model_cost).collect();
+
+    let mut projects = Vec::new();
+    if project.is_none() {
+        let rows = sqlx::query(
+            "SELECT (SELECT path FROM projects WHERE id = project_id) AS project_path, COUNT(*) AS runs,
+                    SUM((SELECT COALESCE(SUM(cost_usd), 0.0) FROM run_steps WHERE run_id = runs.id)) AS cost
+             FROM runs WHERE ?1 IS NULL OR started_at >= ?1 GROUP BY project_id ORDER BY cost DESC, project_path",
+        )
+        .bind(since)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("get_usage_stats projects failed: {}", e))?;
+        projects.extend(rows.iter().map(|r| ProjectCost { project_path: r.get("project_path"), cost_usd: r.get("cost"), runs: r.get("runs") }));
+    }
+
     Ok(UsageStats {
         total_cost_usd,
         total_runs,
@@ -705,6 +928,8 @@ pub async fn get_usage_stats(pool: &SqlitePool, project_path: Option<&str>) -> R
         runs,
         top_nodes,
         top_pipelines,
+        models,
+        projects,
     })
 }
 

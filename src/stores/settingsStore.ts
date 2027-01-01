@@ -43,6 +43,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     notifications_enabled: true,
     max_runs: 3,
     keep_days: null,
+    month_budget_usd: null,
   },
   local: loadLocalSettings(),
   loading: false,

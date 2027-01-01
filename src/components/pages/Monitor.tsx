@@ -1,4 +1,6 @@
 import { CircleCheck } from "lucide-react";
+import { describeBudget, levelOf } from "../../lib/budgets";
+import { useBudgetStore } from "../../stores/budgetStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { useRunStore, type LiveRun } from "../../stores/runStore";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -8,7 +10,7 @@ import { useElapsed } from "../../hooks/useElapsed";
 import { pause, resume, showRun } from "../../lib/actions";
 import { formatCost, formatDuration, formatMoment, formatMs } from "../../lib/format";
 import { addToast } from "../../lib/errorReporter";
-import { busyPipelines, folderName, liveRuns, needsAttention, unusual } from "../../lib/runs";
+import { busyPipelines, folderName, liveRuns, needsAttention, statusName, unusual } from "../../lib/runs";
 import { isFinished, type RunRow } from "../../types/run";
 import { Approval } from "../panels/Approvals";
 import { Badge } from "../ui/badge";
@@ -83,7 +85,7 @@ function Stopped({ row }: { row: RunRow }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2.5">
           <span className="min-w-0 truncate text-sm font-medium text-foreground">{row.pipeline_name}</span>
-          <Status status={row.status} label={row.status.replace("_", " ")} />
+          <Status status={row.status} label={statusName(row.status)} />
         </div>
         <div className="mt-0.5 truncate text-xs text-subtle tabular-nums">
           {formatMoment(row.started_at)}
@@ -105,6 +107,9 @@ export default function Monitor() {
   const history = useRunStore((s) => s.persistedHistory);
   const limit = useSettingsStore((s) => s.settings.max_runs);
   const goTo = useUIStore((s) => s.goTo);
+  const showUsage = useUIStore((s) => s.showUsage);
+  const examine = useUIStore((s) => s.examine);
+  const low = useBudgetStore((s) => s.budgets).filter((b) => levelOf(b) !== "fine");
   const live = liveRuns(runs);
   const current = live.filter((r) => r.state.status !== "queued");
   const waiting = live.filter((r) => r.state.status === "queued");
@@ -120,6 +125,18 @@ export default function Monitor() {
     <div className="absolute inset-0 flex">
       <div className="relative min-w-0 flex-1">
         <Page title="Monitor" description="What runs in all projects, and what needs you">
+          {low.length > 0 && (
+            <div className="mb-6 flex flex-col gap-2 rounded-lg border border-border bg-surface px-4 py-3">
+              {low.map((budget) => (
+                <p key={budget.project_path} className="flex items-center gap-2 text-sm text-secondary">
+                  <StatusIcon status={levelOf(budget) === "over" ? "failed" : "budget_exceeded"} />
+                  <span className="min-w-0 flex-1">{describeBudget(budget)}</span>
+                  <Button size="sm" variant="ghost" onClick={showUsage}>See usage</Button>
+                </p>
+              ))}
+            </div>
+          )}
+
           {asking.length > 0 && (
             <section className="mb-6">
               <h2 className="mb-2 flex min-h-7 items-center text-sm font-semibold text-foreground">Waiting for your answer</h2>
@@ -167,10 +184,10 @@ export default function Monitor() {
               {past.slice(0, 6).map((row) => (
                 <div key={row.id} className="flex items-center gap-3 px-4 py-2 text-xs text-subtle tabular-nums">
                   <StatusIcon status={row.status} />
-                  <span className="min-w-0 truncate text-sm text-secondary">{row.pipeline_name}</span>
+                  <button type="button" onClick={() => { examine(row.id); goTo("history"); }} className="min-w-0 truncate text-sm text-secondary hover:text-foreground hover:underline">{row.pipeline_name}</button>
                   <span className="flex min-w-0 flex-1 gap-1.5">{unusual(row.how).map((label) => <Badge key={label}>{label}</Badge>)}</span>
                   {row.finished_at && <span>{formatDuration(row.started_at, row.finished_at)}</span>}
-                  <span className="w-28 text-right">{formatMoment(row.started_at)}</span>
+                  <span className="min-w-28 text-right whitespace-nowrap">{formatMoment(row.started_at)}</span>
                 </div>
               ))}
             </Block>

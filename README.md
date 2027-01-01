@@ -42,7 +42,8 @@ Links say what happens next: on success (the default), on failure, or always. St
 - Run a single step, or up to a step, or from a step, with the results of the last run. Keep a result as test data to try the rest without paying for it again.
 - Resume a run that failed, was cancelled or was cut short, even by a crash. Finished steps are not run again.
 - Run several workflows at once, in several projects. You choose how many; the others wait for their turn.
-- Set a budget: the run stops when it is exceeded.
+- Set a budget for a pipeline: the run stops when it is exceeded. Set one for the month: you are warned at 80%, then when it is used up.
+- Search the whole history, see when each step ran and which files changed, compare two runs, and run again from any step.
 
 A workflow with a trigger starts by itself only after you turn it on, on this computer, while AgentFlow is open. A project you download never starts anything by itself, and the steps that ask still wait for you.
 

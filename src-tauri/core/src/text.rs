@@ -18,6 +18,12 @@ pub fn tail(s: &str, max: usize) -> &str {
     &s[start..]
 }
 
+/// Without accents nor capitals, to compare what was typed with what is written.
+pub fn plain(text: &str) -> String {
+    use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+    text.nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
+}
+
 /// A text inside an address: nothing in it can add a parameter or change the path.
 pub fn percent_encode(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
@@ -41,5 +47,10 @@ mod tests {
         assert_eq!(head("abc", 10), "abc");
         assert_eq!(tail("abc", 2), "bc");
         assert_eq!(tail("é", 1), "");
+    }
+
+    #[test]
+    fn accents_and_capitals_do_not_count() {
+        assert_eq!(plain("Déploiement ÉTÉ"), "deploiement ete");
     }
 }

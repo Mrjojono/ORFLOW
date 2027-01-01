@@ -3,7 +3,7 @@ import { useProjectStore } from "../stores/projectStore";
 import { inProgress, useRunStore } from "../stores/runStore";
 import { studioRun } from "../hooks/useStudioRun";
 import { useSettingsStore } from "../stores/settingsStore";
-import { useUIStore } from "../stores/uiStore";
+import { useUIStore, type Earlier } from "../stores/uiStore";
 import type { Part } from "../types/run";
 import { validatePipeline } from "./validatePipeline";
 
@@ -11,7 +11,7 @@ import { validatePipeline } from "./validatePipeline";
  * The only way to start or stop the run of the open pipeline, from the button and from the keyboard alike:
  * checks, then the window that shows the inputs and the cost. Nothing runs before that.
  */
-export async function requestRun(part: Part | null = null) {
+export async function requestRun(part: Part | null = null, after: Earlier | null = null) {
   const { addToast, focusNode, askToRun } = useUIStore.getState();
   const run = studioRun();
   if (run && inProgress(run)) {
@@ -23,7 +23,7 @@ export async function requestRun(part: Part | null = null) {
   const { currentPipeline } = usePipelineStore.getState();
   if (!currentPipeline) return;
   if (!useSettingsStore.getState().settings.claude_cli_path || !useProjectStore.getState().currentProject) {
-    askToRun("setup", part);
+    askToRun("setup", part, after);
     return;
   }
   const problems = validatePipeline(currentPipeline);
@@ -32,5 +32,5 @@ export async function requestRun(part: Part | null = null) {
     addToast(message, severity, nodeId ? () => focusNode(nodeId) : undefined);
   }
   if (errors.length) return;
-  if (await useProjectStore.getState().ensureTrusted()) askToRun("inputs", part);
+  if (await useProjectStore.getState().ensureTrusted()) askToRun("inputs", part, after);
 }
