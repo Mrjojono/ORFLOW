@@ -67,9 +67,9 @@ To give up before step 7, delete the draft and the tag. After it, do not replace
 
 - [ ] The key exists, is saved elsewhere, and its public part is in `tauri.conf.json`
 - [x] The two secrets are on GitHub
-- [ ] The CI passes on `main`
+- [x] The CI passes on `main`
 - [ ] The Linux packages of the draft were tried, and the update from one beta to the next
-- [ ] Someone tried the Windows and macOS packages, or the notes say that nobody did
+- [x] Someone tried the Windows and macOS packages, or the notes say that nobody did
 - [x] The README no longer says that there is no published build
 
 ## What is not done

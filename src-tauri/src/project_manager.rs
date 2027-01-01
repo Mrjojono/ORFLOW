@@ -197,19 +197,47 @@ pub fn remove_recent_project(app: AppHandle, project_path: String) -> Result<(),
 
 #[tauri::command]
 pub fn detect_project_from_cwd() -> Result<Option<String>, String> {
-    let cwd = std::env::current_dir().map_err(|e| format!("Failed to get cwd: {}", e))?;
-    let mut dir = cwd.as_path();
+    let cwd = started_in().map_err(|e| format!("Failed to get cwd: {}", e))?;
+    Ok(project_around(&cwd))
+}
+
+/// The folder from which the user started the app. An AppImage moves to its own content, and
+/// leaves the real one in `OWD`. A terminal can be an AppImage too, and passes its own on.
+fn started_in() -> std::io::Result<PathBuf> {
+    let var = |name| std::env::var_os(name).map(PathBuf::from);
+    if let (true, Some(image), Some(before)) = (cfg!(target_os = "linux"), var("APPDIR"), var("OWD")) {
+        if std::env::current_exe()?.starts_with(image) {
+            return Ok(before);
+        }
+    }
+    std::env::current_dir()
+}
+
+fn project_around(start: &Path) -> Option<String> {
+    let mut dir = start;
     // Started from a menu, the app is in the home folder. Its `.claude` holds Claude's own
     // settings: it is not a project.
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
 
     loop {
         if home.as_deref() != Some(dir) && dir.join(".claude").exists() {
-            return Ok(Some(dir.to_string_lossy().to_string()));
+            return Some(dir.to_string_lossy().to_string());
         }
-        match dir.parent() {
-            Some(parent) => dir = parent,
-            None => return Ok(None),
-        }
+        dir = dir.parent()?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_is_found_from_one_of_its_folders() {
+        let root = std::env::temp_dir().join(format!("agentflow-around-{}", std::process::id()));
+        fs::create_dir_all(root.join("shop/src/cart")).unwrap();
+        fs::create_dir_all(root.join("shop/.claude")).unwrap();
+        let found = project_around(&root.join("shop/src/cart"));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(found, Some(root.join("shop").to_string_lossy().to_string()));
     }
 }

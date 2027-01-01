@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions up to 0.2.2 are those of the original project, [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow). This project goes on from there.
 
+## [Unreleased]
+
+### Fixed
+
+- Started from a terminal, the AppImage opens the project of the current folder, as the other packages do
+
 ## [0.3.0-beta.1] - 2027-01-01
 
 First version of this project. It has its own identity: it is installed next to the original app, and does not take over its history nor its settings. Workflows are files of your projects, so they are still there; older ones are converted when you open them, after a few questions.

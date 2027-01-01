@@ -10,6 +10,10 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 
 > **Credits.** AgentFlow started from [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) by Jade Soriano, under the MIT licence. It is now developed on its own.
 
+## Download
+
+**[Get the latest version](https://github.com/Mrjojono/agent-flow/releases)** for [Linux](docs/USER-GUIDE.md), Windows or macOS (Apple silicon). Nobody has tried the Windows and macOS packages yet: [tell us](https://github.com/Mrjojono/agent-flow/issues) how it goes.
+
 ## What it does
 
 ### Draw a workflow
@@ -100,7 +104,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 8 | Agent monitor, history and budgets | Done |
 | 9 | Project hub: context, tasks, feedback | Done |
 | 10 | Agents and model services (GitHub, webhooks, n8n and MCP come after 1.0) | In progress |
-| 11 | Quality, release | In progress |
+| 11 | Quality, release | First beta published, 1.0 after real use |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). Packages are on the [releases page](https://github.com/Mrjojono/agent-flow/releases). They are betas: the app is tried on Linux only, and nobody has tried the Windows and macOS packages yet. What changed since the original project is in the [changelog](CHANGELOG.md).
 
