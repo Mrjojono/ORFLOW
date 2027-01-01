@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { Workflow } from "lucide-react";
 import { Dialog, DialogBody } from "./ui/dialog";
 
@@ -21,6 +23,11 @@ interface AboutModalProps {
 }
 
 export default function AboutModal({ open, onClose }: AboutModalProps) {
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion().then(setVersion, () => {});
+  }, []);
+
   return (
     <Dialog open={open} onClose={onClose} icon={<Workflow />} title="About AgentFlow" className="max-w-xl">
       <DialogBody className="flex flex-col gap-6 text-sm">
@@ -129,7 +136,8 @@ export default function AboutModal({ open, onClose }: AboutModalProps) {
             <li>
               <strong className="font-medium text-foreground">No data collection.</strong>{" "}
               AgentFlow does not collect, transmit, or store any telemetry,
-              analytics, or usage data. Zero network calls to external services.
+              analytics, or usage data. By itself, it only asks GitHub once a day
+              whether there is a new version, which you can turn off in the settings.
             </li>
             <li>
               <strong className="font-medium text-foreground">Not an AI/LLM.</strong>{" "}
@@ -185,9 +193,13 @@ export default function AboutModal({ open, onClose }: AboutModalProps) {
         </section>
 
         {/* Version */}
-        <p className="border-t border-border-subtle pt-4 text-xs text-subtle">
-          AgentFlow v0.2.0 — Built with Tauri, React, and TypeScript
-        </p>
+        <div className="flex flex-col gap-1 border-t border-border-subtle pt-4 text-xs text-subtle">
+          <p>AgentFlow {version} — Built with Tauri, React, and TypeScript</p>
+          <p>
+            An independent fork of jadessoriano/agent-flow. Copyright (c) 2026 Jade Soriano.
+            MIT License: the whole text comes with the app.
+          </p>
+        </div>
       </DialogBody>
     </Dialog>
   );

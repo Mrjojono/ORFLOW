@@ -5,7 +5,7 @@ import type { NodeType } from "./nodeTypes";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AgentInfo, AgentContent } from "../types/agent";
-import type { AppSettings } from "../types/settings";
+import type { AppSettings, UpdateCheck } from "../types/settings";
 import type { Brief, BriefView, ProjectInfo, RecentProjects } from "../types/project";
 import type { Pipeline, PipelineInfo, Sample } from "../types/pipeline";
 import type { Budget, How, RunDetails, RunFilter, RunPage, RunView, RunRow, TriggerView, UsageStats } from "../types/run";
@@ -275,6 +275,20 @@ export interface RunEstimate {
 
 export async function estimateRun(pipeline: Pipeline, projectPath: string, how: How): Promise<RunEstimate> {
   return invoke("estimate_run", { pipeline, projectPath, how });
+}
+
+// New versions of the app
+export async function checkUpdate(): Promise<UpdateCheck> {
+  return invoke("check_update");
+}
+
+export async function downloadUpdate(): Promise<void> {
+  return invoke("download_update");
+}
+
+/** `false`: it is installed, but a run started meanwhile. Ask again to restart. */
+export async function installUpdate(stopRuns: boolean): Promise<boolean> {
+  return invoke("install_update", { stopRuns });
 }
 
 // Settings

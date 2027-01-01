@@ -9,12 +9,14 @@ import { spent, useBudgetStore } from "./stores/budgetStore";
 import { useTaskStore } from "./stores/taskStore";
 import { useTriggerStore } from "./stores/triggerStore";
 import { useUIStore } from "./stores/uiStore";
+import { useUpdateStore } from "./stores/updateStore";
 import { startWatching, stopWatching } from "./lib/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isFinished, type TriggerView } from "./types/run";
 import { showRun } from "./lib/actions";
-import { folderName, liveRuns } from "./lib/runs";
+import { mayLeave } from "./lib/leaving";
+import { folderName } from "./lib/runs";
 import { studioRun } from "./hooks/useStudioRun";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import WelcomeScreen from "./components/WelcomeScreen";
@@ -24,6 +26,7 @@ import SidePanel from "./components/panels/SidePanel";
 import Dock from "./components/panels/Dock";
 import Sidebar from "./components/Sidebar";
 import CommandPalette from "./components/CommandPalette";
+import UpdateDialog from "./components/UpdateDialog";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Monitor from "./components/pages/Monitor";
 import Projects from "./components/pages/Projects";
@@ -40,6 +43,8 @@ const MemoTopBar = memo(TopBar);
 const MemoBottomBar = memo(BottomBar);
 
 const MODULES = { monitor: Monitor, projects: Projects, history: HistoryPage, integrations: Integrations, settings: SettingsPage };
+
+const DAY = 24 * 60 * 60 * 1000;
 
 export default function App() {
   const currentProject = useProjectStore((s) => s.currentProject);
@@ -68,23 +73,19 @@ export default function App() {
 
   useEffect(() => useRunStore.getState().setProject(projectPath ?? null), [projectPath]);
 
+  // A new version is only looked for and announced: the user decides the rest
+  useEffect(() => {
+    if (!settings.check_updates) return;
+    const check = () => void useUpdateStore.getState().check(true);
+    check();
+    const timer = setInterval(check, DAY);
+    return () => clearInterval(timer);
+  }, [settings.check_updates]);
+
   // Settle unsaved changes before the window closes
   useEffect(() => {
     const unlisten = getCurrentWindow().onCloseRequested(async (event) => {
-      let leave = await usePipelineStore.getState().leavePipeline().catch(() => true);
-      const count = liveRuns(useRunStore.getState().runs).length;
-      if (leave && count > 0) {
-        const answer = await useUIStore.getState().ask({
-          title: count === 1 ? "A run is in progress" : `${count} runs are in progress`,
-          message: `Closing the app stops ${count === 1 ? "it" : "them"}. You will be able to resume from the run history.`,
-          buttons: [
-            { value: "stay", label: "Keep running", style: "primary" },
-            { value: "close", label: "Stop and close", style: "danger" },
-          ],
-        });
-        leave = answer === "close";
-      }
-      if (!leave) event.preventDefault();
+      if (!(await mayLeave("close"))) event.preventDefault();
     });
     return () => {
       unlisten.then((fn) => fn());
@@ -204,6 +205,7 @@ export default function App() {
         </div>
       </div>
       <CommandPalette />
+      <UpdateDialog />
       <ToastStack />
     </div>
   );

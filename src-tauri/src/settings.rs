@@ -17,6 +17,9 @@ pub struct AppSettings {
     pub theme: String,
     #[serde(default = "default_true")]
     pub notifications_enabled: bool,
+    /// Look for a new version when the app starts, then each day.
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
     /// Runs at the same time. The others wait.
     #[serde(default = "default_limit")]
     pub max_runs: usize,
@@ -34,6 +37,7 @@ impl Default for AppSettings {
             claude_cli_path: None,
             theme: "dark".to_string(),
             notifications_enabled: true,
+            check_updates: true,
             max_runs: default_limit(),
             keep_days: None,
             month_budget_usd: None,

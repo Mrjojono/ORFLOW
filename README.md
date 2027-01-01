@@ -98,16 +98,18 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 8 | Agent monitor, history and budgets | Done |
 | 9 | Project hub: context, tasks, feedback | Done |
 | 10 | Agents and model services (GitHub, webhooks, n8n and MCP come after 1.0) | In progress |
-| 11 | Quality, release | Planned |
+| 11 | Quality, release | In progress |
 
-Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.
+Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically. What changed since the original project is in the [changelog](CHANGELOG.md).
 
 ## Getting Started
+
+The [user guide](docs/USER-GUIDE.md) explains how to install AgentFlow, make a first workflow, update the app and find your data. What follows is to run it from source.
 
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) 20+
-- [Rust](https://rustup.rs/) 1.77.2+
+- [Rust](https://rustup.rs/) 1.94.1+
 - [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) installed and authenticated
 - System dependencies for Tauri:
   - **Linux**: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libdbus-1-dev`
@@ -140,7 +142,9 @@ npm run tauri build
 Outputs platform-specific installers in `src-tauri/target/release/bundle/`:
 - **Linux**: `.deb`, `.AppImage`
 - **macOS**: `.dmg`
-- **Windows**: `.msi`, `.exe`
+- **Windows**: `.exe`
+
+A copy built this way does not update itself. [RELEASING.md](docs/RELEASING.md) says how versions are signed and published.
 
 ### Checks
 
@@ -276,4 +280,6 @@ AI Task steps go through Claude Code, with your own settings, MCP servers and sk
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+[MIT License](LICENSE), copyright (c) 2026 Jade Soriano.
+
+AgentFlow is an independent fork of [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow), whose author is not involved in it: report problems [here](https://github.com/Mrjojono/agent-flow/issues).

@@ -2,6 +2,8 @@ export interface AppSettings {
   claude_cli_path: string | null;
   theme: string;
   notifications_enabled: boolean;
+  /** Look for a new version when the app starts, then each day. */
+  check_updates: boolean;
   /** Runs at the same time. The others wait. */
   max_runs: number;
   /** Days during which results and logs are kept. `null`: for ever. */
@@ -23,3 +25,8 @@ export interface CliDetectResult {
   version: string | null;
   source: string | null;
 }
+
+export type UpdateCheck =
+  | { state: "off"; why: string }
+  | { state: "latest" }
+  | { state: "found"; version: string; notes: string | null };
