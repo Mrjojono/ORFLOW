@@ -46,6 +46,7 @@ agent-flow/
 │   │   ├── shell.rs        # Gives data to bash scripts without turning it into code
 │   │   ├── policy.rs       # Allowed, to confirm, blocked
 │   │   ├── secrets.rs      # System keychain, hiding values
+│   │   ├── brief.rs        # What AI steps are told about a project: instructions, documents, usual model
 │   │   ├── projects.rs     # Open projects, trust, limits on paths
 │   │   ├── pipelines.rs    # Pipeline files, agent markdown
 │   │   ├── formats.rs      # Numbered changes of the file format, questions for older files
@@ -93,6 +94,9 @@ agent-flow/
 - **Models**: a price or a new model goes in both `core/src/models.rs` and `src/data/models.ts`. A cost that is not known stays unknown, never zero. Tests use the mock client of the SDK, never the real API.
 - **Secrets**: `secrets.rs` only. Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
 - **Projects**: a command that takes a path starts with `projects::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
+- **What AI steps know of the project**: `.claude/agentflow.json`, only through `brief.rs`, read once per run (`run.brief`). A kind of step takes it with `step.brief(usual share)` and must include it in `task()`, so that a changed instruction runs the step again. Documents never leave the project, even by a link. A file that cannot be read fails the AI steps, and is never overwritten.
+- **Changing project**: `projectStore` empties everything of the one before (`forget()`): a new store about a project must be added there. What is typed is saved with the path of the project it was typed in.
+- **Page of a project**: `showProject(view)`. Its secrets, rules and budget are there; the settings only hold what concerns all projects.
 - **Rules**: `policy.rs` decides if a command runs, asks or is blocked. Claude gets the same rules through `claude_args`.
 - **Several runs**: `Engine` keeps them in a line, up to `max_runs` at once and never the same pipeline of a project twice. Anything about a run takes its id. Lock the line before a run, never the other way.
 - **Events of a run**: only through `run.journal`, which numbers, keeps and shows them, and always while holding the run when its state changes: `live()` relies on it. After a reload, `restoreRuns()` takes the views, then applies the events that follow them.

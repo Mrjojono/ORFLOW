@@ -148,7 +148,7 @@ impl Secrets {
         match self.values.get(name) {
             Some(Ok(value)) => Ok(value),
             Some(Err(why)) => Err(format!("Secret {} cannot be used: {}", name, why)),
-            None => Err(format!("Secret {} does not exist. Add it in the Variables panel", name)),
+            None => Err(format!("Secret {} does not exist. Add it in the page of the project, or in the Variables panel", name)),
         }
     }
 

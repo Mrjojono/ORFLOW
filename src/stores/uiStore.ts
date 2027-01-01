@@ -11,6 +11,7 @@ export type PanelView = "library" | "editor" | "nodeConfig" | "edgeConfig" | "pi
 export type DockView = "liveLog" | "errorLog";
 
 export type HistoryView = "runs" | "usage";
+export type ProjectView = "overview" | "context" | "access";
 
 /** An earlier run whose results are used, and what it was given. */
 export interface Earlier {
@@ -66,6 +67,9 @@ interface UIState {
   examine: (run: string | null) => void;
   historyView: HistoryView;
   setHistoryView: (view: HistoryView) => void;
+  /** Part of the page of the project. */
+  projectView: ProjectView;
+  showProject: (view: ProjectView) => void;
   /** What was spent: where warnings about a budget lead. */
   showUsage: () => void;
 
@@ -132,6 +136,8 @@ export const useUIStore = create<UIState>((set, get) => ({
   examine: (examined) => set({ examined }),
   historyView: "runs",
   setHistoryView: (historyView) => set({ historyView }),
+  projectView: "overview",
+  showProject: (projectView) => set({ page: "projects", projectView }),
   showUsage: () => set({ page: "history", historyView: "usage" }),
 
   panelView: null,

@@ -81,7 +81,7 @@ async fn go_with(
             pipeline_id: None, project_path: None, started_at: String::new(), node_results: HashMap::new(), current_node: None, total_cost_usd: 0.0, how: Default::default() },
         questions: HashMap::new(), cancel_tx, pause_tx, paused: Default::default(), orders: Default::default() });
     let orders = e.run.lock().await.as_ref().unwrap().orders.clone();
-    let run = Arc::new(Run { journal: Arc::new(Journal::new(Arc::new(Silent), None)), pool: e.pool.clone(), id: id.into(), cli_path: cli.into(),
+    let run = Arc::new(Run { brief: crate::brief::read(project_path), journal: Arc::new(Journal::new(Arc::new(Silent), None)), pool: e.pool.clone(), id: id.into(), cli_path: cli.into(),
         project_path: e.dir.to_str().unwrap().into(), active: e.run.clone(), cancel, pause, paused: Default::default(), how: Default::default(), prior, recorded: HashMap::new(),
         secrets: secrets::Secrets::new(secrets.iter().map(|(k, v)| (k.to_string(), Ok(v.to_string()))).collect()),
         confirmed: Default::default(), lanes: Default::default(), works: Default::default(), orders });
@@ -2324,4 +2324,38 @@ async fn a_run_tells_which_files_changed() {
     let files = crate::db::get_run_files(&e.pool, &id).await.unwrap().unwrap();
     assert_eq!((files.created, files.changed, files.deleted), (vec!["src/new.txt".to_string()], vec!["kept.txt".to_string()], vec!["old.txt".to_string()]));
     assert_eq!(crate::db::get_run_files(&e.pool, "unknown").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn ai_steps_know_the_project() {
+    let e = env("brief").await;
+    let cli = fake_cli(&e, r#"cat >> told; echo "$@" >> options; echo '{"type":"result","is_error":false,"result":"ok"}'"#);
+    std::fs::write(e.dir.join("spec.md"), "the spec").unwrap();
+    let project = e.dir.to_string_lossy().to_string();
+    let brief = serde_json::json!({"instructions": "Write in French.", "documents": [{"path": "spec.md", "about": "the cart"}], "model": "haiku"});
+    crate::brief::save(&project, serde_json::from_value(brief).unwrap()).unwrap();
+    let set = |mut n: PipelineNode, project: &str| { n.config.insert("project".into(), project.into()); n };
+    let mut own = set(node("own", "ai-task", "/review three"), "none");
+    own.model = Some("opus".into());
+    let p = pipe(vec![node("all", "ai-task", "/review one"), set(node("some", "ai-task", "/review two"), "instructions"), own],
+        vec![edge("all", "some", None), edge("some", "own", None)]);
+    assert_eq!(go(&e, "r1", &p, &cli, None).await, "success");
+    let told = read(&e, "told");
+    let (one, rest) = told.split_once("/review two").unwrap();
+    let (two, three) = rest.split_once("/review three").unwrap();
+    assert!(one.starts_with("/review one") && one.contains("Write in French.") && one.contains("- spec.md: the cart"), "{one}");
+    assert!(two.contains("Write in French.") && !two.contains("spec.md") && !three.contains("French"), "{told}");
+    let options: Vec<_> = read(&e, "options").lines().map(|l| l.contains("--model haiku")).collect();
+    assert_eq!(options, [true, true, false], "its usual model, unless the step has its own");
+
+    // What was told is part of what a resumed step compares
+    assert_eq!(go(&e, "r2", &p, &cli, Some("r1")).await, "success");
+    assert_eq!(read(&e, "options").lines().count(), 3, "nothing changed: nothing runs again");
+    let changed = serde_json::json!({"instructions": "Write in English.", "model": "haiku"});
+    crate::brief::save(&project, serde_json::from_value(changed).unwrap()).unwrap();
+    assert_eq!(go(&e, "r3", &p, &cli, Some("r1")).await, "success");
+    assert!(read(&e, "options").lines().count() > 3 && read(&e, "told").contains("Write in English."));
+
+    std::fs::write(e.dir.join(".claude/agentflow.json"), "{").unwrap();
+    assert_eq!(go(&e, "r4", &p, &cli, None).await, "failed", "not silently without its instructions");
 }

@@ -5,7 +5,7 @@ import { formatCost, formatMoment, formatMs, formatTokens } from "../../lib/form
 import { budgetName, levelOf } from "../../lib/budgets";
 import { startOf, type Period } from "../../lib/period";
 import { folderName } from "../../lib/runs";
-import { MODEL_OPTIONS } from "../../data/models";
+import { modelName } from "../../data/models";
 import { useBudgetStore } from "../../stores/budgetStore";
 import { useRunStore } from "../../stores/runStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -59,10 +59,11 @@ function CostRow({ name, cost, max, details, className, onOpen }: {
 function Budgets({ projectPath }: { projectPath: string | null }) {
   const budgets = useBudgetStore((s) => s.budgets).filter((b) => !b.project_path || !projectPath || b.project_path === projectPath);
   const goTo = useUIStore((s) => s.goTo);
+  const showProject = useUIStore((s) => s.showProject);
   return (
     <SheetSection
       title="Budgets of This Month"
-      action={<Button size="sm" variant="ghost" onClick={() => goTo("settings")}>{budgets.length ? "Change" : "Set a budget"}</Button>}
+      action={<Button size="sm" variant="ghost" onClick={() => (projectPath ? showProject("access") : goTo("settings"))}>{budgets.length ? "Change" : "Set a budget"}</Button>}
       className="gap-3"
     >
       {budgets.length === 0 && <p className="text-xs text-subtle">None. With a budget, you are warned before it is used up.</p>}
@@ -90,8 +91,6 @@ function Budgets({ projectPath }: { projectPath: string | null }) {
     </SheetSection>
   );
 }
-
-const modelName = (id: string) => (id ? MODEL_OPTIONS.find((m) => m.value === id)?.label ?? id : "Not recorded");
 
 export default memo(function CostDashboard({ projectPath, period }: { projectPath: string | null; period: Period }) {
   const [stats, setStats] = useState<UsageStats | null>(null);
@@ -180,7 +179,7 @@ export default memo(function CostDashboard({ projectPath, period }: { projectPat
           {stats.models.map((m) => (
             <CostRow
               key={m.model}
-              name={modelName(m.model)}
+              name={m.model ? modelName(m.model) : "Not recorded"}
               cost={m.cost_usd}
               max={topModel}
               details={[

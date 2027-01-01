@@ -61,6 +61,8 @@ pub fn run() {
             project_manager::trust_project,
             project_manager::get_policy,
             project_manager::set_policy,
+            project_manager::get_brief,
+            project_manager::set_brief,
             project_manager::init_project,
             project_manager::get_recent_projects,
             project_manager::add_recent_project,

@@ -19,7 +19,12 @@ interface AgentState {
     content: string,
   ) => Promise<string>;
   clearSelection: () => void;
+  /** Another project is going to be open. */
+  reset: () => void;
 }
+
+/** Only the answer to the latest request counts: an older one can be about another project. */
+let latest = 0;
 
 export const useAgentStore = create<AgentState>((set, get) => ({
   agents: [],
@@ -29,13 +34,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   saving: false,
 
   loadAgents: async (projectPath: string) => {
-    if (get().loading) return; // prevent re-entrant refresh loop
+    const request = ++latest;
     set({ loading: true });
     try {
       const agents = await api.listAgents(projectPath);
-      set({ agents, loading: false });
+      if (request === latest) set({ agents, loading: false });
     } catch {
-      set({ loading: false, agents: [] });
+      if (request === latest) set({ loading: false, agents: [] });
     }
   },
 
@@ -85,5 +90,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   clearSelection: () => {
     set({ selectedAgent: null });
+  },
+
+  reset: () => {
+    latest++;
+    set({ agents: [], selectedAgent: null, loading: false });
   },
 }));

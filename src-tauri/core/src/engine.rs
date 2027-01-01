@@ -467,6 +467,7 @@ impl Engine {
             prior,
             recorded,
             secrets: Default::default(),
+            brief: Ok(Default::default()),
             confirmed: Default::default(),
             lanes: Default::default(),
             works: Default::default(),
@@ -506,6 +507,7 @@ impl Engine {
     fn execute(self, ready: Ready) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
         Box::pin(async move {
             let Ready { mut run, pipeline, inputs } = ready;
+            run.brief = crate::brief::read(&run.project_path);
             // The system may ask to unlock the keychain: only when it is needed.
             let uses_secrets = |n: &PipelineNode| {
                 // Another pipeline: what it uses is only known once it is read.

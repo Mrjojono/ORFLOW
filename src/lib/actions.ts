@@ -33,7 +33,7 @@ export const openPipelineInStudio = (path: string) =>
 
 export const switchProject = (path: string) =>
   attempt("Open", async () => {
-    if (await useProjectStore.getState().openProject(path)) useUIStore.getState().goTo("studio");
+    if (await useProjectStore.getState().openProject(path)) useUIStore.getState().showProject("overview");
   });
 
 /** Ask for a folder, then open it. */

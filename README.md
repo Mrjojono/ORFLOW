@@ -57,6 +57,12 @@ The monitor shows what runs in all your projects, the questions that wait for yo
 
 ![One agent at work: its task, its tools and its log](docs/images/agent.png)
 
+### Give each project its context
+
+Each project has its page: what runs, what it costs, its workflows and its latest runs. Write there the instructions that every AI step must follow, and list the documents that help to work on it. Claude Code receives the list and opens what it needs; an LLM step receives the instructions, and the documents if you ask for them. A step can also be told nothing. Secrets, rules and the budget of the month are on the same page.
+
+![The page of a project](docs/images/project.png)
+
 ### Keep track of costs
 
 Each run is recorded on your machine, with its results and what it cost, according to Claude Code or to the public prices of the API. The history and the costs are those of the project that is open; costs can also be seen for all projects together. Any past run can be shown again on its canvas, with its logs. They stay on your disk until you choose, in the settings, to delete the old ones.
@@ -79,7 +85,9 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 5 | An engine that is easy to extend | Done |
 | 6 | Several projects and runs at once | Done |
 | 7 | New steps: logic, HTTP and LLM calls, triggers | Done |
-| 8 to 11 | Agent monitor, project hub, integrations, release | Planned |
+| 8 | Agent monitor, history and budgets | Done |
+| 9 | Project hub: context, tasks, feedback | In progress |
+| 10 to 11 | Integrations, release | Planned |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.
 
@@ -152,7 +160,7 @@ Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expect
 | `$NAME` | A variable of the pipeline |
 | `$LOOP_ITEM`, `$LOOP_INDEX`, `$LOOP_COUNT` | The current item, its position and the number of items |
 | `{output.step-id.name}` | One named part of a result: of an LLM or HTTP step, for instance |
-| `$secret.NAME` | A secret saved in the Variables panel |
+| `$secret.NAME` | A secret saved in the page of the project or in the Variables panel |
 
 A step waits for the results it mentions, even without a link to them.
 
@@ -163,7 +171,7 @@ In an HTTP step, a result cannot leave its place in the address or in the JSON t
 ## Security
 
 - **Trust.** A project you open for the first time can be read, but nothing runs in it until you say that you trust it.
-- **Confirmations.** `git push`, recursive deletions, deployments and a few others show you the command and wait for your answer. Change the rules of each project in the settings: allowed, ask me, blocked. Claude Code gets the same rules, and is refused what would need an answer.
+- **Confirmations.** `git push`, recursive deletions, deployments and a few others show you the command and wait for your answer. Change the rules in the page of each project: allowed, ask me, blocked. Claude Code gets the same rules, and is refused what would need an answer.
 - **Secrets** are kept in the keychain of your system. Only the steps that name a secret receive it, it is never sent to a model by an LLM step nor to another server than the one you wrote, and its value is hidden in the logs and in the history.
 
 The rules prevent accidents. They do not stop a script written to get around them, and a step that runs has all your rights: only trust projects whose author you trust.
@@ -176,6 +184,7 @@ your-project/
     agents/                     # Claude Code agents
       test-writer.md
       _pipeline--release.md     # Generated: lets Claude Code run the pipeline without the app
+    agentflow.json              # Instructions, documents and usual model, for AI steps
     pipelines/
       release.pipeline.json     # The pipeline itself
 ```

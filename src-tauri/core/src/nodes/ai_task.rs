@@ -1,6 +1,7 @@
 //! Gives a task to Claude Code.
 
-use super::{Boxed, Field, Input, Manifest, NodeKind};
+use super::{choice, Boxed, Field, Input, Manifest, NodeKind};
+use crate::brief::Share;
 use crate::pipelines::{safe_name_of, PipelineNode};
 use crate::process::Outcome;
 use crate::projects;
@@ -31,17 +32,28 @@ impl NodeKind for AiTask {
     }
 
     fn task(&self, step: &Step) -> String {
-        step.prompt()
+        prompt(step).unwrap_or_else(|e| e)
     }
 
     fn run<'a>(&'a self, step: &'a Step) -> Boxed<'a, Outcome> {
         Box::pin(async {
-            match command(step) {
-                Ok(command) => step.execute(command, Some(step.prompt()), true).await,
+            match command(step).and_then(|command| Ok((command, prompt(step)?))) {
+                Ok((command, prompt)) => {
+                    if let Some(given) = step.brief(Share::All).ok().and_then(|(brief, share)| brief.summary(share)) {
+                        step.log(given);
+                    }
+                    step.execute(command, Some(prompt), true).await
+                }
                 Err(e) => step.refuse(e),
             }
         })
     }
+}
+
+/// Its task, then what it has to know of the project.
+fn prompt(step: &Step) -> Result<String, String> {
+    let (brief, share) = step.brief(Share::All)?;
+    Ok(format!("{}{}", step.prompt(), brief.for_agent(share)))
 }
 
 fn command(step: &Step) -> Result<Command, String> {
@@ -119,6 +131,9 @@ pub fn ai_task() -> AiTask {
             Field { help: "A Claude agent of this project, or none to use the instructions only", ..Field::new("agent", "Agent", Input::Agent) },
             Field { help: "Haiku is the fastest, Opus the most capable", ..Field::new("model", "Model", Input::Model) },
             Field { advanced: true, help: "Names of MCP servers. The run does not start if one is missing.", placeholder: "e.g., mcp-atlassian, github-mcp", ..Field::new("requires_tools", "MCP tools required", Input::List) },
+            Field { advanced: true, help: "Its instructions and the list of its documents, written in the page of the project", ..Field::new("config.project", "What it is told about the project", Input::Choice {
+                options: vec![choice("", "Instructions and documents"), choice("instructions", "Instructions only"), choice("none", "Nothing")],
+            }) },
             Field { help: "Skips this step when its instructions are the same as last time", ..Field::new("cache", "Reuse the result if nothing changed", Input::Switch) },
         ],
         how_to_use: "Ask Claude to perform a task. Put the prompt in \"instructions\".",

@@ -8,7 +8,7 @@ import { useUIStore } from "../../stores/uiStore";
 import { agentsOf, countBusy } from "../../lib/agents";
 import { useElapsed } from "../../hooks/useElapsed";
 import { pause, resume, showRun } from "../../lib/actions";
-import { formatCost, formatDuration, formatMoment, formatMs } from "../../lib/format";
+import { formatCost, formatMoment, formatMs } from "../../lib/format";
 import { addToast } from "../../lib/errorReporter";
 import { busyPipelines, folderName, liveRuns, needsAttention, statusName, unusual } from "../../lib/runs";
 import { isFinished, type RunRow } from "../../types/run";
@@ -17,6 +17,7 @@ import { Badge } from "../ui/badge";
 import AgentLine from "./AgentLine";
 import AgentPanel from "./AgentPanel";
 import Planned from "./Planned";
+import RunLine from "./RunLine";
 import { Button } from "../ui/button";
 import { Block, Page } from "../ui/page";
 import { Status, StatusIcon } from "../ui/status";
@@ -108,7 +109,6 @@ export default function Monitor() {
   const limit = useSettingsStore((s) => s.settings.max_runs);
   const goTo = useUIStore((s) => s.goTo);
   const showUsage = useUIStore((s) => s.showUsage);
-  const examine = useUIStore((s) => s.examine);
   const low = useBudgetStore((s) => s.budgets).filter((b) => levelOf(b) !== "fine");
   const live = liveRuns(runs);
   const current = live.filter((r) => r.state.status !== "queued");
@@ -181,15 +181,7 @@ export default function Monitor() {
 
           {past.length > 0 && (
             <Block title={`Latest runs in ${project?.name}`} action={<Button size="sm" variant="ghost" onClick={() => goTo("history")}>All the history</Button>}>
-              {past.slice(0, 6).map((row) => (
-                <div key={row.id} className="flex items-center gap-3 px-4 py-2 text-xs text-subtle tabular-nums">
-                  <StatusIcon status={row.status} />
-                  <button type="button" onClick={() => { examine(row.id); goTo("history"); }} className="min-w-0 truncate text-sm text-secondary hover:text-foreground hover:underline">{row.pipeline_name}</button>
-                  <span className="flex min-w-0 flex-1 gap-1.5">{unusual(row.how).map((label) => <Badge key={label}>{label}</Badge>)}</span>
-                  {row.finished_at && <span>{formatDuration(row.started_at, row.finished_at)}</span>}
-                  <span className="min-w-28 text-right whitespace-nowrap">{formatMoment(row.started_at)}</span>
-                </div>
-              ))}
+              {past.slice(0, 6).map((row) => <RunLine key={row.id} row={row} />)}
             </Block>
           )}
         </Page>

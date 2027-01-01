@@ -1,11 +1,22 @@
 import { create } from "zustand";
-import type { ProjectInfo, RecentProject } from "../types/project";
+import type { Brief, BriefView, ProjectInfo, RecentProject } from "../types/project";
 import * as api from "../lib/tauri";
+import { useAgentStore } from "./agentStore";
 import { usePipelineStore } from "./pipelineStore";
 import { useUIStore } from "./uiStore";
 
 /** Can we leave the current project? Not without settling unsaved changes. Its runs go on. */
 const canLeave = () => usePipelineStore.getState().leavePipeline();
+
+/** Nothing of a project may stay on screen once another one is open. */
+function forget() {
+  usePipelineStore.getState().reset();
+  useAgentStore.getState().reset();
+  useUIStore.setState({ examined: null });
+}
+
+/** One at a time: each starts from what the one before it wrote. */
+let saving: Promise<unknown> = Promise.resolve();
 
 /** Resolves to null if the user gave no answer: they will be asked again. */
 async function askTrust(name: string, path: string): Promise<boolean | null> {
@@ -25,6 +36,8 @@ async function askTrust(name: string, path: string): Promise<boolean | null> {
 interface ProjectState {
   currentProject: ProjectInfo | null;
   recentProjects: RecentProject[];
+  /** What AI steps are told about it. `null`: not read yet, or not readable. */
+  about: BriefView | null;
   loading: boolean;
 
   /** Resolves to false if the user chose to stay. */
@@ -32,6 +45,10 @@ interface ProjectState {
   /** Is the project allowed to run things? Asks the user if it is not. */
   ensureTrusted: () => Promise<boolean>;
   setTrusted: (trusted: boolean) => Promise<void>;
+  /** Read it again: another program may have changed it. */
+  loadBrief: () => Promise<void>;
+  /** `path`: the project can have changed while the user was typing. */
+  saveBrief: (path: string, changes: Partial<Brief>) => Promise<void>;
   loadRecentProjects: () => Promise<void>;
   removeRecent: (path: string) => Promise<void>;
   detectFromCwd: () => Promise<void>;
@@ -41,6 +58,7 @@ interface ProjectState {
 export const useProjectStore = create<ProjectState>((set, get) => ({
   currentProject: null,
   recentProjects: [],
+  about: null,
   loading: true,
 
   openProject: async (path: string) => {
@@ -58,8 +76,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         info.has_claude_dir = true;
       }
       await api.addRecentProject(path);
-      if (switching) usePipelineStore.getState().reset();
-      set({ currentProject: info, loading: false });
+      if (switching) forget();
+      set({ currentProject: info, loading: false, ...(switching && { about: null }) });
+      // Its own page says what is wrong with it
+      get().loadBrief().catch(() => {});
       // Refresh recent list
       get().loadRecentProjects();
       return true;
@@ -82,6 +102,25 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (!(await askTrust(currentProject.name, currentProject.path))) return false;
     await get().setTrusted(true);
     return get().currentProject?.trusted === true;
+  },
+
+  loadBrief: async () => {
+    const path = get().currentProject?.path;
+    if (!path) return;
+    const about = await api.getBrief(path);
+    if (get().currentProject?.path === path) set({ about });
+  },
+
+  saveBrief: (path, changes) => {
+    const save = async () => {
+      // From the disk, and not from the screen: only what the user changed is replaced
+      const { brief } = await api.getBrief(path);
+      const about = await api.setBrief(path, { ...brief, ...changes });
+      if (get().currentProject?.path === path) set({ about });
+    };
+    const done = saving.then(save);
+    saving = done.catch(() => {});
+    return done;
   },
 
   loadRecentProjects: async () => {
@@ -116,7 +155,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   closeProject: async () => {
     if (!(await canLeave())) return;
-    usePipelineStore.getState().reset();
-    set({ currentProject: null });
+    forget();
+    set({ currentProject: null, about: null });
   },
 }));

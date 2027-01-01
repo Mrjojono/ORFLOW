@@ -2,11 +2,10 @@ import { useState, useEffect, useMemo, useRef, memo } from "react";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useDraft } from "../../hooks/useDraft";
 import { sameContent } from "../../lib/pipelineDiff";
+import { Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useProjectStore } from "../../stores/projectStore";
-import { listSecrets, setSecret, deleteSecret } from "../../lib/tauri";
-import { addToast } from "../../lib/errorReporter";
-import { KeyRound, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
-import { MODEL_OPTIONS } from "../../data/models";
+import { MODEL_OPTIONS, modelName } from "../../data/models";
+import Secrets from "./Secrets";
 import ValueField, { useResults } from "./ValueField";
 import { Button } from "../ui/button";
 import { CheckField } from "../ui/checkbox";
@@ -18,7 +17,6 @@ import { EmptyState, SheetBody, SheetSection } from "../ui/sheet";
 export default memo(function PipelineSettings() {
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const updatePipelineMeta = usePipelineStore((s) => s.updatePipelineMeta);
-  const currentProject = useProjectStore((s) => s.currentProject);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -28,13 +26,9 @@ export default memo(function PipelineSettings() {
   const [variables, setVariables] = useState<[string, string][]>([]);
   const [returns, setReturns] = useState<[string, string][]>([]);
   const results = useResults();
+  const ofProject = useProjectStore((s) => s.about?.brief.model);
   const [newKey, setNewKey] = useState("");
   const [newValue, setNewValue] = useState("");
-
-  // Secrets state
-  const [secrets, setSecrets] = useState<string[]>([]);
-  const [newSecretKey, setNewSecretKey] = useState("");
-  const [newSecretValue, setNewSecretValue] = useState("");
 
   // Same reference as long as none of the values shown here changes.
   const saved = useMemo(
@@ -82,23 +76,6 @@ export default memo(function PipelineSettings() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved]);
-
-  useEffect(() => {
-    if (!currentProject) return;
-    let cancelled = false;
-    listSecrets(currentProject.path)
-      .then((s) => { if (!cancelled) setSecrets(s); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [currentProject]);
-
-  /** The list shown is what is really saved, whatever happened. */
-  const changeSecrets = async (change: () => Promise<void>): Promise<boolean> => {
-    if (!currentProject) return false;
-    const done = await change().then(() => true, (e) => { addToast(String(e)); return false; });
-    await listSecrets(currentProject.path).then(setSecrets, () => {});
-    return done;
-  };
 
   useDraft(loaded === saved ? saved : undefined, values, (changes) => updatePipelineMeta(changes, `settings ${Object.keys(changes)}`));
 
@@ -158,7 +135,7 @@ export default memo(function PipelineSettings() {
         <SheetSection title="Claude">
           <Field label="Default Model" hint="Applied to all AI nodes unless overridden per-node.">
             {(id) => (
-              <Select id={id} value={defaultModel} onValueChange={setDefaultModel} options={[{ value: "", label: "(none)" }, ...MODEL_OPTIONS]} />
+              <Select id={id} value={defaultModel} onValueChange={setDefaultModel} options={[{ value: "", label: ofProject ? `Default (${modelName(ofProject)})` : "(none)" }, ...MODEL_OPTIONS]} />
             )}
           </Field>
           <Field label="Max Cost Budget (USD)" hint="Pipeline stops if total cost exceeds this limit. Leave empty for no limit.">
@@ -258,71 +235,7 @@ export default memo(function PipelineSettings() {
           </Button>
         </SheetSection>
 
-        {currentProject && (
-          <SheetSection
-            title="Secrets"
-            description={
-              <>
-                Kept in the keychain of your system, never in the project. Write {"$secret.KEY_NAME"} in a step: the value
-                is given to its command only, and hidden in the logs.
-              </>
-            }
-            className="gap-2"
-          >
-            {secrets.length > 0 && (
-              <ul className="divide-y divide-border-subtle rounded-md border border-border bg-field">
-                {secrets.map((key) => (
-                  <li key={key} className="flex items-center gap-2 py-0.5 pr-0.5 pl-2.5">
-                    <KeyRound className="size-3.5 shrink-0 text-subtle" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{key}</span>
-                    <span className="text-xs text-subtle">saved</span>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Delete the secret ${key}`}
-                      onClick={() => changeSecrets(() => deleteSecret(currentProject.path, key))}
-                      className="hover:enabled:text-danger"
-                    >
-                      <Trash2 className="!size-3.5" />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {/* Add new secret */}
-            <div className="flex gap-2">
-              <Input
-                aria-label="New secret name"
-                value={newSecretKey}
-                onChange={(e) => setNewSecretKey(e.target.value)}
-                placeholder="SECRET_KEY"
-                className="w-32 shrink-0 font-mono text-xs"
-              />
-              <Input
-                aria-label="New secret value"
-                type="password"
-                value={newSecretValue}
-                onChange={(e) => setNewSecretValue(e.target.value)}
-                placeholder="secret value"
-                className="text-xs"
-              />
-              <Button
-                size="icon"
-                title="Add"
-                onClick={async () => {
-                  const key = newSecretKey.trim();
-                  if (!key || !newSecretValue) return;
-                  if (!(await changeSecrets(() => setSecret(currentProject.path, key, newSecretValue)))) return;
-                  setNewSecretKey("");
-                  setNewSecretValue("");
-                }}
-              >
-                <Plus />
-              </Button>
-            </div>
-          </SheetSection>
-        )}
+        <Secrets />
       </SheetBody>
     </div>
   );

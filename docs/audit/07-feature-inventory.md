@@ -48,7 +48,7 @@
 | Annulation « à tout moment » | ✓ | **Fonctionnelle** | M4 et M6 corrigés au sprint 2 ; Windows non essayé |
 | Reprise après échec | ✓ | **Fonctionnelle** | M7 corrigé au sprint 2 ; aussi après une fermeture |
 | Nouvel essai, délai par nœud | ✓ | **Fonctionnelle** | Attente annulable depuis le sprint 2 |
-| Cache des résultats | ✓ | Partielle | Partagé entre projets (D5) |
+| Cache des résultats | ✓ | **Fonctionnelle** | Propre à chaque projet : son chemin fait partie de la clé (D5) |
 | Coûts et budget | ✓ | **Fonctionnelle** | M8 corrigé au sprint 2 ; par projet, workflow et modèle (8.2) |
 | Tokens | `llm`, `ai-task` | Fonctionnelle : par étape, dans l'historique (7.2) | |
 | Historique | `core/src/db.rs` (`search_runs`), `components/pages/HistoryPage.tsx`, `RunPanel.tsx` | Fonctionnelle (sprints 6 et 8.2) | Recherche, filtres et pages sur tout l'historique ; rapport, nettoyage réglable |
@@ -66,13 +66,14 @@
 | Changement de projet | ✓ | **Fonctionnelle** | D3 corrigé au sprint 1 |
 | Bibliothèque et éditeur d'agents | ✓ | Partielle | Plantage sur accents (M3) corrigé au sprint 2 |
 | Surveillance des fichiers | ✓ | **Fonctionnelle** | Conflits gérés depuis le sprint 1 (D9) |
-| Variables secrètes dans le trousseau | ✓ | **Non fonctionnelle** | S1 |
+| Variables secrètes dans le trousseau | ✓ | **Fonctionnelle** | S1 corrigé au sprint 3 ; réglées dans la page du projet (9.1) |
 | Journal d'erreurs dans l'application | ✓ | **Fonctionnelle** | U1 corrigé au sprint 2 |
 | Thème clair | ✓ en 0.2.0, retiré en 0.2.2 | Absente | CSS resté dans le code |
 | Mise à jour automatique | ✓ | À vérifier | Pointe vers l'amont (S4) |
 | Notifications | ✓ | À vérifier | Code présent, non testé |
 | Mode simple / avancé | — | Partielle | Le compteur de réussites n'est jamais incrémenté |
-| Tâches, retours, documents par projet | — | Absente | Project Hub entier à créer |
+| Page de projet, instructions et documents pour les agents | — | **Fonctionnelle** | `core/src/brief.rs`, `components/pages/Projects.tsx`, `ProjectOverview.tsx`, `panels/ProjectContext.tsx` (9.1) |
+| Tâches et retours par projet | — | Absente | Itération 9.2 |
 | Autres fournisseurs IA, GitHub, HTTP, webhooks, n8n | — | Absente | |
 | Extension Claude Code, serveur MCP | plan seulement | Absente | `docs/plans/2026-02-27…` |
 | Windows, macOS | ✓ | À vérifier | Compilés par la CI amont ; `bash` requis sous Windows |

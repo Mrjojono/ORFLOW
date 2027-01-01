@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AgentInfo, AgentContent } from "../types/agent";
 import type { AppSettings } from "../types/settings";
-import type { ProjectInfo, RecentProjects } from "../types/project";
+import type { Brief, BriefView, ProjectInfo, RecentProjects } from "../types/project";
 import type { Pipeline, PipelineInfo, Sample } from "../types/pipeline";
 import type { Budget, How, RunDetails, RunFilter, RunPage, RunView, RunRow, TriggerView, UsageStats } from "../types/run";
 import type { Pipeline as RunPipeline } from "../types/pipeline";
@@ -311,6 +311,16 @@ export async function getLogPath(): Promise<string> {
 
 export async function clearErrorLog(): Promise<void> {
   return invoke("clear_error_log");
+}
+
+/** What AI steps are told about a project. */
+export async function getBrief(projectPath: string): Promise<BriefView> {
+  return invoke("get_brief", { projectPath });
+}
+
+/** A new document can be given by its full path. Resolves to what was saved. */
+export async function setBrief(projectPath: string, brief: Brief): Promise<BriefView> {
+  return invoke("set_brief", { projectPath, brief });
 }
 
 // Secrets

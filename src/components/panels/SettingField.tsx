@@ -5,7 +5,8 @@ import { useAgentStore } from "../../stores/agentStore";
 import type { PipelineNode } from "../../types/pipeline";
 import { calledPipeline, MISSING_PIPELINE } from "../../lib/calledPipeline";
 import { branchesOf, nodeType, type AnswerPart, type NodeField, type Rules } from "../../lib/nodeTypes";
-import { MODEL_OPTIONS } from "../../data/models";
+import { MODEL_OPTIONS, modelName } from "../../data/models";
+import { useProjectStore } from "../../stores/projectStore";
 import type { Result } from "../../lib/results";
 import { InsertResult, PairsField, SecretField, ShapeField } from "./ListFields";
 import { BranchesField, RulesField } from "./RulesField";
@@ -245,13 +246,15 @@ function Agent({ id, value, onChange }: ControlProps) {
 }
 
 function Model({ id, value, onChange }: ControlProps) {
-  const inherited = usePipelineStore((s) => s.currentPipeline?.default_model);
+  const ofPipeline = usePipelineStore((s) => s.currentPipeline?.default_model);
+  const ofProject = useProjectStore((s) => s.about?.brief.model);
+  const inherited = ofPipeline || ofProject;
   return (
     <Select
       id={id}
       value={value}
       onValueChange={onChange}
-      options={[{ value: "", label: inherited ? `Default (${inherited})` : "Default" }, ...MODEL_OPTIONS]}
+      options={[{ value: "", label: inherited ? `Default (${modelName(inherited)})` : "Default" }, ...MODEL_OPTIONS]}
     />
   );
 }

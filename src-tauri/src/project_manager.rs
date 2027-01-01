@@ -1,6 +1,6 @@
 //! Commands of the interface about projects. Rights are kept by `agentflow_core::projects`.
 
-use agentflow_core::{policy::Policy, projects::{self, check_trusted}};
+use agentflow_core::{brief, policy::Policy, projects::{self, check_trusted}};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,17 @@ pub fn get_policy(project_path: String) -> Result<Policy, String> {
 #[tauri::command]
 pub fn set_policy(app: AppHandle, project_path: String, policy: Policy) -> Result<(), String> {
     projects::set_policy(&data_dir(&app), &project_path, policy)
+}
+
+#[tauri::command]
+pub fn get_brief(project_path: String) -> Result<brief::Shown, String> {
+    brief::show(&project_path)
+}
+
+/// Returns what was saved: documents are written from the folder of the project.
+#[tauri::command]
+pub fn set_brief(project_path: String, brief: brief::Brief) -> Result<brief::Shown, String> {
+    brief::save(&project_path, brief)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

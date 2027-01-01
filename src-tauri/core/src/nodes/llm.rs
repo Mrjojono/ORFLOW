@@ -3,6 +3,7 @@
 
 use super::{check_result_name, choice, Boxed, Field, Input, Manifest, NodeKind};
 use crate::work::Progress;
+use crate::brief::Share;
 use crate::engine::NodeStatus;
 use crate::models;
 use crate::pipelines::PipelineNode;
@@ -79,13 +80,15 @@ impl NodeKind for Llm {
     }
 
     fn task(&self, step: &Step) -> String {
-        step.prompt()
+        // Its role is one of its settings, which are compared apart
+        let about = step.brief(Share::Instructions).ok().and_then(|(brief, share)| brief.for_model(share));
+        told(step).map_or_else(|e| e, |(_, prompt)| format!("{}{}", prompt, about.unwrap_or_default()))
     }
 
     fn run<'a>(&'a self, step: &'a Step) -> Boxed<'a, Outcome> {
         Box::pin(async {
-            let prepared = client(step).and_then(|client| Ok((client, parts(&step.node)?)));
-            let (client, parts) = match prepared {
+            let prepared = client(step).and_then(|client| Ok((client, parts(&step.node)?, told(step)?)));
+            let (client, parts, told) = match prepared {
                 Ok(prepared) => prepared,
                 Err(e) => return step.refuse(e),
             };
@@ -97,7 +100,7 @@ impl NodeKind for Llm {
             };
             let log = |line: &str| step.log(line);
             tokio::select! {
-                outcome = ask(&client, request(step, &parts), &parts, &log) => outcome,
+                outcome = ask(&client, request(step, &parts, told), &parts, &log) => outcome,
                 _ = time_is_up => {
                     step.log("The time allowed to this step is over");
                     failed("The time allowed to this step is over".into())
@@ -120,12 +123,25 @@ fn client(step: &Step) -> Result<Client, String> {
     builder.build().map_err(|e| format!("The Claude API cannot be used: {}", e))
 }
 
-fn request(step: &Step, parts: &[Part]) -> MessageCreateParams {
+/// The role of the model with the instructions of the project, and the question with its
+/// documents: it cannot open them.
+fn told(step: &Step) -> Result<(Option<String>, String), String> {
+    let (brief, share) = step.brief(Share::Instructions)?;
+    let role = step.setting("system").filter(|s| !s.trim().is_empty());
+    let system: Vec<String> = role.into_iter().chain(brief.for_model(share)).collect();
+    let documents = brief.whole_documents(step.project_path(), share)?;
+    Ok(((!system.is_empty()).then(|| system.join("\n\n")), format!("{}{}", documents, step.prompt())))
+}
+
+fn request(step: &Step, parts: &[Part], (system, prompt): (Option<String>, String)) -> MessageCreateParams {
+    if let Some(given) = step.brief(Share::Instructions).ok().and_then(|(brief, share)| brief.summary(share)) {
+        step.log(given);
+    }
     let chosen = step.model().unwrap_or_default();
     let model = models::full_name(chosen.trim());
     let longest = step.setting("max_tokens").and_then(|n| n.parse().ok()).unwrap_or(MAX_TOKENS);
-    let mut request = MessageCreateParams::new(model, [BetaMessageParam::user(step.prompt())], longest);
-    if let Some(system) = step.setting("system").filter(|s| !s.trim().is_empty()) {
+    let mut request = MessageCreateParams::new(model, [BetaMessageParam::user(prompt)], longest);
+    if let Some(system) = system {
         request = request.system(system);
     }
     let mut output = BetaOutputConfig::new();
@@ -314,6 +330,9 @@ pub fn llm() -> Llm {
             }) },
             Field { help: "Haiku is the fastest, Opus the most capable", ..Field::new("model", "Model", Input::Model) },
             Field { help: "Billed by the Claude API, apart from a claude.ai plan. None: the key or the sign-in of this computer.", ..Field::new("config.key", "Key of the Claude API", Input::Secret) },
+            Field { advanced: true, help: "With the documents, their whole text is sent, and paid for, each time", ..Field::new("config.project", "What it is told about the project", Input::Choice {
+                options: vec![choice("", "Instructions only"), choice("all", "Instructions and documents"), choice("none", "Nothing")],
+            }) },
             Field { help: "Skips this step when its instructions are the same as last time", ..Field::new("cache", "Reuse the result if nothing changed", Input::Switch) },
             Field { advanced: true, placeholder: "e.g., You sort the messages of a support team.", ..Field::new("config.system", "Role of the model", Input::Text) },
             Field { advanced: true, help: "How much it thinks before it answers. More is better, slower and more expensive.", ..Field::new("config.effort", "Effort", Input::Choice {

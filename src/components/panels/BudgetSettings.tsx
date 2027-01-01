@@ -42,26 +42,33 @@ function Amount({ id, value, onSave }: { id: string; value: number | null; onSav
   );
 }
 
+const WARNS = "You are warned when 80% is spent, then when nothing is left. It stops nothing: to stop a run, set the budget of its pipeline.";
+
+/** For all projects together. */
 export default function BudgetSettings() {
   const settings = useSettingsStore((s) => s.settings);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
+  return (
+    <SheetSection title="Budget per Month" description={WARNS}>
+      <Field label="All projects together" hint="Each project can have its own, in its page.">
+        {(id) => <Amount id={id} value={settings.month_budget_usd} onSave={(month_budget_usd) => updateSettings({ ...settings, month_budget_usd })} />}
+      </Field>
+    </SheetSection>
+  );
+}
+
+/** For the open project. */
+export function ProjectBudget() {
   const project = useProjectStore((s) => s.currentProject);
   const limit = useBudgetStore((s) => s.budgets).find((b) => b.project_path === project?.path)?.limit_usd ?? null;
   const load = useBudgetStore((s) => s.load);
   useEffect(() => void load(), [load]);
+  if (!project) return null;
   return (
-    <SheetSection
-      title="Budget per Month"
-      description="You are warned when 80% is spent, then when nothing is left. It stops nothing: to stop a run, set the budget of its pipeline."
-    >
-      <Field label="All projects together">
-        {(id) => <Amount id={id} value={settings.month_budget_usd} onSave={(month_budget_usd) => updateSettings({ ...settings, month_budget_usd })} />}
+    <SheetSection title="Budget per Month" description={WARNS}>
+      <Field label="This project">
+        {(id) => <Amount id={id} value={limit} onSave={(amount) => setProjectBudget(project.path, amount)} />}
       </Field>
-      {project && (
-        <Field label={`This project, ${project.name}`}>
-          {(id) => <Amount key={project.path} id={id} value={limit} onSave={(amount) => setProjectBudget(project.path, amount)} />}
-        </Field>
-      )}
     </SheetSection>
   );
 }

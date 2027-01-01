@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { Activity, CirclePause, Folder, FolderKanban, FolderPlus, History, Maximize, Play, Plug, Save, Settings, SlidersHorizontal, Square, SquarePlay, Workflow, type LucideIcon } from "lucide-react";
+import { Activity, CirclePause, Folder, FolderKanban, FileText, FolderPlus, ShieldCheck, History, Maximize, Play, Plug, Save, Settings, SlidersHorizontal, Square, SquarePlay, Workflow, type LucideIcon } from "lucide-react";
 import { useUIStore, type Page } from "../stores/uiStore";
 import { usePipelineStore } from "../stores/pipelineStore";
 import { useProjectStore } from "../stores/projectStore";
@@ -31,7 +31,7 @@ const PAGES: [Page, string, LucideIcon][] = [
 ];
 
 function useCommands(): Command[] {
-  const { goTo, openPanel, openDock, triggerFitView } = useUIStore.getState();
+  const { goTo, showProject, openPanel, openDock, triggerFitView } = useUIStore.getState();
   const pipelines = usePipelineStore((s) => s.pipelines);
   const open = usePipelineStore((s) => s.currentPipeline !== null);
   const dirty = usePipelineStore((s) => s.dirty);
@@ -59,6 +59,8 @@ function useCommands(): Command[] {
     ...pipelines.map((p) => ({ group: "Pipelines", label: p.name, icon: Workflow, run: () => void openPipelineInStudio(p.path) })),
     ...PAGES.map(([page, label, icon]) => ({ group: "Go to", label, icon, run: () => goTo(page) })),
     ...recent.filter((p) => p.path !== project).map((p) => ({ group: "Projects", label: p.name, icon: Folder, note: p.path, run: () => void switchProject(p.path) })),
+    { group: "Projects", label: "Instructions and documents of this project", icon: FileText, run: () => showProject("context") },
+    { group: "Projects", label: "Secrets and rules of this project", icon: ShieldCheck, run: () => showProject("access") },
     { group: "Projects", label: "Open a folder", icon: FolderPlus, run: () => void chooseProject() },
   ];
 }

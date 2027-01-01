@@ -1,5 +1,6 @@
 //! Runs a pipeline: one code path for steps, groups, loops, sub-pipelines and retries.
 
+use crate::brief::Brief;
 use crate::db::{self, NewStep};
 use crate::engine::{
     hash_instructions, parse_structured_outputs, to_env_var_name, ActiveRunHandle, NodeResult, NodeStatus, Order, Orders, RunStateDelta,
@@ -47,6 +48,8 @@ pub struct Run {
     /// Steps of the run whose results are used by the part that is run.
     pub recorded: HashMap<String, PriorStep>,
     pub secrets: Secrets,
+    /// What AI steps are told about the project, as it was when the run started.
+    pub brief: Result<Brief, String>,
     /// Commands the user has already agreed to during this run.
     pub confirmed: Mutex<HashSet<String>>,
     /// Steps that several turns of a loop run at once: how many, and the last failure.

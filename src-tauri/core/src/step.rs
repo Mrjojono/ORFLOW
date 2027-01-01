@@ -1,5 +1,6 @@
 //! What a kind of node can use to do its work: its texts, commands, questions, children.
 
+use crate::brief::{Brief, Share};
 use crate::db;
 use crate::engine::{to_env_var_name, Answer, NodeStatus, Question};
 use crate::graph;
@@ -15,7 +16,7 @@ use crate::shell::{self, Place, Reference};
 use crate::text;
 use crate::work::Progress;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::watch;
@@ -109,7 +110,24 @@ impl Step {
     }
 
     pub fn model(&self) -> Option<String> {
-        self.node.model.clone().or(self.context.default_model.clone())
+        let usual = || self.run.brief.as_ref().ok()?.model.clone();
+        self.node.model.clone().or_else(|| self.context.default_model.clone()).or_else(usual)
+    }
+
+    /// What is known of the project, and how much of it this step receives. `usual`: when it
+    /// does not say.
+    pub fn brief(&self, usual: Share) -> Result<(&Brief, Share), String> {
+        let share = match self.node.config.get("project").and_then(|v| v.as_str()) {
+            Some("none") => Share::Nothing,
+            Some("instructions") => Share::Instructions,
+            Some("all") => Share::All,
+            _ => usual,
+        };
+        if share == Share::Nothing {
+            static NONE: LazyLock<Brief> = LazyLock::new(Brief::default);
+            return Ok((&NONE, share));
+        }
+        self.run.brief.as_ref().map(|brief| (brief, share)).map_err(Clone::clone)
     }
 
     /// A failure that trying again would not change.

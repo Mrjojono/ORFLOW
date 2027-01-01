@@ -261,6 +261,31 @@
         "advanced": true
       },
       {
+        "key": "config.project",
+        "label": "What it is told about the project",
+        "help": "Its instructions and the list of its documents, written in the page of the project",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "Instructions and documents"
+            },
+            {
+              "value": "instructions",
+              "label": "Instructions only"
+            },
+            {
+              "value": "none",
+              "label": "Nothing"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": true
+      },
+      {
         "key": "cache",
         "label": "Reuse the result if nothing changed",
         "help": "Skips this step when its instructions are the same as last time",
@@ -355,6 +380,31 @@
         },
         "required": false,
         "advanced": false
+      },
+      {
+        "key": "config.project",
+        "label": "What it is told about the project",
+        "help": "With the documents, their whole text is sent, and paid for, each time",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "Instructions only"
+            },
+            {
+              "value": "all",
+              "label": "Instructions and documents"
+            },
+            {
+              "value": "none",
+              "label": "Nothing"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": true
       },
       {
         "key": "cache",

@@ -1,6 +1,7 @@
 //! The engine of AgentFlow: pipelines, their files and their execution. It knows nothing of
 //! windows: an app gives it a database and receives its events.
 
+pub mod brief;
 pub mod db;
 pub mod engine;
 pub mod files;
