@@ -21,7 +21,7 @@ The app refuses any update that is not signed with this key. **If it is lost, pe
    gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo Mrjojono/agent-flow
    ```
 
-5. Check that GitHub Actions are enabled on the fork (**Actions** tab), and that "immutable releases" is off in its settings: the lists of versions are replaced each time.
+5. Check that GitHub Actions are enabled on the repository (**Actions** tab), and that "immutable releases" is off in its settings: the lists of versions are replaced each time.
 
 ## Each version
 

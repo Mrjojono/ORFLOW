@@ -64,6 +64,17 @@ fn why_off(key: &str, bundle: Option<BundleType>, in_image: bool) -> Option<&'st
     }
 }
 
+/// Tauri only knows about AppImages on Linux.
+#[cfg(target_os = "linux")]
+fn in_image(app: &AppHandle) -> bool {
+    app.env().appimage.is_some()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn in_image(_: &AppHandle) -> bool {
+    false
+}
+
 /// One of the settings of the updater, in `tauri.conf.json`.
 fn setting<'a>(app: &'a AppHandle, name: &str) -> Option<&'a serde_json::Value> {
     app.config().plugins.0.get("updater")?.get(name)
@@ -72,7 +83,7 @@ fn setting<'a>(app: &'a AppHandle, name: &str) -> Option<&'a serde_json::Value> 
 #[tauri::command]
 pub async fn check_update(app: AppHandle, updates: State<'_, Updates>) -> Result<Check, String> {
     let key = setting(&app, "pubkey").and_then(|k| k.as_str()).unwrap_or_default();
-    if let Some(why) = why_off(key, bundle_type(), app.env().appimage.is_some()) {
+    if let Some(why) = why_off(key, bundle_type(), in_image(&app)) {
         return Ok(Check::Off { why: why.into() });
     }
     let Ok(mut progress) = updates.0.try_lock() else {

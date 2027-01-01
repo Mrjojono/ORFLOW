@@ -6,7 +6,9 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 
 ![A workflow on the canvas: plan, write the code, run the checks, review, commit](docs/images/canvas.png)
 
-> **Work in progress.** This is an independent fork of [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) (MIT). Expect changes, and keep your projects in Git. See [Status](#status) and [Security](#security).
+> **Beta.** Expect changes, and keep your projects in Git. See [Status](#status) and [Security](#security).
+
+> **Credits.** AgentFlow started from [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) by Jade Soriano, under the MIT licence. It is now developed on its own.
 
 ## What it does
 
@@ -87,7 +89,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 
 | Sprint | Goal | State |
 |---|---|---|
-| 0 | Independent fork, automated tests | Done |
+| 0 | Foundations, automated tests | Done |
 | 1 | Never lose data | Done |
 | 2 | An engine that tells the truth | Done |
 | 3 | Security: secrets, permissions, commands | Done |
@@ -282,4 +284,4 @@ AI Task steps go through Claude Code, with your own settings, MCP servers and sk
 
 [MIT License](LICENSE), copyright (c) 2026 Jade Soriano.
 
-AgentFlow is an independent fork of [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow), whose author is not involved in it: report problems [here](https://github.com/Mrjojono/agent-flow/issues).
+The author of the [original project](https://github.com/jadessoriano/agent-flow) is not involved in this one: report problems [here](https://github.com/Mrjojono/agent-flow/issues).

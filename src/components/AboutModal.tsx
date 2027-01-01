@@ -196,8 +196,7 @@ export default function AboutModal({ open, onClose }: AboutModalProps) {
         <div className="flex flex-col gap-1 border-t border-border-subtle pt-4 text-xs text-subtle">
           <p>AgentFlow {version} — Built with Tauri, React, and TypeScript</p>
           <p>
-            An independent fork of jadessoriano/agent-flow. Copyright (c) 2026 Jade Soriano.
-            MIT License: the whole text comes with the app.
+            Copyright (c) 2026 Jade Soriano. MIT License: the whole text comes with the app.
           </p>
         </div>
       </DialogBody>

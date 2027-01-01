@@ -5,11 +5,11 @@ All notable changes to AgentFlow will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Versions up to 0.2.2 are those of the original project, [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow). The fork starts after it.
+Versions up to 0.2.2 are those of the original project, [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow). This project goes on from there.
 
 ## [0.3.0-beta.1] - 2027-01-01
 
-First version of the fork. It has its own identity: it is installed next to the original app, and does not take over its history nor its settings. Workflows are files of your projects, so they are still there; older ones are converted when you open them, after a few questions.
+First version of this project. It has its own identity: it is installed next to the original app, and does not take over its history nor its settings. Workflows are files of your projects, so they are still there; older ones are converted when you open them, after a few questions.
 
 ### Before you install it
 
