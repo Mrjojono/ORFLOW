@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions up to 0.2.2 are those of the original project, [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow). The fork starts after it.
 
-## [0.3.0-beta.1] - Unreleased
+## [0.3.0-beta.1] - 2027-01-01
 
 First version of the fork. It has its own identity: it is installed next to the original app, and does not take over its history nor its settings. Workflows are files of your projects, so they are still there; older ones are converted when you open them, after a few questions.
+
+### Before you install it
+
+- This is a beta. It was tried on Linux, with a stand-in for Claude Code and for the model services: tell us what happens with the real ones
+- Nobody has tried the Windows and macOS packages. They are not signed with a paid certificate, so both systems warn before the first start. On Windows, commands need `bash`, for instance the one of Git
 
 ### Added
 

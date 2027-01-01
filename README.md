@@ -100,7 +100,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 10 | Agents and model services (GitHub, webhooks, n8n and MCP come after 1.0) | In progress |
 | 11 | Quality, release | In progress |
 
-Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically. What changed since the original project is in the [changelog](CHANGELOG.md).
+Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). Packages are on the [releases page](https://github.com/Mrjojono/agent-flow/releases). They are betas: the app is tried on Linux only, and nobody has tried the Windows and macOS packages yet. What changed since the original project is in the [changelog](CHANGELOG.md).
 
 ## Getting Started
 

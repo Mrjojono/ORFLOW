@@ -66,11 +66,11 @@ To give up before step 7, delete the draft and the tag. After it, do not replace
 ## Before the first one
 
 - [ ] The key exists, is saved elsewhere, and its public part is in `tauri.conf.json`
-- [ ] The two secrets are on GitHub
+- [x] The two secrets are on GitHub
 - [ ] The CI passes on `main`
 - [ ] The Linux packages of the draft were tried, and the update from one beta to the next
 - [ ] Someone tried the Windows and macOS packages, or the notes say that nobody did
-- [ ] The README no longer says that there is no published build
+- [x] The README no longer says that there is no published build
 
 ## What is not done
 

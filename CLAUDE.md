@@ -63,6 +63,8 @@ agent-flow/
 │       ├── agent_manager.rs    # Agent file management
 │       ├── git_watcher.rs  # File system watcher for live reload
 │       ├── settings.rs     # App settings
+│       ├── updates.rs      # New versions: looked for, downloaded, installed, each time asked
+│       ├── links.rs        # The only pages that can be opened in the browser
 │       └── error_log.rs    # Log file reading/export commands
 ├── e2e/                    # The real app, driven by its webview: one file per suite
 └── docs/plans/             # Design documents
@@ -114,6 +116,8 @@ agent-flow/
 - **Turning off**: `providers.check_on(id, name)` before an agent or a service is used.
 - **Work of an agent**: what it says goes through the `Reader` of its runtime, which gives lines for the log and `Progress` items. `run.progress()` adds them to the `Work` of the step, sent by `agent-update` and rebuilt from the journal. Tokens written and the cost are only known at the end: show them as unknown before. The interface reads it with `src/lib/agents.ts`.
 - **Stopping one step**: `engine.stop_step(run, step, again)`. A kind of step that waits for something listens to `step.cancel`, never to the run's. What needs a stopped step does not run; the rest of the run goes on, then ends as `cancelled`, so that it can be resumed. Ask `problem()`, not `status == Failed`, to know if what follows may run.
+- **Publishing**: `docs/RELEASING.md`. The version is written by `scripts/release.mjs set`, never by hand; the list of packages that the app reads is checked there too.
+- **Starting a program from an AppImage**: `process::run` or `process::leave_image`, otherwise it inherits the libraries of the image.
 - **After a crash**: `Engine::recover()`, once at startup. It stops what the unfinished steps left running, found by `AGENTFLOW_STEP` in their environment (Linux only).
 - **Starting a run**: only through `requestRun(part?)` (`src/lib/requestRun.ts`).
 - **Navigation**: `uiStore.page` is the module shown, changed with `goTo()`. The studio stays mounted but `inert` behind the others: anything that listens to the whole window must check `page === "studio"`. `openPanel()` shows settings on the right, `openDock()` what happens, below; both go to the studio.

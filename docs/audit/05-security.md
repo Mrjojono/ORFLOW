@@ -12,7 +12,7 @@ Application de bureau locale. Trois entrées non fiables : **un dépôt cloné**
 | S1 | Les secrets ne sont jamais enregistrés | critique | Exécuté | Activer un vrai trousseau | **Corrigé** |
 | S2 | La sortie d'un agent est exécutée comme une commande | critique | Exécuté | Passer les données par l'environnement | **Corrigé** |
 | S3 | Un Markdown piégé peut mener à l'accès au disque | critique | Lu | Assainir, CSP, retirer les droits globaux | **Corrigé** |
-| S4 | Le fork s'installerait les mises à jour de l'auteur d'origine | élevée | Lu | Désactiver, puis clés propres | Désactivé (sprint 0) ; clés propres : tâche 11.2.1 |
+| S4 | Le fork s'installerait les mises à jour de l'auteur d'origine | élevée | Lu | Désactiver, puis clés propres | **Corrigé** : clé de signature propre au fork, mise à jour seulement à la demande (11.2) |
 | S5 | Aucun contrôle avant une action critique | élevée | Lu | Confiance par projet, règles d'approbation | **Corrigé**, avec les limites ci-dessous |
 | S6 | Commandes internes acceptant n'importe quel chemin | élevée | Lu | Limiter aux projets ouverts | **Corrigé** |
 | S7 | Processus survivant à l'annulation | élevée | Exécuté | M6 | **Corrigé** (sprint 2), Windows non essayé |

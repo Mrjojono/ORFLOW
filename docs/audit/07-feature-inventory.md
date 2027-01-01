@@ -69,7 +69,7 @@
 | Variables secrètes dans le trousseau | ✓ | **Fonctionnelle** | S1 corrigé au sprint 3 ; réglées dans la page du projet (9.1) |
 | Journal d'erreurs dans l'application | ✓ | **Fonctionnelle** | U1 corrigé au sprint 2 |
 | Thème clair | ✓ en 0.2.0, retiré en 0.2.2 | Absente | CSS resté dans le code |
-| Mise à jour automatique | ✓ | À vérifier | Pointe vers l'amont (S4) |
+| Mise à jour automatique | ✓ | **Fonctionnelle** sous Linux | `src-tauri/src/updates.rs` (11.2), essayée avec l'AppImage ; installation du deb simulée ; Windows et macOS non essayés |
 | Notifications | ✓ | À vérifier | Code présent, non testé |
 | Mode simple / avancé | — | Partielle | Le compteur de réussites n'est jamais incrémenté |
 | Page de projet, instructions et documents pour les agents | — | **Fonctionnelle** | `core/src/brief.rs`, `components/pages/Projects.tsx`, `ProjectOverview.tsx`, `panels/ProjectContext.tsx` (9.1) |
