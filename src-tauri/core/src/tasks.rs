@@ -190,13 +190,17 @@ async fn insert(db: &mut SqliteConnection, project: i64, title: &str, details: &
 
 pub async fn add(pool: &SqlitePool, path: &str, title: &str, details: &str) -> Done<i64> {
     let (title, failed) = (clean_title(title)?, failed("add_task"));
-    let mut all = pool.begin().await.map_err(&failed)?;
+    let mut all = pool.begin_with(WRITES).await.map_err(&failed)?;
     let project = project(&mut all, path).await.map_err(&failed)?;
     let id = insert(&mut all, project, &title, details.trim()).await.map_err(&failed)?;
     note(&mut all, project, Note { what: "added", title: &title, task: Some(id), ..Default::default() }).await.map_err(&failed)?;
     all.commit().await.map_err(&failed)?;
     Ok(id)
 }
+
+/// A transaction that reads, then writes, fails at once if another one wrote meanwhile. Saying
+/// from the start that it writes makes it wait for its turn.
+const WRITES: &str = "BEGIN IMMEDIATE";
 
 /// None: as it was.
 pub async fn edit(pool: &SqlitePool, path: &str, id: i64, title: Option<&str>, details: Option<&str>) -> Done<()> {
@@ -212,7 +216,7 @@ pub async fn edit(pool: &SqlitePool, path: &str, id: i64, title: Option<&str>, d
 /// Put a task in a state, before another one of this state, or after them all.
 pub async fn place(pool: &SqlitePool, path: &str, id: i64, state: State, before: Option<i64>) -> Done<()> {
     let failed = failed("move_task");
-    let mut all = pool.begin().await.map_err(&failed)?;
+    let mut all = pool.begin_with(WRITES).await.map_err(&failed)?;
     let found = sqlx::query_scalar("SELECT project_id FROM tasks WHERE id = ? AND project_id = (SELECT id FROM projects WHERE path = ?)");
     let project: Option<i64> = found.bind(id).bind(path).fetch_optional(&mut *all).await.map_err(&failed)?;
     put(&mut all, project.ok_or(GONE)?, id, state, before).await.map_err(&failed)?;
@@ -238,7 +242,7 @@ async fn put(db: &mut SqliteConnection, project: i64, id: i64, state: State, bef
 /// Its runs stay in the history, and what users said waits for an answer again.
 pub async fn remove(pool: &SqlitePool, path: &str, id: i64) -> Done<()> {
     let failed = failed("remove_task");
-    let mut all = pool.begin().await.map_err(&failed)?;
+    let mut all = pool.begin_with(WRITES).await.map_err(&failed)?;
     let gone = sqlx::query("DELETE FROM tasks WHERE id = ? AND project_id = (SELECT id FROM projects WHERE path = ?) RETURNING title, project_id");
     let gone = gone.bind(id).bind(path).fetch_optional(&mut *all).await.map_err(&failed)?.ok_or(GONE)?;
     let removed = Note { what: "removed", title: gone.get("title"), ..Default::default() };
@@ -259,7 +263,7 @@ pub async fn runs(pool: &SqlitePool, path: &str, id: i64) -> Done<Vec<db::RunRow
 }
 
 async fn follow(pool: &SqlitePool, id: i64, state: State) -> Result<(), sqlx::Error> {
-    let mut all = pool.begin().await?;
+    let mut all = pool.begin_with(WRITES).await?;
     let task = sqlx::query("SELECT project_id, state FROM tasks WHERE id = ?").bind(id).fetch_optional(&mut *all).await?;
     if let Some(task) = task.filter(|t| State::read(t.get("state")) != state) {
         put(&mut all, task.get("project_id"), id, state, None).await?;
@@ -267,9 +271,14 @@ async fn follow(pool: &SqlitePool, id: i64, state: State) -> Result<(), sqlx::Er
     all.commit().await
 }
 
+/// Test data, or a part without what follows: it says nothing of the task.
+fn is_trial(how: &How) -> bool {
+    how.samples || how.part.as_ref().is_some_and(|p| p.extent != Extent::From)
+}
+
 /// A run was asked for it: work goes on, even if it was thought to be over.
 pub async fn run_asked(pool: &SqlitePool, how: &How) {
-    let Some(id) = how.task else { return };
+    let Some(id) = how.task.filter(|_| !is_trial(how)) else { return };
     if let Err(e) = follow(pool, id, State::Doing).await {
         log::error!("Task {} did not follow its run: {}", id, e);
     }
@@ -278,19 +287,18 @@ pub async fn run_asked(pool: &SqlitePool, how: &How) {
 /// Its run is over, and recorded as such. The task is only moved if the whole work was done,
 /// for real, and the user has not put it elsewhere meanwhile.
 pub async fn run_ended(pool: &SqlitePool, how: &How, status: &str) {
-    let Some(id) = how.task else { return };
-    let is_trial = how.samples || how.part.as_ref().is_some_and(|p| p.extent != Extent::From);
-    if status != "success" || is_trial {
-        return;
-    }
-    let busy = "SELECT (SELECT state FROM tasks WHERE id = ?1) IS NOT 'doing'
-        OR EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND status IN ('queued', 'running'))";
-    let moved = match sqlx::query_scalar(busy).bind(id).fetch_one(pool).await {
-        Ok(true) => Ok(()),
-        Ok(false) => follow(pool, id, State::Review).await,
-        Err(e) => Err(e),
+    let Some(id) = how.task.filter(|_| status == "success" && !is_trial(how)) else { return };
+    let moved = async {
+        let state: Option<String> = sqlx::query_scalar("SELECT state FROM tasks WHERE id = ?").bind(id).fetch_optional(pool).await?;
+        let others = sqlx::query_scalar("SELECT how_json FROM runs WHERE task_id = ? AND status IN ('queued', 'running')");
+        let others: Vec<Option<String>> = others.bind(id).fetch_all(pool).await?;
+        let works = |how: &Option<String>| !how.as_deref().and_then(|h| serde_json::from_str(h).ok()).is_some_and(|how| is_trial(&how));
+        if state.as_deref() == Some(State::Doing.name()) && !others.iter().any(works) {
+            follow(pool, id, State::Review).await?;
+        }
+        Ok::<_, sqlx::Error>(())
     };
-    if let Err(e) = moved {
+    if let Err(e) = moved.await {
         log::error!("Task {} did not follow its run: {}", id, e);
     }
 }
@@ -319,7 +327,7 @@ pub async fn add_feedback(pool: &SqlitePool, path: &str, text: &str, source: &st
     if text.is_empty() {
         return Err("Write what the user said".into());
     }
-    let mut all = pool.begin().await.map_err(&failed)?;
+    let mut all = pool.begin_with(WRITES).await.map_err(&failed)?;
     let project = project(&mut all, path).await.map_err(&failed)?;
     let query = sqlx::query_scalar("INSERT INTO feedback (project_id, text, source, created_at) VALUES (?, ?, ?, ?) RETURNING id");
     let id = query.bind(project).bind(text).bind(source.trim()).bind(now()).fetch_one(&mut *all).await.map_err(&failed)?;
@@ -343,7 +351,7 @@ pub async fn sort_feedback(pool: &SqlitePool, path: &str, id: i64, task: Option<
 /// Make a task of it. Returns the task, the one it already has if there is one.
 pub async fn plan(pool: &SqlitePool, path: &str, id: i64) -> Done<i64> {
     let failed = failed("plan_feedback");
-    let mut all = pool.begin().await.map_err(&failed)?;
+    let mut all = pool.begin_with(WRITES).await.map_err(&failed)?;
     let query = sqlx::query("SELECT * FROM feedback WHERE id = ? AND project_id = (SELECT id FROM projects WHERE path = ?)");
     let said = query.bind(id).bind(path).fetch_optional(&mut *all).await.map_err(&failed)?.ok_or("It no longer exists")?;
     if let Some(task) = said.get("task_id") {
@@ -380,7 +388,7 @@ pub async fn activity(pool: &SqlitePool, path: &str, limit: u32) -> Done<Vec<Act
          UNION ALL SELECT * FROM (
             SELECT COALESCE(finished_at, started_at) AS at, 'run', pipeline_name, status, task_id,
                 (SELECT title FROM tasks WHERE id = runs.task_id), id, 0
-                FROM runs WHERE project_id = (SELECT id FROM here) ORDER BY started_at DESC LIMIT ?2)
+                FROM runs WHERE project_id = (SELECT id FROM here) ORDER BY at DESC LIMIT ?2)
          ORDER BY at DESC, n DESC LIMIT ?2",
     );
     let rows = rows.bind(path).bind(limit).fetch_all(pool).await.map_err(failed("list_activity"))?;
@@ -498,18 +506,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_trial_does_not_mean_that_the_work_is_done() {
+    async fn a_trial_changes_nothing() {
         let db = pool().await;
         let id = add(&db, "/a", "panier", "").await.unwrap();
         let part = |extent| How { part: Some(Part { extent, step: "x".into() }), ..of(id) };
-        for (i, how) in [part(Extent::Only), part(Extent::Until), How { samples: true, ..of(id) }].iter().enumerate() {
-            asked(&db, &format!("r{i}"), how).await;
-            ended(&db, &format!("r{i}"), how, "success").await;
-            assert_eq!(list(&db, "/a").await.unwrap()[0].state, State::Doing);
+        let trials = [part(Extent::Only), part(Extent::Until), How { samples: true, ..of(id) }];
+        for state in [State::Todo, State::Doing, State::Done] {
+            place(&db, "/a", id, state, None).await.unwrap();
+            for (i, how) in trials.iter().enumerate() {
+                let run = format!("{}{i}", state.name());
+                asked(&db, &run, how).await;
+                assert_eq!(list(&db, "/a").await.unwrap()[0].state, state);
+                ended(&db, &run, how, "success").await;
+                assert_eq!(list(&db, "/a").await.unwrap()[0].state, state);
+            }
         }
-        asked(&db, "last", &part(Extent::From)).await;
-        ended(&db, "last", &part(Extent::From), "success").await;
+        // Nor does it hold back a real run that is over before it
+        asked(&db, "real", &part(Extent::From)).await;
+        asked(&db, "trial", &trials[2]).await;
+        ended(&db, "real", &part(Extent::From), "success").await;
         assert_eq!(list(&db, "/a").await.unwrap()[0].state, State::Review);
+    }
+
+    #[tokio::test]
+    async fn tasks_can_move_while_a_run_writes() {
+        let dir = std::env::temp_dir().join(format!("agentflow-tasks-{}", uuid::Uuid::new_v4()));
+        let db = db::open(&dir).await.unwrap();
+        let id = add(&db, "/a", "panier", "").await.unwrap();
+        let other = add(&db, "/a", "facture", "").await.unwrap();
+        let move_one = |id: i64| {
+            let db = db.clone();
+            tokio::spawn(async move {
+                for i in 0..60 {
+                    place(&db, "/a", id, [State::Doing, State::Todo][i % 2], None).await?;
+                }
+                Done::Ok(())
+            })
+        };
+        let moves = [move_one(id), move_one(other)];
+        for moved in moves {
+            assert_eq!(moved.await.unwrap(), Ok(()));
+        }
+        db.close().await;
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_long_run_that_just_ended_is_shown() {
+        let db = pool().await;
+        for (id, from, to) in [("long", "01", "09"), ("a", "02", "03"), ("b", "04", "05")] {
+            db::insert_run(&db, &db::NewRun { id, pipeline_name: id, project_path: "/a", ..Default::default() }).await.unwrap();
+            let dates = sqlx::query("UPDATE runs SET started_at = ?, finished_at = ? WHERE id = ?");
+            dates.bind(format!("2026-01-{from}")).bind(format!("2026-01-{to}")).bind(id).execute(&db).await.unwrap();
+        }
+        let shown: Vec<_> = activity(&db, "/a", 2).await.unwrap().into_iter().map(|a| a.title).collect();
+        assert_eq!(shown, ["long", "b"]);
     }
 
     #[tokio::test]
