@@ -84,7 +84,7 @@ async fn go_with(
     let run = Arc::new(Run { brief: crate::brief::read(project_path), journal: Arc::new(Journal::new(Arc::new(Silent), None)), pool: e.pool.clone(), id: id.into(), cli_path: cli.into(),
         project_path: e.dir.to_str().unwrap().into(), active: e.run.clone(), cancel, pause, paused: Default::default(), how: Default::default(), prior, recorded: HashMap::new(),
         secrets: secrets::Secrets::new(secrets.iter().map(|(k, v)| (k.to_string(), Ok(v.to_string()))).collect()),
-        confirmed: Default::default(), lanes: Default::default(), works: Default::default(), orders });
+        confirmed: Default::default(), lanes: Default::default(), works: Default::default(), orders, providers: crate::providers::tests::for_tests(e.dir.clone()).0 });
     runner::run_pipeline(run, p.clone(), inputs).await
 }
 fn says_yes(approved: bool) -> Answer { Answer { approved, comment: String::new() } }
@@ -1910,7 +1910,8 @@ fn triggers(e: &Env, engine: &Engine) -> (Triggers, Arc<Shown>) {
 /// Waits for the end of everything that was started. Returns how many runs the history has.
 async fn all_ended(engine: &Engine, e: &Env) -> usize {
     within(10, async {
-        while !engine.live().await.is_empty() {
+        // Its place in line is freed a little after it is over
+        while engine.activity(e.dir.to_str().unwrap()).await.1 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -2420,4 +2421,43 @@ async fn what_a_user_wrote_in_a_task_is_never_run_without_asking() {
     engine.cancel(&id).await.unwrap();
     ended(&engine, &id).await;
     assert!(!e.dir.join("INJECTED").exists());
+}
+
+#[tokio::test]
+async fn another_service_answers_an_llm_step() {
+    use crate::providers::chat::tests::{server, stream};
+    let e = env("llm-service").await;
+    let answer = r#"{"kind": "un été", "urgent": true}"#;
+    let (address, got) = server(vec![stream(&[&answer[..12], &answer[12..]], "stop")]).await;
+    let (services, _) = crate::providers::tests::for_tests(e.dir.clone());
+    services.save(crate::providers::Draft { name: "Local".into(), address, ..Default::default() }).await.unwrap();
+    let mut ask = node("ask", "llm", "Quel genre ?");
+    ask.model = Some("local/qwen3:8b".into());
+    ask.config.insert("answer".into(), serde_json::json!([{"name": "kind"}, {"name": "urgent", "type": "boolean"}]));
+    let p = pipe(vec![ask, node("say", "shell", "echo {output.ask.kind}, {output.ask.urgent} > said")], vec![edge("ask", "say", None)]);
+    assert_eq!(run(&e, &p).await, "success");
+    assert_eq!(read(&e, "said"), "un été, true\n");
+    let sent = got.lock().unwrap()[0].clone();
+    assert!(sent.contains("qwen3:8b") && !sent.contains("local/") && sent.contains("Quel genre ?"), "{sent}");
+    let (model, cost): (String, Option<f64>) = sqlx::query_as("SELECT model, cost_usd FROM model_costs").fetch_one(&e.pool).await.unwrap();
+    assert_eq!((model.as_str(), cost), ("local/qwen3:8b", None));
+}
+
+#[tokio::test]
+async fn what_this_computer_cannot_use_is_said() {
+    let e = env("services-off").await;
+    let (services, _) = crate::providers::tests::for_tests(e.dir.clone());
+    services.turn("claude-code", false).unwrap();
+    services.turn("claude", false).unwrap();
+    let mut lost = node("lost", "llm", "x");
+    lost.model = Some("lost/m".into());
+    for (i, (step, says)) in [(node("a", "ai-task", "x"), "Claude Code is turned off"), (node("b", "llm", "x"), "The Claude API is turned off"), (lost, "no service 'lost'")].into_iter().enumerate() {
+        let id = step.id.clone();
+        assert_eq!(go(&e, &format!("r{i}"), &pipe(vec![step], vec![]), "no-cli", None).await, "failed");
+        let output = e.run.lock().await.as_ref().unwrap().state.node_results[&id].output.clone();
+        assert!(output.contains(says), "{output}");
+    }
+    let mut half = node("half", "llm", "x");
+    half.model = Some("local/".into());
+    assert!(crate::nodes::check(&pipe(vec![half], vec![]), "").unwrap_err().contains("not complete"));
 }

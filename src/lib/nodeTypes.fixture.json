@@ -302,7 +302,7 @@
     "type": "llm",
     "label": "LLM",
     "description": "Ask a model, without access to the project",
-    "friendly_label": "Ask Claude",
+    "friendly_label": "Ask a model",
     "friendly_description": "Sort, summarise or extract from a text",
     "icon": "message",
     "advanced": false,
@@ -362,10 +362,10 @@
       {
         "key": "model",
         "label": "Model",
-        "help": "Haiku is the fastest, Opus the most capable",
+        "help": "Haiku is the fastest, Opus the most capable. Other services are added in Integrations.",
         "placeholder": "",
         "input": {
-          "kind": "model"
+          "kind": "anymodel"
         },
         "required": false,
         "advanced": false
@@ -373,13 +373,14 @@
       {
         "key": "config.key",
         "label": "Key of the Claude API",
-        "help": "Billed by the Claude API, apart from a claude.ai plan. None: the key or the sign-in of this computer.",
+        "help": "Billed by the Claude API, apart from a claude.ai plan. None: the one of this computer, see Integrations.",
         "placeholder": "",
         "input": {
           "kind": "secret"
         },
         "required": false,
-        "advanced": false
+        "advanced": false,
+        "claude": true
       },
       {
         "key": "config.project",
@@ -463,12 +464,13 @@
           ]
         },
         "required": false,
-        "advanced": true
+        "advanced": true,
+        "claude": true
       },
       {
         "key": "config.max_tokens",
         "label": "Longest answer",
-        "help": "In tokens, thinking included",
+        "help": "In tokens, thinking included. Other services have their own limit.",
         "placeholder": "32000",
         "input": {
           "kind": "number",

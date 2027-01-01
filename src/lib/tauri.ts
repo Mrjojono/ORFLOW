@@ -1,3 +1,4 @@
+import type { Provider, ProviderDraft, Runtime, RuntimeFound } from "../types/provider";
 import type { Activity, Feedback, Task, TaskState } from "../types/task";
 import type { Dialog } from "../stores/uiStore";
 import type { NodeType } from "./nodeTypes";
@@ -295,6 +296,39 @@ export async function detectClaudeCliDetailed(): Promise<{
   source: string | null;
 }> {
   return invoke("detect_claude_cli_detailed");
+}
+
+// What this computer can use
+export async function listProviders(): Promise<Provider[]> {
+  return invoke("list_providers");
+}
+
+/** Resolves to its id. */
+export async function saveProvider(draft: ProviderDraft): Promise<string> {
+  return invoke("save_provider", { draft });
+}
+
+export async function removeProvider(id: string): Promise<void> {
+  return invoke("remove_provider", { id });
+}
+
+/** Resolves to its models. Nothing is paid for. */
+export async function testProvider(id: string): Promise<string[]> {
+  return invoke("test_provider", { id });
+}
+
+/** A service or an agent. */
+export async function turnIntegration(id: string, on: boolean): Promise<void> {
+  return invoke("turn_integration", { id, on });
+}
+
+export async function listRuntimes(): Promise<Runtime[]> {
+  return invoke("list_runtimes");
+}
+
+/** With the path of the settings. Nothing is asked to a model. */
+export async function testRuntime(id: string): Promise<RuntimeFound> {
+  return invoke("test_runtime", { id });
 }
 
 // Error log

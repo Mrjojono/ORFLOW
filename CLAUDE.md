@@ -43,6 +43,8 @@ agent-flow/
 │   │   ├── rules.rs        # Comparisons used by conditions and loops
 │   │   ├── step.rs         # What a kind of step can use: texts, commands, questions, children
 │   │   ├── work.rs         # What an AI step does while it works: tools, tokens read, model
+│   │   ├── runtimes/       # Programs that do the work of an agent: the common interface, Claude Code, where they are
+│   │   ├── providers/      # Services that give models, on this computer: keys, test, the protocol of OpenAI (`chat.rs`)
 │   │   ├── process.rs      # Child processes: output, timeout, cancel, whole-tree kill
 │   │   ├── shell.rs        # Gives data to bash scripts without turning it into code
 │   │   ├── policy.rs       # Allowed, to confirm, blocked
@@ -57,10 +59,10 @@ agent-flow/
 │   │   ├── migrations.rs   # Numbered changes of the database, copied before
 │   │   └── db.rs           # SQLite persistence (projects, runs, questions, costs)
 │   └── src/                # The app: thin `#[tauri::command]` wrappers around the core
-│       ├── executor.rs, pipeline_engine.rs, project_manager.rs, secrets.rs
+│       ├── executor.rs, pipeline_engine.rs, project_manager.rs, secrets.rs, providers.rs
 │       ├── agent_manager.rs    # Agent file management
 │       ├── git_watcher.rs  # File system watcher for live reload
-│       ├── settings.rs     # App settings, CLI detection
+│       ├── settings.rs     # App settings
 │       └── error_log.rs    # Log file reading/export commands
 └── docs/plans/             # Design documents
 ```
@@ -94,7 +96,7 @@ agent-flow/
 - **Data outside of scripts**: `step.place()` puts references in a text one by one, so that each is encoded for its place (address, JSON). Anything that acts outside asks `step.permit()` first.
 - **Named results**: `Outcome.results` gives `{output.step.name}`. Fixed names are in the `results` of the manifest, the others come from `Pairs { gives }` and `Shape` fields; the interface lists them with `resultNames()`.
 - **Models**: a price or a new model goes in both `core/src/models.rs` and `src/data/models.ts`. A cost that is not known stays unknown, never zero. Tests use the mock client of the SDK, never the real API.
-- **Secrets**: `secrets.rs` only. Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
+- **Secrets**: `secrets.rs` only (keys of services: `providers`). Values go to a step's environment, never to a text, and every output passes through `Secrets::hide`.
 - **Projects**: a command that takes a path starts with `projects::check`, `check_file` or `check_trusted` (to run anything). The window has no right on files: go through Rust.
 - **What AI steps know of the project**: `.claude/agentflow.json`, only through `brief.rs`, read once per run (`run.brief`). A kind of step takes it with `step.brief(usual share)` and must include it in `task()`, so that a changed instruction runs the step again. Documents never leave the project, even by a link. A file that cannot be read fails the AI steps, and is never overwritten.
 - **Changing project**: `projectStore` empties everything of the one before (`forget()`): a new store about a project must be added there. What is typed is saved with the path of the project it was typed in.
@@ -106,7 +108,10 @@ agent-flow/
 - **Several runs**: `Engine` keeps them in a line, up to `max_runs` at once and never the same pipeline of a project twice. Anything about a run takes its id. Lock the line before a run, never the other way.
 - **Events of a run**: only through `run.journal`, which numbers, keeps and shows them, and always while holding the run when its state changes: `live()` relies on it. After a reload, `restoreRuns()` takes the views, then applies the events that follow them.
 - **Runs in the interface**: `runStore.runs`, by id. The studio shows the one of the open pipeline: `useStudioRun()`, `useStudioRunning()`, or `studioRun()` outside of a component. Other pages use `liveRuns()`, for all projects.
-- **Work of an agent**: what Claude says goes through `process::claude_event`, which gives lines for the log and `Progress` items. `run.progress()` adds them to the `Work` of the step, sent by `agent-update` and rebuilt from the journal. Tokens written and the cost are only known at the end: show them as unknown before. The interface reads it with `src/lib/agents.ts`.
+- **Agents**: nothing outside `core/src/runtimes/` knows how an agent is started or speaks. Another one = a `Runtime` (its command, its `Reader`, its sign-in) added to `all()`. Testing one never asks a model anything.
+- **Services of models**: `service/model` in `model` of an LLM step; without a `/`, it is Claude. What is known of a service (address, key, turned off) belongs to this computer, never to a project: a pipeline only names it. A key never follows to another server, and its address is never redirected. Go through `run.providers`.
+- **Turning off**: `providers.check_on(id, name)` before an agent or a service is used.
+- **Work of an agent**: what it says goes through the `Reader` of its runtime, which gives lines for the log and `Progress` items. `run.progress()` adds them to the `Work` of the step, sent by `agent-update` and rebuilt from the journal. Tokens written and the cost are only known at the end: show them as unknown before. The interface reads it with `src/lib/agents.ts`.
 - **Stopping one step**: `engine.stop_step(run, step, again)`. A kind of step that waits for something listens to `step.cancel`, never to the run's. What needs a stopped step does not run; the rest of the run goes on, then ends as `cancelled`, so that it can be resumed. Ask `problem()`, not `status == Failed`, to know if what follows may run.
 - **After a crash**: `Engine::recover()`, once at startup. It stops what the unfinished steps left running, found by `AGENTFLOW_STEP` in their environment (Linux only).
 - **Starting a run**: only through `requestRun(part?)` (`src/lib/requestRun.ts`).
@@ -142,8 +147,8 @@ npm run test:keychain    # Secrets against a real, temporary keychain (Linux)
 To add one: write `core/src/nodes/<name>.rs`, add it to `all()` in `mod.rs`, then run `UPDATE_NODE_TYPES=1 cargo test -p agentflow-core interface` to refresh the list used by the tests of the interface. The palette, the settings panel, the canvas and the checks before a run read it from `list_node_types`:
 
 - **trigger** — Say when the pipeline starts: `config.when` (nothing, `day`, `hours`, `minutes`, `files`)
-- **ai-task** — Run a prompt with Claude CLI
-- **llm** — Ask a model through the Claude API (`anthropic` crate), without tools or files: `config.answer` lists the parts of a structured answer, each one a result
+- **ai-task** — Give a task to an agent (`runtimes::usual()`, Claude Code)
+- **llm** — Ask a model, through the Claude API (`anthropic` crate) or another service (`providers::chat`), without tools or files: `config.answer` lists the parts of a structured answer, each one a result
 - **shell** — Execute a shell command
 - **http** — Call an address: `config.pick` takes parts of a JSON answer as results
 - **git** — `config.operation` (status, diff, log, commit, branch, switch, pull, push), or a hand-written command without one. Those that change something ask, unless `config.unattended`

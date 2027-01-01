@@ -3,6 +3,8 @@
 use agentflow_core::nodes::{self, Manifest};
 use agentflow_core::formats::{self, Upgrade};
 use agentflow_core::pipelines::{self, Pipeline, PipelineInfo, SavedPipeline};
+use agentflow_core::providers::Providers;
+use agentflow_core::runtimes;
 use tauri_plugin_dialog::DialogExt;
 
 /// Everything the interface needs to show the kinds of steps, and to let the user set them up.
@@ -32,7 +34,14 @@ pub fn delete_pipeline(project_path: String, path: String) -> Result<(), String>
 }
 
 #[tauri::command]
-pub async fn generate_pipeline(prompt: String, cli_path: String, project_path: String) -> Result<Pipeline, String> {
+pub async fn generate_pipeline(
+    providers: tauri::State<'_, Providers>,
+    prompt: String,
+    cli_path: String,
+    project_path: String,
+) -> Result<Pipeline, String> {
+    let agent = runtimes::usual();
+    providers.check_on(agent.id(), agent.name())?;
     pipelines::generate_pipeline(prompt, cli_path, project_path).await
 }
 

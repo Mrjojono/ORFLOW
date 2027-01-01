@@ -4,11 +4,12 @@ mod executor;
 mod git_watcher;
 mod pipeline_engine;
 mod project_manager;
+mod providers;
 mod secrets;
 mod settings;
 mod tasks;
 
-use agentflow_core::{db, engine::Engine, process, triggers::Triggers};
+use agentflow_core::{db, engine::Engine, process, providers::Providers, triggers::Triggers};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri_plugin_log::{Target, TargetKind};
@@ -87,6 +88,14 @@ pub fn run() {
             settings::save_settings,
             settings::detect_claude_cli,
             settings::detect_claude_cli_detailed,
+            // What this computer can use
+            providers::list_providers,
+            providers::save_provider,
+            providers::remove_provider,
+            providers::test_provider,
+            providers::turn_integration,
+            providers::list_runtimes,
+            providers::test_runtime,
             // File watcher
             git_watcher::start_watching,
             git_watcher::stop_watching,
@@ -114,11 +123,13 @@ pub fn run() {
             // Initialize SQLite pool
             let handle = app.handle().clone();
             let data_dir = app.path().app_data_dir()?;
+            let providers = Providers::new(data_dir.clone());
+            app.manage(providers.clone());
             tauri::async_runtime::block_on(async move {
                 match db::open(&data_dir).await {
                     Ok(pool) => {
                         let window = Arc::new(executor::Window(handle.clone()));
-                        let engine = Engine::new(pool, window.clone(), Some(data_dir.join("runs")));
+                        let engine = Engine::new(pool, window.clone(), Some(data_dir.join("runs"))).with_providers(providers);
                         if let Err(e) = engine.recover().await {
                             log::error!("{}", e);
                         }

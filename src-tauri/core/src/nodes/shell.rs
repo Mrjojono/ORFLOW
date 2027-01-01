@@ -14,7 +14,7 @@ impl NodeKind for Shell {
     fn run<'a>(&'a self, step: &'a Step) -> Boxed<'a, Outcome> {
         Box::pin(async {
             match step.script().await {
-                Ok(command) => step.execute(command, None, false).await,
+                Ok(command) => step.execute(command, None, None).await,
                 Err(refused) => refused,
             }
         })

@@ -3,6 +3,7 @@ import { useProjectStore } from "./stores/projectStore";
 import { usePipelineStore } from "./stores/pipelineStore";
 import { useAgentStore } from "./stores/agentStore";
 import { receive, restoreRuns, useRunStore, type RunEvent } from "./stores/runStore";
+import { useProviderStore } from "./stores/providerStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { spent, useBudgetStore } from "./stores/budgetStore";
 import { useTaskStore } from "./stores/taskStore";
@@ -62,6 +63,7 @@ export default function App() {
     loadRecentProjects();
     detectFromCwd();
     loadSettings();
+    void useProviderStore.getState().load();
   }, [loadRecentProjects, detectFromCwd, loadSettings]);
 
   useEffect(() => useRunStore.getState().setProject(projectPath ?? null), [projectPath]);

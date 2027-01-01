@@ -2,6 +2,7 @@
 
 use crate::work::Work;
 use crate::how::How;
+use crate::providers::Providers;
 use crate::pipelines::{read_project_pipelines, Pipeline, PipelineNode};
 use crate::runner::{self, PriorStep, Run};
 use crate::nodes::{self, Role};
@@ -166,6 +167,7 @@ pub struct Engine {
     events: Arc<dyn Events>,
     /// Folder of the journals. None: they are not kept.
     logs: Option<PathBuf>,
+    providers: Providers,
     line: Arc<Mutex<Line>>,
 }
 
@@ -345,7 +347,7 @@ pub fn parse_cost_from_stderr(lines: &[String]) -> Option<f64> {
 pub struct Request {
     pub pipeline: Pipeline,
     pub inputs: HashMap<String, String>,
-    /// Empty: `claude`, wherever the system finds it.
+    /// Empty: the usual agent, wherever the system finds it.
     pub cli_path: String,
     pub project_path: String,
     pub how: How,
@@ -354,7 +356,12 @@ pub struct Request {
 impl Engine {
     pub fn new(pool: SqlitePool, events: Arc<dyn Events>, logs: Option<PathBuf>) -> Self {
         let line = Line { entries: Vec::new(), limit: DEFAULT_LIMIT, closing: false, asked: HashMap::new() };
-        Self { pool, events, logs, line: Arc::new(Mutex::new(line)) }
+        Self { pool, events, logs, providers: Providers::default(), line: Arc::new(Mutex::new(line)) }
+    }
+
+    /// What this computer can use.
+    pub fn with_providers(self, providers: Providers) -> Self {
+        Self { providers, ..self }
     }
 
     pub async fn start(&self, request: Request) -> Result<String, String> {
@@ -463,7 +470,7 @@ impl Engine {
             journal: journal.clone(),
             pool: self.pool.clone(),
             id: run_id.clone(),
-            cli_path: if cli_path.is_empty() { "claude".into() } else { cli_path },
+            cli_path: if cli_path.is_empty() { crate::runtimes::usual().program().into() } else { cli_path },
             project_path,
             active: active.clone(),
             cancel,
@@ -473,6 +480,7 @@ impl Engine {
             prior,
             recorded,
             secrets: Default::default(),
+            providers: self.providers.clone(),
             brief: Ok(Default::default()),
             confirmed: Default::default(),
             lanes: Default::default(),

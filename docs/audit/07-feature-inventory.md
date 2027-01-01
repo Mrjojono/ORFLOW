@@ -74,7 +74,9 @@
 | Mode simple / avancé | — | Partielle | Le compteur de réussites n'est jamais incrémenté |
 | Page de projet, instructions et documents pour les agents | — | **Fonctionnelle** | `core/src/brief.rs`, `components/pages/Projects.tsx`, `ProjectOverview.tsx`, `panels/ProjectContext.tsx` (9.1) |
 | Tâches, retours et activité par projet | — | **Fonctionnelle** | `core/src/tasks.rs`, `stores/taskStore.ts`, `components/pages/Tasks.tsx`, `TaskPanel.tsx`, `FeedbackPage.tsx`, `ActivityList.tsx` (9.2). Gardés sur l'ordinateur, pas partagés avec le projet |
-| Autres fournisseurs IA, GitHub, HTTP, webhooks, n8n | — | Absente | |
+| Interface commune des agents | `core/src/runtimes/` | Fonctionnelle (10.1) : un seul agent réel, Claude Code ; l'interface est validée par un agent fictif dans les tests | |
+| Autres fournisseurs de modèles | `core/src/providers/` | Fonctionnelle (10.1) : Ollama, LM Studio, Mistral, OpenAI, OpenRouter ou tout service compatible, pour l'étape LLM ; essayée avec un faux service | |
+| GitHub, webhooks entrants, n8n, MCP | — | Absente : proposé après la 1.0. L'étape HTTP Request peut déjà appeler leurs API | |
 | Extension Claude Code, serveur MCP | plan seulement | Absente | `docs/plans/2026-02-27…` |
 | Windows, macOS | ✓ | À vérifier | Compilés par la CI amont ; `bash` requis sous Windows |
 

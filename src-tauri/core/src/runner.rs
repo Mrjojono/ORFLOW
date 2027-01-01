@@ -12,6 +12,7 @@ use crate::models::{add, share};
 use crate::nodes::{self, Manifest, NodeKind, Role};
 use crate::pipelines::{Pipeline, PipelineNode, Sample};
 use crate::process::{cancelled, Outcome, Tokens, Used};
+use crate::providers::Providers;
 use crate::secrets::Secrets;
 use crate::step::Step;
 use crate::text;
@@ -48,6 +49,8 @@ pub struct Run {
     /// Steps of the run whose results are used by the part that is run.
     pub recorded: HashMap<String, PriorStep>,
     pub secrets: Secrets,
+    /// Services and agents of this computer.
+    pub providers: Providers,
     /// What AI steps are told about the project, as it was when the run started.
     pub brief: Result<Brief, String>,
     /// Commands the user has already agreed to during this run.

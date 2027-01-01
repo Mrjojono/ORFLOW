@@ -1,4 +1,4 @@
-//! Asks a model directly, without Claude Code: it only sees the text it is given, and cannot
+//! Asks a model directly, without an agent: it only sees the text it is given, and cannot
 //! touch the project.
 
 use super::{check_result_name, choice, Boxed, Field, Input, Manifest, NodeKind};
@@ -8,14 +8,14 @@ use crate::engine::NodeStatus;
 use crate::models;
 use crate::pipelines::PipelineNode;
 use crate::process::{cancelled, Outcome, Tokens, Used};
+use crate::providers::{self, chat};
 use crate::secrets;
 use crate::step::Step;
-use anthropic::error::RequestError;
 use anthropic::types::beta::messages::{
     BetaContentBlock, BetaEffortLevel, BetaFallbacksParam, BetaIterationsUsageItem, BetaJsonOutputFormat, BetaMessage, BetaMessageParam,
     BetaOutputConfig, BetaStopDetails, BetaStopReason, MessageCreateParams,
 };
-use anthropic::{CallError, Client, ClientBuilder};
+use anthropic::{CallError, Client};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -76,6 +76,9 @@ impl NodeKind for Llm {
         if !secrets::used_in(&node.instructions).is_empty() || !secrets::used_in(system).is_empty() {
             return Err("a secret cannot be given to a model".into());
         }
+        if node.model.as_deref().and_then(providers::split).is_some_and(|(service, model)| service.is_empty() || model.trim().is_empty()) {
+            return Err("its model is not complete: it is written service/model".into());
+        }
         parts(node).map(drop)
     }
 
@@ -87,11 +90,6 @@ impl NodeKind for Llm {
 
     fn run<'a>(&'a self, step: &'a Step) -> Boxed<'a, Outcome> {
         Box::pin(async {
-            let prepared = client(step).and_then(|client| Ok((client, parts(&step.node)?, told(step)?)));
-            let (client, parts, told) = match prepared {
-                Ok(prepared) => prepared,
-                Err(e) => return step.refuse(e),
-            };
             let time_is_up = async {
                 match step.limit() {
                     Some(limit) => tokio::time::sleep(limit).await,
@@ -100,7 +98,13 @@ impl NodeKind for Llm {
             };
             let log = |line: &str| step.log(line);
             tokio::select! {
-                outcome = ask(&client, request(step, &parts, told), &parts, &log) => outcome,
+                outcome = async {
+                    // The keychain can wait for the user
+                    match answer(step, &log).await {
+                        Ok(outcome) => outcome,
+                        Err(e) => step.refuse(e),
+                    }
+                } => outcome,
                 _ = time_is_up => {
                     step.log("The time allowed to this step is over");
                     failed("The time allowed to this step is over".into())
@@ -115,12 +119,41 @@ fn failed(why: String) -> Outcome {
     Outcome { exit_code: None, ..Outcome::new(NodeStatus::Failed, why) }
 }
 
-fn client(step: &Step) -> Result<Client, String> {
-    let mut builder = ClientBuilder::from_env();
-    if let Some(name) = step.setting("key").filter(|k| !k.is_empty()) {
-        builder = builder.api_key(step.run.secrets.get(&name)?.trim());
+/// Ask the service of the chosen model. An error: it could not be asked.
+async fn answer(step: &Step, log: &(dyn Fn(&str) + Sync)) -> Result<Outcome, String> {
+    let chosen = step.model().unwrap_or_default();
+    let (parts, told) = (parts(&step.node)?, told(step)?);
+    if let Some((service, model)) = providers::split(&chosen) {
+        let access = step.run.providers.open(service).await?;
+        present(step, chosen.trim());
+        let question = chat::Question {
+            model,
+            system: told.0,
+            prompt: told.1,
+            longest: step.setting("max_tokens").and_then(|n| n.parse().ok()),
+            schema: (!parts.is_empty()).then(|| schema(&parts)),
+        };
+        return Ok(match chat::ask(&access, question, log).await {
+            Ok(answer) => understand(answer, chosen.trim(), &parts, log),
+            Err(chat::Failure { why, is_final }) => {
+                log(&why);
+                Outcome { is_final, ..failed(why) }
+            }
+        });
     }
-    builder.build().map_err(|e| format!("The Claude API cannot be used: {}", e))
+    let key = step.setting("key").filter(|k| !k.is_empty());
+    let key = key.map(|name| step.run.secrets.get(&name)).transpose()?;
+    let client = step.run.providers.claude(key).await?;
+    Ok(ask(&client, request(step, &chosen, &parts, told), &parts, log).await)
+}
+
+/// Say what is asked, and to which model.
+fn present(step: &Step, model: &str) {
+    if let Some(given) = step.brief(Share::Instructions).ok().and_then(|(brief, share)| brief.summary(share)) {
+        step.log(given);
+    }
+    step.log(format!("Asking {}…", model));
+    step.progress(vec![Progress::Model { name: model.to_string() }]);
 }
 
 /// The role of the model with the instructions of the project, and the question with its
@@ -133,11 +166,7 @@ fn told(step: &Step) -> Result<(Option<String>, String), String> {
     Ok(((!system.is_empty()).then(|| system.join("\n\n")), format!("{}{}", documents, step.prompt())))
 }
 
-fn request(step: &Step, parts: &[Part], (system, prompt): (Option<String>, String)) -> MessageCreateParams {
-    if let Some(given) = step.brief(Share::Instructions).ok().and_then(|(brief, share)| brief.summary(share)) {
-        step.log(given);
-    }
-    let chosen = step.model().unwrap_or_default();
+fn request(step: &Step, chosen: &str, parts: &[Part], (system, prompt): (Option<String>, String)) -> MessageCreateParams {
     let model = models::full_name(chosen.trim());
     let longest = step.setting("max_tokens").and_then(|n| n.parse().ok()).unwrap_or(MAX_TOKENS);
     let mut request = MessageCreateParams::new(model, [BetaMessageParam::user(prompt)], longest);
@@ -159,8 +188,7 @@ fn request(step: &Step, parts: &[Part], (system, prompt): (Option<String>, Strin
     if models::has_fallback(model) {
         request = request.add_beta(FALLBACK).fallbacks(BetaFallbacksParam::Default);
     }
-    step.log(format!("Asking {}…", model));
-    step.progress(vec![Progress::Model { name: model.to_string() }]);
+    present(step, model);
     request.output_config(output)
 }
 
@@ -207,12 +235,7 @@ async fn ask(client: &Client, request: MessageCreateParams, parts: &[Part], log:
 
 fn explain(e: CallError, log: &dyn Fn(&str)) -> Outcome {
     let is_final = !e.is_retryable();
-    let why = match &e {
-        CallError::Request(RequestError::MissingCredentials { .. }) => {
-            "No access to the Claude API. Save a key in the secrets of this project and choose it in this step, or sign in on this computer with: ant auth login".to_string()
-        }
-        e => format!("The Claude API refused or did not answer: {}", e),
-    };
+    let why = providers::explain(e);
     log(&why);
     Outcome { is_final, ..failed(why) }
 }
@@ -299,25 +322,60 @@ fn read(message: &BetaMessage, parts: &[Part], log: &dyn Fn(&str)) -> Outcome {
         }
     }
     let text = message.text().trim().to_string();
-    let mut results = BTreeMap::new();
+    let results = match results(&text, parts) {
+        Ok(results) => results,
+        Err(why) => return stop(why, false),
+    };
+    Outcome { cost_usd, tokens, models: models.clone(), results, exit_code: None, ..Outcome::new(NodeStatus::Success, text) }
+}
+
+/// What each part of a structured answer holds.
+fn results(text: &str, parts: &[Part]) -> Result<BTreeMap<String, String>, String> {
+    if parts.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let answer: Value = serde_json::from_str(text).unwrap_or_default();
+    let value = |part: &Part| match answer.get(&part.name) {
+        Some(Value::String(text)) => Ok((part.name.clone(), text.clone())),
+        Some(value) => Ok((part.name.clone(), value.to_string())),
+        None => Err(format!("'{}' is missing from the answer", part.name)),
+    };
+    parts.iter().map(value).collect()
+}
+
+/// What the answer of another service means. What it costs is never known.
+fn understand(answer: chat::Answer, model: &str, parts: &[Part], log: &dyn Fn(&str)) -> Outcome {
+    let chat::Answer { text, tokens, end } = answer;
+    if let Some(Tokens { input, output }) = tokens {
+        log(&format!("{} tokens read, {} written, by {}", input, output, model));
+    }
+    log("The price of this model is not known: its cost is not counted, nor held to the budget");
+    let models = vec![Used { model: model.to_string(), cost_usd: None, tokens: tokens.unwrap_or_default() }];
+    let mut text = text.trim();
     if !parts.is_empty() {
-        let answer: Value = serde_json::from_str(&text).unwrap_or_default();
-        for part in parts {
-            let value = match answer.get(&part.name) {
-                Some(Value::String(text)) => text.clone(),
-                Some(value) => value.to_string(),
-                None => return stop(format!("'{}' is missing from the answer", part.name), false),
-            };
-            results.insert(part.name.clone(), value);
+        // Some put it in a block of code, whatever they are asked
+        let object = text.find('{').zip(text.rfind('}')).and_then(|(start, end)| text.get(start..=end));
+        text = object.unwrap_or(text);
+    }
+    let read = match end.as_str() {
+        "length" => Err(("The answer was cut: it is longer than this model, or this step, allows".to_string(), true)),
+        "content_filter" => Err(("The service declined this request".to_string(), true)),
+        _ if text.is_empty() => Err(("The model gave no answer".to_string(), false)),
+        _ => results(text, parts).map_err(|why| (why, false)),
+    };
+    match read {
+        Ok(results) => Outcome { tokens, models, results, exit_code: None, ..Outcome::new(NodeStatus::Success, text) },
+        Err((why, is_final)) => {
+            log(&why);
+            Outcome { is_final, tokens, models, ..failed(why) }
         }
     }
-    Outcome { cost_usd, tokens, models: models.clone(), results, exit_code: None, ..Outcome::new(NodeStatus::Success, text) }
 }
 
 pub fn llm() -> Llm {
     Llm(Manifest {
         label: "LLM",
-        friendly_label: "Ask Claude",
+        friendly_label: "Ask a model",
         description: "Ask a model, without access to the project",
         friendly_description: "Sort, summarise or extract from a text",
         icon: "message",
@@ -328,20 +386,20 @@ pub fn llm() -> Llm {
             Field { help: "Each part becomes a result that the next steps can use. None: a free text.", ..Field::new("config.answer", "Parts of the answer", Input::Shape {
                 types: vec![choice("", "Text"), choice("number", "Number"), choice("boolean", "Yes or no"), choice("list", "List of texts")],
             }) },
-            Field { help: "Haiku is the fastest, Opus the most capable", ..Field::new("model", "Model", Input::Model) },
-            Field { help: "Billed by the Claude API, apart from a claude.ai plan. None: the key or the sign-in of this computer.", ..Field::new("config.key", "Key of the Claude API", Input::Secret) },
+            Field { help: "Haiku is the fastest, Opus the most capable. Other services are added in Integrations.", ..Field::new("model", "Model", Input::AnyModel) },
+            Field { claude: true, help: "Billed by the Claude API, apart from a claude.ai plan. None: the one of this computer, see Integrations.", ..Field::new("config.key", "Key of the Claude API", Input::Secret) },
             Field { advanced: true, help: "With the documents, their whole text is sent, and paid for, each time", ..Field::new("config.project", "What it is told about the project", Input::Choice {
                 options: vec![choice("", "Instructions only"), choice("all", "Instructions and documents"), choice("none", "Nothing")],
             }) },
             Field { help: "Skips this step when its instructions are the same as last time", ..Field::new("cache", "Reuse the result if nothing changed", Input::Switch) },
             Field { advanced: true, placeholder: "e.g., You sort the messages of a support team.", ..Field::new("config.system", "Role of the model", Input::Text) },
-            Field { advanced: true, help: "How much it thinks before it answers. More is better, slower and more expensive.", ..Field::new("config.effort", "Effort", Input::Choice {
+            Field { claude: true, advanced: true, help: "How much it thinks before it answers. More is better, slower and more expensive.", ..Field::new("config.effort", "Effort", Input::Choice {
                 options: vec![
                     choice("", "The usual one"), choice("low", "Low"), choice("medium", "Medium"), choice("high", "High"),
                     choice("xhigh", "Very high"), choice("max", "Maximum"),
                 ],
             }) },
-            Field { advanced: true, placeholder: "32000", help: "In tokens, thinking included", ..Field::new("config.max_tokens", "Longest answer", Input::Number { min: 1.0, max: 64_000.0 }) },
+            Field { advanced: true, placeholder: "32000", help: "In tokens, thinking included. Other services have their own limit.", ..Field::new("config.max_tokens", "Longest answer", Input::Number { min: 1.0, max: 64_000.0 }) },
         ],
         how_to_use: "Ask a model one question, without tools or access to files: to sort, summarise or extract. Put the question in \"instructions\", with the text to work on ({output.node-1}). \"config\": {\"answer\": [{\"name\": \"kind\", \"about\": \"bug or question\"}, {\"name\": \"urgent\", \"type\": \"boolean\"}]} gives {output.<this node>.kind} and {output.<this node>.urgent}; types are number, boolean, list, or none for a text.",
         ..Manifest::new("llm")
@@ -453,5 +511,19 @@ mod tests {
         let client = Client::builder().api_key("test-key").http_client(mock).build().unwrap();
         let outcome = ask(&client, MessageCreateParams::new(models::USUAL, [BetaMessageParam::user("Hi")], 100), &[], &|_| {}).await;
         assert!(outcome.is_final && outcome.output.contains("invalid key") && !outcome.output.contains("test-key"), "{}", outcome.output);
+    }
+
+    #[test]
+    fn another_service_is_understood_without_a_price() {
+        let given = |text: &str, end: &str| chat::Answer { text: text.into(), tokens: Some(Tokens { input: 7, output: 3 }), end: end.into() };
+        let parts = [part("kind", "")];
+        let fenced = understand(given("```json\n{\"kind\": \"a {bug}\"}\n```", "stop"), "local/m", &parts, &|_| {});
+        assert_eq!((fenced.status, fenced.results["kind"].as_str(), fenced.cost_usd), (NodeStatus::Success, "a {bug}", None));
+        assert_eq!(fenced.models, [Used { model: "local/m".into(), cost_usd: None, tokens: Tokens { input: 7, output: 3 } }]);
+        for (text, end, says, is_final) in [("Hal", "length", "cut", true), ("", "stop", "no answer", false), ("Hello", "stop", "missing", false), ("", "content_filter", "declined", true)] {
+            let outcome = understand(given(text, end), "local/m", &parts, &|_| {});
+            assert!(outcome.status == NodeStatus::Failed && outcome.output.contains(says) && outcome.is_final == is_final, "{}", outcome.output);
+        }
+        assert_eq!(understand(given("Hello", "stop"), "local/m", &[], &|_| {}).output, "Hello");
     }
 }

@@ -175,6 +175,9 @@ pub struct Field {
     /// Only makes sense when this other setting has one of these values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub only: Option<(&'static str, &'static [&'static str])>,
+    /// Only makes sense with a model of Claude.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub claude: bool,
     /// Its value says enough on the canvas, without its label.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plain: bool,
@@ -182,7 +185,7 @@ pub struct Field {
 
 impl Field {
     fn new(key: &'static str, label: &'static str, input: Input) -> Self {
-        Self { key, label, help: "", placeholder: "", input, required: false, advanced: false, initial: serde_json::Value::Null, only: None, plain: false }
+        Self { key, label, help: "", placeholder: "", input, required: false, advanced: false, initial: serde_json::Value::Null, only: None, claude: false, plain: false }
     }
 }
 
@@ -200,6 +203,9 @@ pub enum Input {
     Separator,
     Agent,
     Model,
+    /// A model of Claude, or of another service of this computer as `service/model`.
+    #[serde(rename = "anymodel")]
+    AnyModel,
     Pipeline,
     /// Other steps of the pipeline.
     Steps,

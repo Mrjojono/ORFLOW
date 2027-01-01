@@ -1,9 +1,10 @@
 import type { PipelineNode } from "../types/pipeline";
+import { isOfService } from "./providers";
 import { listNodeTypes } from "./tauri";
 
 /** How a setting is edited. Mirrors `Input` in `core/src/nodes/mod.rs`. */
 export type NodeInput =
-  | { kind: "text" | "code" | "line" | "switch" | "list" | "separator" | "agent" | "model" | "pipeline" | "steps" | "secret" }
+  | { kind: "text" | "code" | "line" | "switch" | "list" | "separator" | "agent" | "model" | "anymodel" | "pipeline" | "steps" | "secret" }
   | { kind: "number"; min: number; max: number }
   | { kind: "choice" | "several"; options: Option[] }
   | { kind: "rules"; tests: Test[] }
@@ -43,6 +44,8 @@ export interface NodeField {
   initial?: unknown;
   /** Only makes sense when this other setting has one of these values. */
   only?: [key: string, values: string[]];
+  /** Only makes sense with a model of Claude. */
+  claude?: boolean;
   /** Its value says enough: no need for its label. */
   plain?: boolean;
 }
@@ -107,7 +110,8 @@ export function getSetting(node: PipelineNode, key: string): unknown {
 }
 
 /** Does this setting make sense, given the others? */
-export const isShown = (field: NodeField, get: (key: string) => unknown) => !field.only || field.only[1].includes(String(get(field.only[0]) ?? ""));
+export const isShown = ({ only, claude }: NodeField, get: (key: string) => unknown) =>
+  (!only || only[1].includes(String(get(only[0]) ?? ""))) && !(claude && isOfService(get("model")));
 
 /** The settings of a step that make sense now. */
 const shownFields = (node: PipelineNode) => nodeType(node.type).fields.filter((f) => isShown(f, (key) => getSetting(node, key)));

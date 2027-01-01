@@ -17,7 +17,7 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 | **Trigger** | Says when the workflow starts: when you press Run, at a set time, every few hours or minutes, or when files change |
 | **AI Task** | Gives instructions to Claude Code, with the agent and model of your choice |
 | **Shell** | Runs a bash command |
-| **LLM** | Asks a Claude model one question, without access to your files: sort, summarise, extract. Its answer can be split into named parts |
+| **LLM** | Asks a model one question, without access to your files: sort, summarise, extract. Claude, or a model of another service, on your computer or online. Its answer can be split into named parts |
 | **HTTP Request** | Calls an API or a webhook, and takes what you need from the answer |
 | **Git** | Commits, creates a branch, pulls, pushes... after showing you what will change. Or runs any Git command |
 | **Parallel** | Runs several steps at the same time |
@@ -75,6 +75,10 @@ Each run is recorded on your machine, with its results and what it cost, accordi
 
 ![Cost per workflow, per step and per run](docs/images/usage.png)
 
+### Choose your models
+
+Integrations shows what AgentFlow can use on your computer, and tests it without paying for anything: Claude Code, the Claude API, and the services you add, such as Ollama or LM Studio on your computer, Mistral, OpenAI or OpenRouter online. Their models then appear in the list of every LLM step. Keys stay in the keychain of your system, and each of these services can be turned off.
+
 ### Keep your files
 
 Workflows are JSON files and agents are standard Claude Code Markdown files. Both live in your project's `.claude/` folder, so you can commit them and share them with your team. The previous version of a workflow is kept at each save, and changes made by another program, such as a `git pull`, are detected.
@@ -93,7 +97,8 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 7 | New steps: logic, HTTP and LLM calls, triggers | Done |
 | 8 | Agent monitor, history and budgets | Done |
 | 9 | Project hub: context, tasks, feedback | Done |
-| 10 to 11 | Integrations, release | Planned |
+| 10 | Agents and model services (GitHub, webhooks, n8n and MCP come after 1.0) | In progress |
+| 11 | Quality, release | Planned |
 
 Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.
 
@@ -178,6 +183,7 @@ In an HTTP step, a result cannot leave its place in the address or in the JSON t
 
 - **Trust.** A project you open for the first time can be read, but nothing runs in it until you say that you trust it.
 - **Confirmations.** `git push`, recursive deletions, deployments and a few others show you the command and wait for your answer. Change the rules in the page of each project: allowed, ask me, blocked. Claude Code gets the same rules, and is refused what would need an answer.
+- **Model services** belong to your computer: a pipeline can name one, never say where it is, so a downloaded project cannot send your key elsewhere.
 - **Secrets** are kept in the keychain of your system. Only the steps that name a secret receive it, it is never sent to a model by an LLM step nor to another server than the one you wrote, and its value is hidden in the logs and in the history.
 
 The rules prevent accidents. They do not stop a script written to get around them, and a step that runs has all your rights: only trust projects whose author you trust.
@@ -248,7 +254,7 @@ your-project/
                              (child process)
 ```
 
-AI Task steps go through Claude Code, with your own settings, MCP servers and skills. LLM steps call the Claude API directly, with a key saved in the secrets of the project, or the key or sign-in of your computer. The API is billed apart from a claude.ai plan.
+AI Task steps go through Claude Code, with your own settings, MCP servers and skills. LLM steps call the Claude API directly, with a key saved in the secrets of the project or in Integrations, or the key or sign-in of your computer. The API is billed apart from a claude.ai plan. They can also ask another service that speaks the protocol of OpenAI: what it costs is then shown as unknown.
 
 ## Tech Stack
 

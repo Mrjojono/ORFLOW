@@ -1,10 +1,10 @@
 //! External commands: started, streamed, and stopped with everything they started.
 
-use crate::engine::{parse_cost_from_stderr, NodeStatus};
+use crate::engine::NodeStatus;
 use crate::text;
-use crate::work::{self, Progress, Tool};
+use crate::work::Progress;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,7 +28,7 @@ pub struct Outcome {
     /// What it gives besides its output, as `{output.step.name}`.
     pub results: BTreeMap<String, String>,
     pub output: String,
-    /// Claude conversation, to continue it in a later step.
+    /// Conversation of an agent, to continue it in a later step.
     pub session_id: Option<String>,
     /// Trying again would change nothing.
     pub is_final: bool,
@@ -237,144 +237,63 @@ fn kill(pid: u32) {
 
 // --- Output ---
 
+/// What a command gives, as it is understood so far.
 #[derive(Default)]
-struct Capture {
-    stdout: String,
-    stderr: Vec<String>,
-    stderr_size: usize,
-    /// Claude's final answer, better than the text gathered along the way.
-    answer: Option<String>,
-    cost_usd: Option<f64>,
-    tokens: Option<Tokens>,
-    models: Vec<Used>,
-    session_id: Option<String>,
-    reported_error: bool,
+pub struct Told {
+    /// Text gathered along the way.
+    pub text: String,
+    /// The final answer, better than that text.
+    pub answer: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub tokens: Option<Tokens>,
+    pub models: Vec<Used>,
+    pub session_id: Option<String>,
+    /// It says that it failed, whatever its exit code.
+    pub failed: bool,
+    /// Tokens read up to now, for a conversation that is cut short.
+    pub read: i64,
     cut: bool,
-    /// Messages whose tokens were counted: each one comes in several parts.
-    counted: HashSet<String>,
-    /// What they add up to, for a conversation that is cut short.
-    read: i64,
 }
 
-impl Capture {
-    /// Keep a line of output, up to the limit.
-    fn keep(&mut self, line: &str) {
-        let room = MAX_CAPTURE.saturating_sub(self.stdout.len());
-        if !self.stdout.is_empty() && room > 0 {
-            self.stdout.push('\n');
+impl Told {
+    /// Keep a part of the output, up to the limit.
+    pub fn keep(&mut self, line: &str) {
+        let room = MAX_CAPTURE.saturating_sub(self.text.len());
+        if !self.text.is_empty() && room > 0 {
+            self.text.push('\n');
         }
         let kept = text::head(line, room);
         self.cut |= kept.len() < line.len();
-        self.stdout.push_str(kept);
+        self.text.push_str(kept);
     }
+}
 
+/// Understands what a program says, when it is more than lines to show.
+pub trait Reader: Send {
+    /// Read one line of its output. Returns what to show.
+    fn line(&mut self, line: &str, told: &mut Told) -> Vec<Said>;
+
+    /// What it cost, if it only says so among its messages.
+    fn cost_in(&self, _messages: &[String]) -> Option<f64> {
+        None
+    }
+}
+
+#[derive(Default)]
+struct Capture {
+    told: Told,
+    reader: Option<Box<dyn Reader>>,
+    stderr: Vec<String>,
+    stderr_size: usize,
+}
+
+impl Capture {
     fn keep_stderr(&mut self, line: &str) {
         if self.stderr_size < MAX_CAPTURE {
             self.stderr_size += line.len() + 1;
             self.stderr.push(line.to_string());
         }
     }
-
-    /// Read one `stream-json` event of the Claude CLI. Returns what to show.
-    fn claude_event(&mut self, line: &str) -> Vec<Said> {
-        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
-            return vec![];
-        };
-        let mut shown = Vec::new();
-        let now = || chrono::Utc::now().to_rfc3339();
-        let parts = || event["message"]["content"].as_array().into_iter().flatten();
-        // Set when it comes from an agent that Claude started itself.
-        let parent = event["parent_tool_use_id"].as_str().map(str::to_string);
-        match event["type"].as_str() {
-            Some("system") if event["subtype"] == "init" => {
-                let model = event["model"].as_str().map(|name| Progress::Model { name: name.into() });
-                shown.extend(model.map(Said::Progress));
-            }
-            Some("system") if event["subtype"] == "api_retry" => {
-                let why = event["error"].as_str().unwrap_or("no answer").replace('_', " ");
-                let wait = event["retry_delay_ms"].as_f64().unwrap_or(0.0) / 1000.0;
-                shown.push(Said::Line(format!("Claude API: {}, trying again in {:.0}s ({}/{})", why, wait, event["attempt"], event["max_retries"])));
-            }
-            Some("assistant") => {
-                if event["message"]["id"].as_str().is_none_or(|id| self.counted.insert(id.into())) {
-                    let tokens = tokens_read(&event["message"]["usage"]);
-                    self.read += tokens;
-                    shown.extend((tokens > 0).then_some(Said::Progress(Progress::Read { tokens })));
-                }
-                for item in parts() {
-                    match item["type"].as_str() {
-                        Some("text") => {
-                            let text = item["text"].as_str().unwrap_or_default();
-                            shown.extend(text.lines().filter(|l| !l.is_empty()).map(|l| Said::Line(l.to_string())));
-                            // What an agent of Claude says is for Claude, not for the next step.
-                            if parent.is_none() {
-                                self.keep(text);
-                            }
-                        }
-                        Some("tool_use") => {
-                            let tool = Tool {
-                                id: item["id"].as_str().unwrap_or_default().into(),
-                                name: item["name"].as_str().unwrap_or("unknown").into(),
-                                target: work::target(&item["input"]),
-                                parent: parent.clone(),
-                                started_at: now(),
-                                finished_at: None,
-                                failed: false,
-                            };
-                            shown.push(Said::Progress(Progress::Tool { tool }));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Some("user") => {
-                let results = parts().filter(|item| item["type"] == "tool_result");
-                shown.extend(results.filter_map(|item| {
-                    let failed = item["is_error"].as_bool().unwrap_or(false);
-                    Some(Said::Progress(Progress::Done { id: item["tool_use_id"].as_str()?.into(), at: now(), failed }))
-                }));
-            }
-            Some("result") => {
-                self.answer = event["result"].as_str().map(str::to_string);
-                self.cost_usd = event["total_cost_usd"].as_f64();
-                self.models = used_by_model(&event["modelUsage"]);
-                self.tokens = total(&self.models).or_else(|| {
-                    let usage = &event["usage"];
-                    usage["output_tokens"].as_i64().map(|output| Tokens { input: tokens_read(usage), output })
-                });
-                self.session_id = event["session_id"].as_str().map(str::to_string);
-                self.reported_error = event["is_error"].as_bool().unwrap_or(false);
-                if self.reported_error {
-                    let detail = self.answer.as_deref().or(event["subtype"].as_str()).unwrap_or("no detail");
-                    shown.push(Said::Line(format!("Claude reported an error: {}", detail)));
-                }
-            }
-            _ => {}
-        }
-        shown
-    }
-}
-
-/// What the model read for one answer, whatever its price.
-fn tokens_read(usage: &serde_json::Value) -> i64 {
-    let read = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
-    read.iter().filter_map(|name| usage[name].as_i64()).sum()
-}
-
-/// The same for a whole conversation: `usage` leaves out the agents that Claude started.
-fn used_by_model(models: &serde_json::Value) -> Vec<Used> {
-    let used = models.as_object().into_iter().flatten().map(|(model, usage)| {
-        let count = |name: &str| usage[name].as_i64().unwrap_or(0);
-        let input = count("inputTokens") + count("cacheReadInputTokens") + count("cacheCreationInputTokens");
-        Used { model: model.clone(), cost_usd: usage["costUSD"].as_f64(), tokens: Tokens { input, output: count("outputTokens") } }
-    });
-    used.collect()
-}
-
-fn total(models: &[Used]) -> Option<Tokens> {
-    let mut total = Tokens::default();
-    models.iter().for_each(|used| total += used.tokens);
-    (total != Tokens::default()).then_some(total)
 }
 
 /// Call `on_line` for each line. Bytes that are not valid text are replaced, not fatal:
@@ -394,11 +313,12 @@ async fn read_lines(source: impl AsyncRead + Unpin, mut on_line: impl FnMut(&str
 /// Run a command to its end, its time limit or the cancellation, whichever comes first.
 ///
 /// `input` is what the command reads. A text given this way has no size limit, cannot be
-/// taken for an option, and does not appear in the list of processes.
+/// taken for an option, and does not appear in the list of processes. `reader` understands
+/// what the command says; without one, its lines are its result.
 pub async fn run(
     mut command: Command,
     input: Option<String>,
-    claude: bool,
+    reader: Option<Box<dyn Reader>>,
     limit: Option<Duration>,
     cancel: &watch::Receiver<bool>,
     log: impl Fn(Vec<Said>) + Send + Sync + 'static,
@@ -423,7 +343,7 @@ pub async fn run(
         tokio::spawn(async move { stdin.write_all(input.as_bytes()).await });
     }
 
-    let capture = Arc::new(Mutex::new(Capture::default()));
+    let capture = Arc::new(Mutex::new(Capture { reader, ..Default::default() }));
     let lock = |c: &Arc<Mutex<Capture>>| -> Capture {
         std::mem::take(&mut *c.lock().unwrap_or_else(|e| e.into_inner()))
     };
@@ -434,10 +354,11 @@ pub async fn run(
         let (lines, capture) = (lines.clone(), capture.clone());
         tokio::spawn(read_lines(stdout, move |line| {
             let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
-            if claude {
-                capture.claude_event(line).into_iter().for_each(|l| drop(lines.send(l)));
+            let Capture { told, reader, .. } = &mut *capture;
+            if let Some(reader) = reader {
+                reader.line(line, told).into_iter().for_each(|l| drop(lines.send(l)));
             } else {
-                capture.keep(line);
+                told.keep(line);
                 let _ = lines.send(Said::Line(line.to_string()));
             }
         }));
@@ -486,10 +407,10 @@ pub async fn run(
             (NodeStatus::Failed, format!("Timeout after {:.0}s: the command was stopped", secs))
         };
         log(vec![Said::Line(message)]);
-        let done = lock(&capture);
+        let done = lock(&capture).told;
         // It was paid for, even if its cost is not known.
         let tokens = (done.read > 0).then_some(Tokens { input: done.read, output: 0 });
-        return Outcome { exit_code: None, tokens, ..Outcome::new(status, done.stdout) };
+        return Outcome { exit_code: None, tokens, ..Outcome::new(status, done.text) };
     };
 
     // The end of the output can arrive after the end of the command. If a process left in
@@ -499,7 +420,7 @@ pub async fn run(
     }
     tree.release();
 
-    let done = lock(&capture);
+    let Capture { told: done, reader, stderr, .. } = lock(&capture);
     if done.cut {
         log(vec![Said::Line(format!("Only the first {} KB of this output are passed to the next steps", MAX_CAPTURE / 1024))]);
     }
@@ -510,15 +431,15 @@ pub async fn run(
             None
         }
     };
-    let status = if code == Some(0) && !done.reported_error { NodeStatus::Success } else { NodeStatus::Failed };
+    let status = if code == Some(0) && !done.failed { NodeStatus::Success } else { NodeStatus::Failed };
     Outcome {
         status,
         exit_code: code,
-        cost_usd: if claude { done.cost_usd.or_else(|| parse_cost_from_stderr(&done.stderr)) } else { None },
+        cost_usd: done.cost_usd.or_else(|| reader?.cost_in(&stderr)),
         tokens: done.tokens,
         models: done.models,
         session_id: done.session_id,
-        ..Outcome::new(NodeStatus::Success, done.answer.unwrap_or(done.stdout))
+        ..Outcome::new(NodeStatus::Success, done.answer.unwrap_or(done.text))
     }
 }
 
@@ -561,7 +482,7 @@ mod tests {
             "app" => runtime().block_on(async {
                 let (_cancel, cancelled) = watch::channel(false);
                 let started = file.clone();
-                tokio::spawn(async move { run(actor("grandparent", &file).into(), None, false, None, &cancelled, |_| {}).await });
+                tokio::spawn(async move { run(actor("grandparent", &file).into(), None, None, None, &cancelled, |_| {}).await });
                 ticks(&started).await;
                 stop_all();
                 std::process::exit(0);
@@ -608,7 +529,7 @@ mod tests {
         let file = TempFile::new();
         let (cancel, cancelled) = watch::channel(false);
         let command = actor("grandparent", &file.0).into();
-        let running = tokio::spawn(async move { run(command, None, false, None, &cancelled, |_| {}).await });
+        let running = tokio::spawn(async move { run(command, None, None, None, &cancelled, |_| {}).await });
         ticks(&file.0).await;
         assert!(is_ticking(&file.0).await);
         cancel.send(true).unwrap();
@@ -621,7 +542,7 @@ mod tests {
         let file = TempFile::new();
         let (_cancel, cancelled) = watch::channel(false);
         let limit = Some(Duration::from_secs(3));
-        let outcome = run(actor("grandparent", &file.0).into(), None, false, limit, &cancelled, |_| {}).await;
+        let outcome = run(actor("grandparent", &file.0).into(), None, None, limit, &cancelled, |_| {}).await;
         assert_eq!((outcome.status, outcome.exit_code), (NodeStatus::Failed, None));
         assert!(file.0.exists(), "the command had no time to start");
         assert!(!is_ticking(&file.0).await);
@@ -641,7 +562,7 @@ mod tests {
         let (_cancel, cancelled) = watch::channel(false);
         let shown = Arc::new(Mutex::new(Vec::new()));
         let log = shown.clone();
-        let outcome = run(actor("talker", &file.0).into(), Some("été 🚀".into()), false, None, &cancelled, move |lines| {
+        let outcome = run(actor("talker", &file.0).into(), Some("été 🚀".into()), None, None, &cancelled, move |lines| {
             log.lock().unwrap().extend(lines);
         });
         let outcome = outcome.await;

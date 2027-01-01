@@ -8,7 +8,7 @@ use crate::how::How;
 use crate::nodes;
 use crate::pipelines::PipelineNode;
 use crate::policy::Action;
-use crate::process::{self, cancelled, Outcome, Said};
+use crate::process::{self, cancelled, Outcome, Reader, Said};
 use crate::projects;
 use crate::runner::{run_graph, Context, Done, Run, Scope, Session};
 use crate::secrets;
@@ -39,7 +39,7 @@ pub struct Step {
     pub(crate) run: Arc<Run>,
     pub(crate) scope: Arc<Scope>,
     pub(crate) context: Context,
-    /// Claude conversation to continue.
+    /// Conversation of an agent to continue.
     pub(crate) session: Option<Session>,
     /// True: stop here. The whole run is, or only this step.
     pub(crate) cancel: watch::Receiver<bool>,
@@ -243,8 +243,8 @@ impl Step {
         Ok(command)
     }
 
-    /// Run a command in the project, showing what it says. `claude`: it speaks `stream-json`.
-    pub async fn execute(&self, mut command: Command, input: Option<String>, claude: bool) -> Outcome {
+    /// Run a command in the project, showing what it says. `reader` understands it.
+    pub async fn execute(&self, mut command: Command, input: Option<String>, reader: Option<Box<dyn Reader>>) -> Outcome {
         command.current_dir(&self.run.project_path);
         let (run, shown, lane) = (self.run.clone(), self.scope.shown_id(&self.node), self.context.lane.clone());
         let log = move |said: Vec<Said>| {
@@ -265,7 +265,7 @@ impl Step {
             run.progress(&shown, progress);
         };
         command.env(process::MARK, process::mark(&self.run.id, &self.scope.shown_id(&self.node)));
-        process::run(command, input, claude, self.limit(), &self.cancel, log).await
+        process::run(command, input, reader, self.limit(), &self.cancel, log).await
     }
 
     /// Prepare a command and make sure that it may run: rules of the project, then the user.
