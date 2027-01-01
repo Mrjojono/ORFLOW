@@ -8,12 +8,15 @@ const task = (id: number, state: TaskState = "todo", title = `t${id}`): Task => 
 });
 const disk: Record<string, Task[]> = {};
 let slow: Promise<void> | null = null;
+/** Moves that wait to be let through, when they are held. */
+let held: (() => void)[] | null = null;
 
 vi.mock("../lib/tauri", async (original) => ({
   ...(await original<object>()),
   listTasks: async (path: string) => { const found = structuredClone(disk[path] ?? []); await slow; return found; },
   listFeedback: async () => [],
   moveTask: async (path: string, id: number, to: TaskState, before: number | null) => {
+    if (held) await new Promise<void>((go) => held!.push(go));
     if (id === 99) throw "This task no longer exists";
     disk[path] = moved(disk[path], id, to, before);
   },
@@ -25,6 +28,7 @@ const ids = (state: TaskState, tasks = store().tasks) => tasks.filter((t) => t.s
 
 beforeEach(async () => {
   slow = null;
+  held = null;
   disk["/A"] = [task(1), task(2), task(3), task(4, "doing")];
   disk["/B"] = [task(9)];
   await store().open("/A");
@@ -54,6 +58,21 @@ describe("tasks of a project", () => {
     free();
     await reading;
     expect(ids("review")).toEqual([1]);
+  });
+
+  it("keeps a move on screen until it is saved, whatever is read meanwhile", async () => {
+    const waiting = (held = [] as (() => void)[]);
+    const next = async () => { await vi.waitFor(() => expect(waiting).toHaveLength(1)); waiting.pop()!(); };
+    const first = store().move("/A", 1, "todo", 3);
+    const second = store().move("/A", 1, "todo", null);
+    await store().load(); // a run that ends, for instance
+    expect(ids("todo")).toEqual([2, 3, 1]);
+    await next();
+    await first;
+    expect([ids("todo"), ids("todo", disk["/A"])]).toEqual([[2, 3, 1], [2, 1, 3]]);
+    await next();
+    await second;
+    expect([ids("todo"), ids("todo", disk["/A"])]).toEqual([[2, 3, 1], [2, 3, 1]]);
   });
 
   it("leaves nothing of the project before, even what comes late", async () => {

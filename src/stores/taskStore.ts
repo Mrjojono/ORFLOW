@@ -33,6 +33,8 @@ interface TaskStore {
 /** One at a time, in the order of the user. */
 let pending: Promise<unknown> = Promise.resolve();
 let latest = 0;
+/** Moves that are not saved yet: what is read meanwhile does not know them. */
+let moves: { path: string; id: number; to: TaskState; before: number | null }[] = [];
 
 /** Resolves once all that was asked is saved, and read again. */
 export const tasksSaved = () => pending;
@@ -67,7 +69,9 @@ export const useTaskStore = create<TaskStore>((set, get) => {
       const request = ++latest;
       try {
         const [tasks, feedback] = await Promise.all([api.listTasks(path), api.listFeedback(path)]);
-        if (request === latest && path === get().path) set({ tasks, feedback, error: null });
+        if (request !== latest || path !== get().path) return;
+        const shown = moves.filter((m) => m.path === path).reduce((all, m) => moved(all, m.id, m.to, m.before), tasks);
+        set({ tasks: shown, feedback, error: null });
       } catch (e) {
         if (request === latest && path === get().path) set({ error: String(e) });
       }
@@ -76,11 +80,10 @@ export const useTaskStore = create<TaskStore>((set, get) => {
     add: (path, title) => then(path, () => api.addTask(path, title, "")),
     edit: (path, id, changes) => then(path, () => api.editTask(path, id, changes)),
     move: (path, id, to, before) => {
-      if (path === get().path) {
-        latest++; // what is being read is already old
-        set((s) => ({ tasks: moved(s.tasks, id, to, before) }));
-      }
-      return then(path, () => api.moveTask(path, id, to, before));
+      const move = { path, id, to, before };
+      moves.push(move);
+      if (path === get().path) set((s) => ({ tasks: moved(s.tasks, id, to, before) }));
+      return then(path, () => api.moveTask(path, id, to, before).finally(() => { moves = moves.filter((m) => m !== move); }));
     },
     remove: (path, id) => then(path, () => api.removeTask(path, id)),
     say: (path, text, source) => then(path, async () => void (await api.addFeedback(path, text, source))),
