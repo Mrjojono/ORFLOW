@@ -142,14 +142,18 @@ impl Policy {
     }
 
     /// Options that hold the Claude CLI to the same rules. Nobody is there to answer it
-    /// during a run: what should be confirmed is refused too.
+    /// during a run: what should be confirmed is refused too. Claude Code has no exception to
+    /// a refusal: when everything else is confirmed, it runs no command at all.
     pub fn claude_args(&self) -> Vec<String> {
         let mut args = Vec::new();
         if let Some(mode) = &self.claude_mode {
             args.extend(["--permission-mode".to_string(), mode.clone()]);
         }
         let refused = self.rules.iter().filter(|r| r.action != Action::Allow);
-        let refused: Vec<String> = refused.map(|r| format!("Bash({} *)", r.pattern.trim())).collect();
+        let mut refused: Vec<String> = refused.map(|r| format!("Bash({} *)", r.pattern.trim())).collect();
+        if self.otherwise != Action::Allow {
+            refused = vec!["Bash".to_string()];
+        }
         if !refused.is_empty() {
             args.extend(["--disallowedTools".to_string(), refused.join(",")]);
         }
@@ -206,6 +210,9 @@ mod tests {
             claude_mode: Some("acceptEdits".into()),
         };
         assert_eq!(policy.claude_args(), ["--permission-mode", "acceptEdits", "--disallowedTools", "Bash(git push *),Bash(sudo *)"]);
+        // What no rule mentions is confirmed too, so refused: a list of some commands would say nothing of the others
+        let strict = Policy { otherwise: Action::Ask, ..policy.clone() };
+        assert_eq!(strict.claude_args()[2..], ["--disallowedTools", "Bash"]);
         assert!(Policy { claude_mode: Some("bypassPermissions".into()), ..policy }.validate().is_err());
     }
 }

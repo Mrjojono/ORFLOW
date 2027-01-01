@@ -147,6 +147,11 @@ pub struct PipelineCostEntry {
 /// Open the database of the app, created if needed and brought up to date.
 pub async fn open(data_dir: &Path) -> Result<SqlitePool, String> {
     std::fs::create_dir_all(data_dir).map_err(|e| format!("Failed to create data dir: {}", e))?;
+    // Results and logs hold whatever the steps said: not for the other users of the computer
+    #[cfg(unix)]
+    if let Err(e) = std::fs::set_permissions(data_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)) {
+        log::warn!("{} may be readable by the other users of this computer: {}", data_dir.display(), e);
+    }
     let opts = SqliteConnectOptions::new()
         .filename(data_dir.join("agentflow.db"))
         .create_if_missing(true)

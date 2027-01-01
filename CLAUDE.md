@@ -64,6 +64,7 @@ agent-flow/
 │       ├── git_watcher.rs  # File system watcher for live reload
 │       ├── settings.rs     # App settings
 │       └── error_log.rs    # Log file reading/export commands
+├── e2e/                    # The real app, driven by its webview: one file per suite
 └── docs/plans/             # Design documents
 ```
 
@@ -104,12 +105,12 @@ agent-flow/
 - **Tasks**: in the database, never in the folder of the project: feedback can be private. Every query takes the project. A run made for a task has `how.task`: asking for it puts the task in progress, its success puts it to check; only the user says it is done. Partial runs and test data change nothing.
 - **Text of a task in a run**: fills the variables `task`, `task_title` and `task_details`. It can come from anyone, so variables changed for a run are given as data (`context.given`), never run as commands without asking.
 - **Changing tasks in the interface**: through `taskStore`, which saves one change after the other, then reads again. Wait for `tasksSaved()` before using what was just typed.
-- **Rules**: `policy.rs` decides if a command runs, asks or is blocked. Claude gets the same rules through `claude_args`.
+- **Rules**: `policy.rs` decides if a command runs, asks or is blocked. Claude gets the same rules through `claude_args`: nobody can answer it, so what asks is refused, and if every other command asks, it has no command at all.
 - **Several runs**: `Engine` keeps them in a line, up to `max_runs` at once and never the same pipeline of a project twice. Anything about a run takes its id. Lock the line before a run, never the other way.
 - **Events of a run**: only through `run.journal`, which numbers, keeps and shows them, and always while holding the run when its state changes: `live()` relies on it. After a reload, `restoreRuns()` takes the views, then applies the events that follow them.
 - **Runs in the interface**: `runStore.runs`, by id. The studio shows the one of the open pipeline: `useStudioRun()`, `useStudioRunning()`, or `studioRun()` outside of a component. Other pages use `liveRuns()`, for all projects.
 - **Agents**: nothing outside `core/src/runtimes/` knows how an agent is started or speaks. Another one = a `Runtime` (its command, its `Reader`, its sign-in) added to `all()`. Testing one never asks a model anything.
-- **Services of models**: `service/model` in `model` of an LLM step; without a `/`, it is Claude. What is known of a service (address, key, turned off) belongs to this computer, never to a project: a pipeline only names it. A key is kept under the server it was given for (`key_of`), never follows to another one, and is never redirected. What a service says goes through `Access::told` (errors) or `hide_in_answer`, before any cut. Go through `run.providers`.
+- **Services of models**: `service/model` in `model` of an LLM step; without a `/`, it is Claude. What is known of a service (address, key, turned off) belongs to this computer, never to a project: a pipeline only names it. A key is kept under the server it was given for (`key_of`), never follows to another one, and is never redirected. The key of the Claude API comes back as a `Key`: pass through `hide()` what the API says. What a service says goes through `Access::told` (errors) or `hide_in_answer`, before any cut. Go through `run.providers`.
 - **Turning off**: `providers.check_on(id, name)` before an agent or a service is used.
 - **Work of an agent**: what it says goes through the `Reader` of its runtime, which gives lines for the log and `Progress` items. `run.progress()` adds them to the `Work` of the step, sent by `agent-update` and rebuilt from the journal. Tokens written and the cost are only known at the end: show them as unknown before. The interface reads it with `src/lib/agents.ts`.
 - **Stopping one step**: `engine.stop_step(run, step, again)`. A kind of step that waits for something listens to `step.cancel`, never to the run's. What needs a stopped step does not run; the rest of the run goes on, then ends as `cancelled`, so that it can be resumed. Ask `problem()`, not `status == Failed`, to know if what follows may run.
@@ -139,6 +140,7 @@ npm run tauri dev        # Start dev server with hot reload
 npm run tauri build      # Production build
 npx tsc --noEmit         # Type-check frontend
 cd src-tauri && cargo test --workspace  # Backend tests
+e2e/run.sh [suite...]    # The real app, driven as a user would (Linux, see e2e/README.md)
 npm run test:keychain    # Secrets against a real, temporary keychain (Linux)
 ```
 

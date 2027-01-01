@@ -22,6 +22,22 @@ export function exitY(node: PipelineNode, output?: string): number {
   return i < 0 ? NODE_H / 2 : NODE_H + i * EXIT_H + EXIT_H / 2;
 }
 
+/** Between a step and the next one, when it is added with a click. */
+const GAP = 80;
+
+/**
+ * Where a step added with a click goes: on the right of the one it most likely follows, as
+ * pipelines are read, or in `middle`. Lower if something is already there.
+ */
+export function placeForNew(nodes: PipelineNode[], afterId: string | null, middle: { x: number; y: number }) {
+  const after = nodes.find((n) => n.id === afterId && nodeType(n.type).role !== "note");
+  const at = after ? { x: after.position.x + NODE_W + GAP, y: after.position.y } : { ...middle };
+  const isTaken = (n: PipelineNode) =>
+    Math.abs(n.position.x - at.x) < NODE_W && n.position.y < at.y + NODE_H && n.position.y + heightOf(n) > at.y;
+  while (nodes.some(isTaken)) at.y += NODE_H + 24;
+  return at;
+}
+
 /**
  * Compute a left-to-right dagre layout for pipeline nodes and edges.
  * Returns a position map keyed by node id.

@@ -143,8 +143,9 @@ async fn answer(step: &Step, log: &(dyn Fn(&str) + Sync)) -> Result<Outcome, Str
     }
     let key = step.setting("key").filter(|k| !k.is_empty());
     let key = key.map(|name| step.run.secrets.get(&name)).transpose()?;
-    let client = step.run.providers.claude(key).await?;
-    Ok(ask(&client, request(step, &chosen, &parts, told), &parts, log).await)
+    let (client, key) = step.run.providers.claude(key).await?;
+    let outcome = ask(&client, request(step, &chosen, &parts, told), &parts, &|line: &str| log(&key.hide(line))).await;
+    Ok(Outcome { output: key.hide(&outcome.output), ..outcome })
 }
 
 /// Say what is asked, and to which model.

@@ -76,6 +76,7 @@
 | Tâches, retours et activité par projet | — | **Fonctionnelle** | `core/src/tasks.rs`, `stores/taskStore.ts`, `components/pages/Tasks.tsx`, `TaskPanel.tsx`, `FeedbackPage.tsx`, `ActivityList.tsx` (9.2). Gardés sur l'ordinateur, pas partagés avec le projet |
 | Interface commune des agents | `core/src/runtimes/` | Fonctionnelle (10.1) : un seul agent réel, Claude Code ; l'interface est validée par un agent fictif dans les tests | |
 | Autres fournisseurs de modèles | `core/src/providers/` | Fonctionnelle (10.1) : Ollama, LM Studio, Mistral, OpenAI, OpenRouter ou tout service compatible, pour l'étape LLM ; essayée avec un faux service | |
+| Essais de bout en bout | `e2e/` | **Fonctionnels** (11.1) : 19 parcours dans l'app réelle et 4 mesures, sous Linux, avec un faux Claude | |
 | GitHub, webhooks entrants, n8n, MCP | — | Absente : proposé après la 1.0. L'étape HTTP Request peut déjà appeler leurs API | |
 | Extension Claude Code, serveur MCP | plan seulement | Absente | `docs/plans/2026-02-27…` |
 | Windows, macOS | ✓ | À vérifier | Compilés par la CI amont ; `bash` requis sous Windows |

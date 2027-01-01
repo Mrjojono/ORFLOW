@@ -315,29 +315,35 @@ impl Providers {
         blocking(move || keys.read(&id)).await.map_err(|e| format!("The key of {} cannot be used: {}", name, e))
     }
 
-    /// The Claude API with `key`, or the one of this computer, or what the SDK finds.
-    pub async fn claude(&self, key: Option<&str>) -> Result<Client, String> {
+    /// The Claude API with `key`, or the one of this computer, or what the SDK finds. Everything
+    /// it says must go through the `Key` that comes with it.
+    pub async fn claude(&self, key: Option<&str>) -> Result<(Client, Key), String> {
         self.check_on(CLAUDE, "The Claude API")?;
         self.claude_client(key).await
     }
 
-    async fn claude_client(&self, key: Option<&str>) -> Result<Client, String> {
+    async fn claude_client(&self, key: Option<&str>) -> Result<(Client, Key), String> {
         let mut builder = ClientBuilder::from_env();
-        if let Some(key) = key {
-            builder = builder.api_key(key.trim());
-        } else if self.read()?.claude_key {
-            builder = builder.api_key(self.key(CLAUDE, "the Claude API").await?);
+        let chosen = match key {
+            Some(key) => Some(key.trim().to_string()),
+            None if self.read()?.claude_key => Some(self.key(CLAUDE, "the Claude API").await?),
+            None => None,
+        };
+        if let Some(key) = &chosen {
+            builder = builder.api_key(key);
         }
-        builder.build().map_err(|e| format!("The Claude API cannot be used: {}", e))
+        let client = builder.build().map_err(|e| format!("The Claude API cannot be used: {}", e))?;
+        let known = || ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"].iter().find_map(|name| std::env::var(name).ok());
+        Ok((client, Key(chosen.or_else(known))))
     }
 
     /// Ask a service which models it has: nothing is paid for. Works when it is turned off.
     pub async fn test(&self, id: &str) -> Result<Vec<String>, String> {
         if id == CLAUDE {
-            let client = self.claude_client(None).await?;
+            let (client, key) = self.claude_client(None).await?;
             let asked = tokio::time::timeout(PATIENCE, async { client.models().list(ModelListParams::new()).await });
             let page = asked.await.map_err(|_| format!("No answer after {}s", PATIENCE.as_secs()))?;
-            return page.map(|page| page.data.into_iter().map(|model| model.id).collect()).map_err(explain);
+            return page.map(|page| page.data.into_iter().map(|model| model.id).collect()).map_err(|e| key.hide(&explain(e)));
         }
         let service = self.read()?.services.into_iter().find(|s| s.id == id).ok_or("This service does not exist any more")?;
         let asked = service.address.clone();
@@ -349,6 +355,19 @@ impl Providers {
             }
             Ok(models)
         })
+    }
+}
+
+/// The key a request was sent with: what answers can repeat it, above all a server put between
+/// this computer and the Claude API.
+pub struct Key(Option<String>);
+
+impl Key {
+    pub fn hide(&self, text: &str) -> String {
+        match &self.0 {
+            Some(key) if !key.trim().is_empty() => text.replace(key.trim(), "•••••"),
+            _ => text.to_string(),
+        }
     }
 }
 
@@ -451,6 +470,14 @@ pub mod tests {
 
     fn draft(id: Option<&str>, name: &str, address: &str, key: Option<&str>) -> Draft {
         Draft { id: id.map(Into::into), name: name.into(), address: address.into(), key: key.map(Into::into) }
+    }
+
+    #[tokio::test]
+    async fn the_key_of_the_claude_api_is_never_shown() {
+        let dir = folder();
+        let (_, key) = for_tests(dir.0.clone()).0.claude(Some(" sk-ant-123456789 ")).await.unwrap();
+        assert_eq!(key.hide("401: sk-ant-123456789 is refused"), "401: ••••• is refused");
+        assert_eq!(Key(None).hide("401"), "401");
     }
 
     #[tokio::test]

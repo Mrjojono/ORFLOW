@@ -116,7 +116,10 @@ export default function ProjectRules() {
         </form>
       </div>
 
-      <Field label="Every other command">
+      <Field
+        label="Every other command"
+        hint={policy.otherwise === "allow" ? undefined : "Claude, which cannot ask, then runs no command at all, even one that is “Allowed” above."}
+      >
         {(id) => (
           <Select
             id={id}

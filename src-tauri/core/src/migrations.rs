@@ -320,6 +320,17 @@ mod tests {
         assert_eq!(copies.count(), 0);
     }
 
+    /// Results and logs hold whatever the steps said.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_the_user_can_read_the_data_of_the_app() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Dir::new();
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o755)).unwrap();
+        db::open(&dir.0).await.unwrap().close().await;
+        assert_eq!(std::fs::metadata(&dir.0).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
     #[tokio::test]
     async fn the_oldest_history_is_kept_apart_and_copied_first() {
         let dir = Dir::new();
