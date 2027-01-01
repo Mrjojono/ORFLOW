@@ -1,11 +1,14 @@
+import type { Provider, ProviderDraft, Runtime, RuntimeFound } from "../types/provider";
+import type { Activity, Feedback, Task, TaskState } from "../types/task";
 import type { Dialog } from "../stores/uiStore";
 import type { NodeType } from "./nodeTypes";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { AgentInfo, AgentContent } from "../types/agent";
-import type { AppSettings } from "../types/settings";
-import type { ProjectInfo, RecentProjects } from "../types/project";
-import type { Pipeline, PipelineInfo } from "../types/pipeline";
-import type { RunView, RunRow, RunStepRow, ApprovalRow, UsageStats } from "../types/run";
+import type { AppSettings, UpdateCheck } from "../types/settings";
+import type { Brief, BriefView, ProjectInfo, RecentProjects } from "../types/project";
+import type { Pipeline, PipelineInfo, Sample } from "../types/pipeline";
+import type { Budget, How, RunDetails, RunFilter, RunPage, RunView, RunRow, TriggerView, UsageStats } from "../types/run";
 import type { Pipeline as RunPipeline } from "../types/pipeline";
 import type { LogInfo } from "../types/errorLog";
 import type { Policy } from "../types/policy";
@@ -147,13 +150,40 @@ export async function startRun(
   inputs: Record<string, string>,
   claudeCliPath: string,
   projectPath: string,
+  how: How = {},
 ): Promise<string> {
   return invoke("start_run", {
     pipeline,
     inputs,
     claudeCliPath,
     projectPath,
+    how,
   });
+}
+
+/** The steps that are running go on to their end, no other one starts. */
+export async function pauseRun(runId: string, paused: boolean): Promise<void> {
+  return invoke("pause_run", { runId, paused });
+}
+
+/** What a step gave in a run, whole. */
+export async function getStepResult(runId: string, nodeId: string): Promise<Sample> {
+  return invoke("get_step_result", { runId, nodeId });
+}
+
+/** Pipelines that may start by themselves, in every project. */
+export async function listTriggers(): Promise<TriggerView[]> {
+  return invoke("list_triggers");
+}
+
+/** It follows what is saved in the file of the pipeline. */
+export async function setTrigger(projectPath: string, pipelineId: string, on: boolean): Promise<void> {
+  return invoke("set_trigger", { projectPath, pipelineId, on });
+}
+
+/** Stop one step, and nothing else. `again`: to start it over. */
+export async function stopStep(runId: string, nodeId: string, again: boolean): Promise<void> {
+  return invoke("stop_step", { runId, nodeId, again });
 }
 
 export async function cancelRun(runId: string): Promise<void> {
@@ -189,10 +219,27 @@ export async function listRunHistory(projectPath: string | null, limit?: number)
   return invoke("list_run_history", { projectPath, limit: limit ?? null });
 }
 
-export async function getRunDetails(
-  runId: string,
-): Promise<[RunRow, RunStepRow[], ApprovalRow[]]> {
+/** Look in the whole history, the latest first. */
+export async function searchRuns(filter: RunFilter, limit: number): Promise<RunPage> {
+  return invoke("search_runs", { filter, limit });
+}
+
+export async function getRunDetails(runId: string): Promise<RunDetails> {
   return invoke("get_run_details", { runId });
+}
+
+/** The files that changed during a run are known a little after its end. */
+export const onRunFiles = (then: (runId: string) => void) =>
+  listen<{ run_id: string }>("run-files", ({ payload }) => then(payload.run_id));
+
+/** What can be spent this month, and what was. */
+export async function listBudgets(): Promise<Budget[]> {
+  return invoke("list_budgets");
+}
+
+/** `null`: no limit. */
+export async function setProjectBudget(projectPath: string, limitUsd: number | null): Promise<void> {
+  return invoke("set_project_budget", { projectPath, limitUsd });
 }
 
 export async function resumeRun(
@@ -209,9 +256,9 @@ export async function resumeRun(
   });
 }
 
-/** `null`: all projects together. */
-export async function getUsageStats(projectPath: string | null): Promise<UsageStats> {
-  return invoke("get_usage_stats", { projectPath });
+/** `null`: all projects together, from the start. */
+export async function getUsageStats(projectPath: string | null, since: string | null = null): Promise<UsageStats> {
+  return invoke("get_usage_stats", { projectPath, since });
 }
 
 export interface RunEstimate {
@@ -222,10 +269,31 @@ export interface RunEstimate {
   estimated_low: number | null;
   estimated_high: number | null;
   max_cost_usd: number | null;
+  /** Steps that could give their test data instead of doing their work. */
+  sample_count: number;
 }
 
-export async function estimateRun(pipeline: Pipeline, projectPath: string): Promise<RunEstimate> {
-  return invoke("estimate_run", { pipeline, projectPath });
+export async function estimateRun(pipeline: Pipeline, projectPath: string, how: How): Promise<RunEstimate> {
+  return invoke("estimate_run", { pipeline, projectPath, how });
+}
+
+/** Show a page in the browser. Only those of the project and of Claude Code. */
+export async function openLink(link: string): Promise<void> {
+  return invoke("open_link", { link });
+}
+
+// New versions of the app
+export async function checkUpdate(): Promise<UpdateCheck> {
+  return invoke("check_update");
+}
+
+export async function downloadUpdate(): Promise<void> {
+  return invoke("download_update");
+}
+
+/** `false`: it is installed, but a run started meanwhile. Ask again to restart. */
+export async function installUpdate(stopRuns: boolean): Promise<boolean> {
+  return invoke("install_update", { stopRuns });
 }
 
 // Settings
@@ -249,6 +317,39 @@ export async function detectClaudeCliDetailed(): Promise<{
   return invoke("detect_claude_cli_detailed");
 }
 
+// What this computer can use
+export async function listProviders(): Promise<Provider[]> {
+  return invoke("list_providers");
+}
+
+/** Resolves to its id. */
+export async function saveProvider(draft: ProviderDraft): Promise<string> {
+  return invoke("save_provider", { draft });
+}
+
+export async function removeProvider(id: string): Promise<void> {
+  return invoke("remove_provider", { id });
+}
+
+/** Resolves to its models. Nothing is paid for. */
+export async function testProvider(id: string): Promise<string[]> {
+  return invoke("test_provider", { id });
+}
+
+/** A service or an agent. */
+export async function turnIntegration(id: string, on: boolean): Promise<void> {
+  return invoke("turn_integration", { id, on });
+}
+
+export async function listRuntimes(): Promise<Runtime[]> {
+  return invoke("list_runtimes");
+}
+
+/** With the path of the settings. Nothing is asked to a model. */
+export async function testRuntime(id: string): Promise<RuntimeFound> {
+  return invoke("test_runtime", { id });
+}
+
 // Error log
 export async function getErrorLog(limit?: number): Promise<LogInfo> {
   return invoke("get_error_log", { limit: limit ?? null });
@@ -264,6 +365,16 @@ export async function getLogPath(): Promise<string> {
 
 export async function clearErrorLog(): Promise<void> {
   return invoke("clear_error_log");
+}
+
+/** What AI steps are told about a project. */
+export async function getBrief(projectPath: string): Promise<BriefView> {
+  return invoke("get_brief", { projectPath });
+}
+
+/** A new document can be given by its full path. Resolves to what was saved. */
+export async function setBrief(projectPath: string, brief: Brief): Promise<BriefView> {
+  return invoke("set_brief", { projectPath, brief });
 }
 
 // Secrets
@@ -284,4 +395,57 @@ export async function deleteSecret(
   key: string,
 ): Promise<void> {
   return invoke("delete_secret", { projectPath, key });
+}
+
+/** Tasks of a project, each state in the order chosen by the user. */
+export async function listTasks(projectPath: string): Promise<Task[]> {
+  return invoke("list_tasks", { projectPath });
+}
+
+export async function addTask(projectPath: string, title: string, details: string): Promise<number> {
+  return invoke("add_task", { projectPath, title, details });
+}
+
+export async function editTask(projectPath: string, id: number, changes: { title?: string; details?: string }): Promise<void> {
+  return invoke("edit_task", { projectPath, id, title: changes.title ?? null, details: changes.details ?? null });
+}
+
+/** `before`: another task of that state. `null`: after them all. */
+export async function moveTask(projectPath: string, id: number, to: TaskState, before: number | null): Promise<void> {
+  return invoke("move_task", { projectPath, id, to, before });
+}
+
+export async function removeTask(projectPath: string, id: number): Promise<void> {
+  return invoke("remove_task", { projectPath, id });
+}
+
+/** The latest first. */
+export async function listTaskRuns(projectPath: string, id: number): Promise<RunRow[]> {
+  return invoke("list_task_runs", { projectPath, id });
+}
+
+export async function listFeedback(projectPath: string): Promise<Feedback[]> {
+  return invoke("list_feedback", { projectPath });
+}
+
+export async function addFeedback(projectPath: string, text: string, source: string): Promise<number> {
+  return invoke("add_feedback", { projectPath, text, source });
+}
+
+export async function sortFeedback(projectPath: string, id: number, task: number | null, aside: boolean): Promise<void> {
+  return invoke("sort_feedback", { projectPath, id, task, aside });
+}
+
+/** Make a task of it. Returns the task. */
+export async function planFeedback(projectPath: string, id: number): Promise<number> {
+  return invoke("plan_feedback", { projectPath, id });
+}
+
+export async function removeFeedback(projectPath: string, id: number): Promise<void> {
+  return invoke("remove_feedback", { projectPath, id });
+}
+
+/** Tasks, what users said and runs, the latest first. */
+export async function listActivity(projectPath: string, limit: number): Promise<Activity[]> {
+  return invoke("list_activity", { projectPath, limit });
 }

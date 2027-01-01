@@ -3,9 +3,11 @@ import { inProgress, useRunStore } from "../../stores/runStore";
 import { useStudioRun } from "../../hooks/useStudioRun";
 import { addToast } from "../../lib/errorReporter";
 import { usePipelineStore } from "../../stores/pipelineStore";
-import { canResume, type NodeResult, type NodeStatus } from "../../types/run";
+import { canResume, type NodeResult, type NodeStatus, type Work } from "../../types/run";
 import { useElapsed } from "../../hooks/useElapsed";
-import { resume } from "../../lib/actions";
+import { nodeType } from "../../lib/nodeTypes";
+import { pause, resume, stopOne } from "../../lib/actions";
+import { unusual } from "../../lib/runs";
 import { formatCost, formatDuration, formatTokens } from "../../lib/format";
 import { ArrowDown, ChevronRight, Clock, SquarePlay } from "lucide-react";
 import { cn } from "../../lib/utils";
@@ -14,6 +16,7 @@ import { Button } from "../ui/button";
 import { EmptyState } from "../ui/sheet";
 import { Status, StatusIcon } from "../ui/status";
 import Approvals from "./Approvals";
+import ToolList from "./ToolList";
 import VirtualLogPane from "./VirtualLogPane";
 
 function formatElapsed(secs: number): string {
@@ -83,6 +86,10 @@ interface NodeRowProps {
   name: string;
   result: NodeResult | undefined;
   nodeLogs: string[];
+  /** For a step done by an AI. */
+  work: Work | undefined;
+  /** Set if it can be stopped alone. */
+  onStop: ((nodeId: string) => void) | undefined;
   isActive: boolean;
   isHighlighted: boolean;
   isExpanded: boolean;
@@ -95,7 +102,7 @@ interface NodeRowProps {
 /** Always the same one: a row whose logs did not change is not drawn again. */
 const NO_LOGS: string[] = [];
 
-const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive, isHighlighted, isExpanded, onToggle, activeLogRef, loopStartCost, totalCost }: NodeRowProps) {
+const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, work, onStop, isActive, isHighlighted, isExpanded, onToggle, activeLogRef, loopStartCost, totalCost }: NodeRowProps) {
   const status: NodeStatus = result?.status ?? "Pending";
   const hasDetails = !!result || nodeLogs.length > 0;
   // A node is "running" based on its own status (covers parallel children too)
@@ -140,6 +147,9 @@ const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive
           {result?.cost_usd != null && result.cost_usd > 0 && (
             <span className="font-medium text-secondary">{formatCost(result.cost_usd)}</span>
           )}
+          {isRunning && onStop && (
+            <Button size="xs" variant="danger" title="The other steps go on" aria-label={`Stop ${name}`} onClick={(e) => { e.stopPropagation(); onStop(nodeId); }}>Stop</Button>
+          )}
         </span>
       </div>
 
@@ -157,6 +167,12 @@ const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive
               <pre className="max-h-32 overflow-y-auto font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap text-secondary">
                 {result.output}
               </pre>
+            </LogBox>
+          )}
+
+          {work && work.tools.length > 0 && (
+            <LogBox title={`Tools (${work.tool_count})`}>
+              <ToolList work={work} live={isRunning} className="max-h-40" />
             </LogBox>
           )}
 
@@ -193,6 +209,8 @@ const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive
   prev.name === next.name &&
   prev.result === next.result &&
   prev.nodeLogs === next.nodeLogs &&
+  prev.work === next.work &&
+  prev.onStop === next.onStop &&
   prev.isActive === next.isActive &&
   prev.isHighlighted === next.isHighlighted &&
   prev.isExpanded === next.isExpanded &&
@@ -203,11 +221,15 @@ const NodeRow = memo(function NodeRow({ nodeId, name, result, nodeLogs, isActive
 /* ── Main LiveLog component ── */
 
 const NOTHING: Record<string, string[]> = {};
+const NO_AGENTS: Record<string, Work> = {};
 
 export default memo(function LiveLog() {
   const run = useStudioRun();
   const runState = run?.state ?? null;
   const logs = run?.logs ?? NOTHING;
+  const agents = run?.agents ?? NO_AGENTS;
+  const runId = runState?.run_id;
+  const stopStep = useCallback((nodeId: string) => { if (runId) void stopOne(runId, nodeId); }, [runId]);
   const running = inProgress(run);
   const currentPipeline = usePipelineStore((s) => s.currentPipeline);
   const logEndRef = useRef<HTMLDivElement>(null);
@@ -285,12 +307,14 @@ export default memo(function LiveLog() {
 
   // Build node order from pipeline nodes, then append any sub-pipeline child node IDs
   // NOTE: This must be above the early return so hooks are called in consistent order.
-  const { nodeOrder, nodeNames } = useMemo(() => {
-    if (!runState) return { nodeOrder: [], nodeNames: {} };
+  const { nodeOrder, nodeNames, alone } = useMemo(() => {
+    if (!runState) return { nodeOrder: [], nodeNames: {}, alone: new Set<string>() };
     const pipelineNodeIds = new Set(currentPipeline?.nodes.map((n) => n.id) ?? []);
     const names: Record<string, string> = {};
+    const alone = new Set<string>();
     currentPipeline?.nodes.forEach((n) => {
       names[n.id] = n.name;
+      if (nodeType(n.type)?.role === "step") alone.add(n.id);
     });
 
     // Include sub-pipeline child nodes that aren't in the parent pipeline
@@ -308,7 +332,7 @@ export default memo(function LiveLog() {
     }
 
     const order = [...(currentPipeline?.nodes.map((n) => n.id) ?? []), ...extraNodeIds];
-    return { nodeOrder: order, nodeNames: names };
+    return { nodeOrder: order, nodeNames: names, alone };
   }, [currentPipeline, runState, logs]);
 
   const handleExport = async () => {
@@ -337,6 +361,7 @@ export default memo(function LiveLog() {
     );
   }
   const budget = currentPipeline?.max_cost_usd;
+  const paused = runState.status === "paused";
 
   return (
     <div className="flex h-full flex-col">
@@ -349,6 +374,7 @@ export default memo(function LiveLog() {
               label={runState.status === "budget_exceeded" ? "BUDGET EXCEEDED" : runState.status.toUpperCase()}
             />
             <span className="min-w-0 truncate text-xs text-subtle">{runState.pipeline_name}</span>
+            {unusual(runState.how).map((label) => <Badge key={label}>{label}</Badge>)}
           </div>
           {runState.total_cost_usd > 0 ? (
             <div className="mt-0.5 text-xs text-subtle tabular-nums">
@@ -366,6 +392,11 @@ export default memo(function LiveLog() {
         )}
         {canResume(runState.status) && !running && (
           <Button size="sm" onClick={() => void resume(runState.run_id)}>Resume</Button>
+        )}
+        {running && (
+          <Button size="sm" variant="outline" onClick={() => void pause(runState.run_id, !paused)} title={paused ? undefined : "What is running goes on to its end, nothing else starts"}>
+            {paused ? "Continue" : "Pause"}
+          </Button>
         )}
         {running && (
           <Button variant="danger" size="sm" onClick={cancel}>Cancel</Button>
@@ -396,6 +427,8 @@ export default memo(function LiveLog() {
               name={nodeNames[nodeId] || runState.node_results[nodeId]?.node_name || nodeId}
               result={runState.node_results[nodeId]}
               nodeLogs={logs[nodeId] ?? NO_LOGS}
+              work={agents[nodeId]}
+              onStop={alone.has(nodeId) || agents[nodeId] ? stopStep : undefined}
               isActive={runState.current_node === nodeId}
               isHighlighted={highlightedNodeId === nodeId}
               isExpanded={expandedNodes.has(nodeId)}

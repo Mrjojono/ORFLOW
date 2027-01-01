@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { Activity, Folder, FolderKanban, FolderPlus, History, Maximize, Play, Plug, Save, Settings, SlidersHorizontal, Square, SquarePlay, Workflow, type LucideIcon } from "lucide-react";
+import { Activity, CirclePause, Folder, FolderKanban, FileText, FolderPlus, ShieldCheck, History, ListTodo, Maximize, MessageSquare, Play, Plug, Save, Settings, SlidersHorizontal, Square, SquarePlay, Workflow, type LucideIcon } from "lucide-react";
 import { useUIStore, type Page } from "../stores/uiStore";
 import { usePipelineStore } from "../stores/pipelineStore";
 import { useProjectStore } from "../stores/projectStore";
-import { useStudioRunning } from "../hooks/useStudioRun";
-import { chooseProject, openPipelineInStudio, saveCurrent, switchProject } from "../lib/actions";
+import { studioRun, useStudioRunning, useStudioStatus } from "../hooks/useStudioRun";
+import { chooseProject, openPipelineInStudio, pause, saveCurrent, switchProject } from "../lib/actions";
 import { requestRun } from "../lib/requestRun";
+import { canRunPart, PARTS } from "../lib/runPart";
 import { search } from "../lib/search";
 import { cn } from "../lib/utils";
 import { dialogBox, dialogOverlay } from "./ui/dialog";
@@ -30,15 +31,22 @@ const PAGES: [Page, string, LucideIcon][] = [
 ];
 
 function useCommands(): Command[] {
-  const { goTo, openPanel, openDock, triggerFitView } = useUIStore.getState();
+  const { goTo, showProject, openPanel, openDock, triggerFitView } = useUIStore.getState();
   const pipelines = usePipelineStore((s) => s.pipelines);
   const open = usePipelineStore((s) => s.currentPipeline !== null);
   const dirty = usePipelineStore((s) => s.dirty);
   const recent = useProjectStore((s) => s.recentProjects);
   const project = useProjectStore((s) => s.currentProject?.path);
   const running = useStudioRunning();
+  const status = useStudioStatus();
+  const step = usePipelineStore((s) => {
+    const node = s.currentPipeline?.nodes.find((n) => n.id === s.selectedNodeId);
+    return node && s.currentPipeline && canRunPart(s.currentPipeline, node) ? node : null;
+  });
 
   const actions: (Command | false)[] = [
+    running && status !== "queued" && { group: "Actions", label: status === "paused" ? "Continue this run" : "Pause this run", icon: CirclePause, run: () => { const run = studioRun(); if (run) void pause(run.state.run_id, status !== "paused"); } },
+    ...(!running && step ? PARTS.map(({ extent, label }) => ({ group: "Actions", label: `Run ${label[0].toLowerCase()}${label.slice(1)}: ${step.name}`, icon: Play, run: () => { goTo("studio"); void requestRun({ extent, step: step.id }); } })) : []),
     running && { group: "Actions", label: "Stop this pipeline", icon: Square, run: () => void requestRun() },
     !running && open && { group: "Actions", label: "Run this pipeline", icon: Play, note: "Ctrl R", run: () => { goTo("studio"); void requestRun(); } },
     open && dirty && { group: "Actions", label: "Save", icon: Save, note: "Ctrl S", run: () => void saveCurrent() },
@@ -51,6 +59,10 @@ function useCommands(): Command[] {
     ...pipelines.map((p) => ({ group: "Pipelines", label: p.name, icon: Workflow, run: () => void openPipelineInStudio(p.path) })),
     ...PAGES.map(([page, label, icon]) => ({ group: "Go to", label, icon, run: () => goTo(page) })),
     ...recent.filter((p) => p.path !== project).map((p) => ({ group: "Projects", label: p.name, icon: Folder, note: p.path, run: () => void switchProject(p.path) })),
+    { group: "Projects", label: "Tasks of this project", icon: ListTodo, run: () => showProject("tasks") },
+    { group: "Projects", label: "Feedback of users", icon: MessageSquare, run: () => showProject("feedback") },
+    { group: "Projects", label: "Instructions and documents of this project", icon: FileText, run: () => showProject("context") },
+    { group: "Projects", label: "Secrets and rules of this project", icon: ShieldCheck, run: () => showProject("access") },
     { group: "Projects", label: "Open a folder", icon: FolderPlus, run: () => void chooseProject() },
   ];
 }

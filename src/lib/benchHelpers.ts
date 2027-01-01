@@ -86,6 +86,7 @@ export function makeRunRow(i: number): RunRow {
     steps: 6,
     failed_steps: 0,
     cost_usd: 0.06,
+    project_path: null,
   };
 }
 

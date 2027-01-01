@@ -6,7 +6,9 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 
 ![A workflow on the canvas: plan, write the code, run the checks, review, commit](docs/images/canvas.png)
 
-> **Work in progress.** This is an independent fork of [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) (MIT). Expect changes, and keep your projects in Git. See [Status](#status) and [Security](#security).
+> **Beta.** Expect changes, and keep your projects in Git. See [Status](#status) and [Security](#security).
+
+> **Credits.** AgentFlow started from [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow) by Jade Soriano, under the MIT licence. It is now developed on its own.
 
 ## What it does
 
@@ -14,9 +16,10 @@ AgentFlow is a desktop app. You draw a workflow on a canvas, mixing [Claude Code
 
 | Step | Role |
 |---|---|
+| **Trigger** | Says when the workflow starts: when you press Run, at a set time, every few hours or minutes, or when files change |
 | **AI Task** | Gives instructions to Claude Code, with the agent and model of your choice |
 | **Shell** | Runs a bash command |
-| **LLM** | Asks a Claude model one question, without access to your files: sort, summarise, extract. Its answer can be split into named parts |
+| **LLM** | Asks a model one question, without access to your files: sort, summarise, extract. Claude, or a model of another service, on your computer or online. Its answer can be split into named parts |
 | **HTTP Request** | Calls an API or a webhook, and takes what you need from the answer |
 | **Git** | Commits, creates a branch, pulls, pushes... after showing you what will change. Or runs any Git command |
 | **Parallel** | Runs several steps at the same time |
@@ -37,23 +40,46 @@ Links say what happens next: on success (the default), on failure, or always. St
 - Follow the state, logs, duration, tokens and cost of each step live.
 - Answer approvals, several at once if needed.
 - Cancel at any time: everything the run started is stopped.
+- Pause a run: the step in progress ends, the next ones wait.
+- Run a single step, or up to a step, or from a step, with the results of the last run. Keep a result as test data to try the rest without paying for it again.
 - Resume a run that failed, was cancelled or was cut short, even by a crash. Finished steps are not run again.
 - Run several workflows at once, in several projects. You choose how many; the others wait for their turn.
-- Set a budget: the run stops when it is exceeded.
+- Set a budget for a pipeline: the run stops when it is exceeded. Set one for the month: you are warned at 80%, then when it is used up.
+- Search the whole history, see when each step ran and which files changed, compare two runs, and run again from any step.
+
+A workflow with a trigger starts by itself only after you turn it on, on this computer, while AgentFlow is open. A project you download never starts anything by itself, and the steps that ask still wait for you.
 
 ![A run waiting for an approval before committing](docs/images/approval.png)
 
 ### Know what needs you
 
-The monitor shows what runs in all your projects, the questions that wait for your answer, and the workflows that a problem stopped, with the step to look at. The settings of a step and the output of a run stay visible side by side, in panels you can resize. `Ctrl+K` finds a workflow, a page or an action.
+The monitor shows what runs in all your projects, the questions that wait for your answer, and the workflows that a problem stopped, with the step to look at. Each agent at work has its line: what it is doing, for how long, and how much it has read. Open it to see its task, the tools it uses and its log, then stop it or start it over without touching the others. The settings of a step and the output of a run stay visible side by side, in panels you can resize. `Ctrl+K` finds a workflow, a page or an action.
 
 ![The monitor: a question waiting, two projects running at once](docs/images/monitor.png)
+
+![One agent at work: its task, its tools and its log](docs/images/agent.png)
+
+### Give each project its context
+
+Each project has its page: what runs, what it costs, its tasks, its workflows and its latest activity. Write there the instructions that every AI step must follow, and list the documents that help to work on it. Claude Code receives the list and opens what it needs; an LLM step receives the instructions, and the documents if you ask for them. A step can also be told nothing. Secrets, rules and the budget of the month are on the same page.
+
+![The page of a project](docs/images/project.png)
+
+### From a request to a result
+
+Keep what users say about a project, and turn it into tasks, as a board or as a list. Have a workflow work on a task: a variable named `task` receives its text. The result, the cost and the files changed stay with the task, which then waits for you to check it. Only you can say that it is done. Tasks and feedback are kept on your computer, not in the folder of the project.
+
+![The tasks of a project, one of them with the result of its run](docs/images/tasks.png)
 
 ### Keep track of costs
 
 Each run is recorded on your machine, with its results and what it cost, according to Claude Code or to the public prices of the API. The history and the costs are those of the project that is open; costs can also be seen for all projects together. Any past run can be shown again on its canvas, with its logs. They stay on your disk until you choose, in the settings, to delete the old ones.
 
 ![Cost per workflow, per step and per run](docs/images/usage.png)
+
+### Choose your models
+
+Integrations shows what AgentFlow can use on your computer, and tests it without paying for anything: Claude Code, the Claude API, and the services you add, such as Ollama or LM Studio on your computer, Mistral, OpenAI or OpenRouter online. Their models then appear in the list of every LLM step. Keys stay in the keychain of your system, and each of these services can be turned off.
 
 ### Keep your files
 
@@ -63,24 +89,29 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 
 | Sprint | Goal | State |
 |---|---|---|
-| 0 | Independent fork, automated tests | Done |
+| 0 | Foundations, automated tests | Done |
 | 1 | Never lose data | Done |
 | 2 | An engine that tells the truth | Done |
 | 3 | Security: secrets, permissions, commands | Done |
 | 4 | New interface, inspired by n8n | Done |
 | 5 | An engine that is easy to extend | Done |
 | 6 | Several projects and runs at once | Done |
-| 7 | New steps: logic, HTTP and LLM calls, triggers | Logic and actions done |
-| 8 to 11 | Agent monitor, project hub, integrations, release | Planned |
+| 7 | New steps: logic, HTTP and LLM calls, triggers | Done |
+| 8 | Agent monitor, history and budgets | Done |
+| 9 | Project hub: context, tasks, feedback | Done |
+| 10 | Agents and model services (GitHub, webhooks, n8n and MCP come after 1.0) | In progress |
+| 11 | Quality, release | In progress |
 
-Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). There is no published build yet: run it from source. The app is tried by hand on Linux only; Windows and macOS are only built automatically.
+Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). Packages are on the [releases page](https://github.com/Mrjojono/agent-flow/releases). They are betas: the app is tried on Linux only, and nobody has tried the Windows and macOS packages yet. What changed since the original project is in the [changelog](CHANGELOG.md).
 
 ## Getting Started
+
+The [user guide](docs/USER-GUIDE.md) explains how to install AgentFlow, make a first workflow, update the app and find your data. What follows is to run it from source.
 
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) 20+
-- [Rust](https://rustup.rs/) 1.77.2+
+- [Rust](https://rustup.rs/) 1.94.1+
 - [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) installed and authenticated
 - System dependencies for Tauri:
   - **Linux**: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libdbus-1-dev`
@@ -113,7 +144,9 @@ npm run tauri build
 Outputs platform-specific installers in `src-tauri/target/release/bundle/`:
 - **Linux**: `.deb`, `.AppImage`
 - **macOS**: `.dmg`
-- **Windows**: `.msi`, `.exe`
+- **Windows**: `.exe`
+
+A copy built this way does not update itself. [RELEASING.md](docs/RELEASING.md) says how versions are signed and published.
 
 ### Checks
 
@@ -144,7 +177,7 @@ Tests of known bugs are marked `it.fails` (TypeScript) or `#[should_panic(expect
 | `$NAME` | A variable of the pipeline |
 | `$LOOP_ITEM`, `$LOOP_INDEX`, `$LOOP_COUNT` | The current item, its position and the number of items |
 | `{output.step-id.name}` | One named part of a result: of an LLM or HTTP step, for instance |
-| `$secret.NAME` | A secret saved in the Variables panel |
+| `$secret.NAME` | A secret saved in the page of the project or in the Variables panel |
 
 A step waits for the results it mentions, even without a link to them.
 
@@ -155,7 +188,8 @@ In an HTTP step, a result cannot leave its place in the address or in the JSON t
 ## Security
 
 - **Trust.** A project you open for the first time can be read, but nothing runs in it until you say that you trust it.
-- **Confirmations.** `git push`, recursive deletions, deployments and a few others show you the command and wait for your answer. Change the rules of each project in the settings: allowed, ask me, blocked. Claude Code gets the same rules, and is refused what would need an answer.
+- **Confirmations.** `git push`, recursive deletions, deployments and a few others show you the command and wait for your answer. Change the rules in the page of each project: allowed, ask me, blocked. Claude Code gets the same rules, and is refused what would need an answer.
+- **Model services** belong to your computer: a pipeline can name one, never say where it is, so a downloaded project cannot send your key elsewhere.
 - **Secrets** are kept in the keychain of your system. Only the steps that name a secret receive it, it is never sent to a model by an LLM step nor to another server than the one you wrote, and its value is hidden in the logs and in the history.
 
 The rules prevent accidents. They do not stop a script written to get around them, and a step that runs has all your rights: only trust projects whose author you trust.
@@ -168,6 +202,7 @@ your-project/
     agents/                     # Claude Code agents
       test-writer.md
       _pipeline--release.md     # Generated: lets Claude Code run the pipeline without the app
+    agentflow.json              # Instructions, documents and usual model, for AI steps
     pipelines/
       release.pipeline.json     # The pipeline itself
 ```
@@ -225,7 +260,7 @@ your-project/
                              (child process)
 ```
 
-AI Task steps go through Claude Code, with your own settings, MCP servers and skills. LLM steps call the Claude API directly, with a key saved in the secrets of the project, or the key or sign-in of your computer. The API is billed apart from a claude.ai plan.
+AI Task steps go through Claude Code, with your own settings, MCP servers and skills. LLM steps call the Claude API directly, with a key saved in the secrets of the project or in Integrations, or the key or sign-in of your computer. The API is billed apart from a claude.ai plan. They can also ask another service that speaks the protocol of OpenAI: what it costs is then shown as unknown.
 
 ## Tech Stack
 
@@ -247,4 +282,6 @@ AI Task steps go through Claude Code, with your own settings, MCP servers and sk
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+[MIT License](LICENSE), copyright (c) 2026 Jade Soriano.
+
+The author of the [original project](https://github.com/jadessoriano/agent-flow) is not involved in this one: report problems [here](https://github.com/Mrjojono/agent-flow/issues).

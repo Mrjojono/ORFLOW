@@ -5,6 +5,7 @@
 //! outside is therefore seen, at the outer level, as a link with its group.
 
 use crate::engine::{to_env_var_name, NodeStatus};
+use crate::how::{Extent, Part};
 use crate::nodes::{self, Role};
 use crate::pipelines::{Pipeline, PipelineNode};
 use std::collections::{HashMap, HashSet};
@@ -331,6 +332,36 @@ pub fn build_execution_order(pipeline: &Pipeline) -> (Vec<Vec<String>>, HashSet<
     let plan = plan(pipeline, &members, &parents);
     let back = plan.links.into_iter().filter(|l| l.back).map(|l| (l.source, l.target)).collect();
     (plan.levels, back)
+}
+
+/// A part of a pipeline to run.
+#[derive(Debug, Default)]
+pub struct Selection {
+    /// Every step concerned, in the order of the file.
+    pub members: Vec<String>,
+    /// Those that are not run: they give what they gave before.
+    pub recorded: HashSet<String>,
+}
+
+pub fn select(pipeline: &Pipeline, parents: &HashMap<String, String>, part: &Part) -> Result<Selection, String> {
+    let top = top_level(pipeline, parents);
+    if !top.contains(&part.step) {
+        return Err(match parents.get(&part.step) {
+            Some(_) => "This step runs with its group: choose the group instead".into(),
+            None => "This step no longer exists".to_string(),
+        });
+    }
+    let mut plan = plan(pipeline, &top, parents);
+    plan.wait_for_mentions(pipeline, parents);
+    let before = |id: &String| plan.before(id).into_iter().cloned().collect::<HashSet<_>>();
+    let mut inside = HashSet::from([part.step.clone()]);
+    match part.extent {
+        Extent::Until => inside.extend(before(&part.step)),
+        Extent::From => inside.extend(top.iter().filter(|id| plan.before(id).contains(&part.step)).cloned()),
+        Extent::Only => {}
+    }
+    let recorded: HashSet<String> = inside.iter().flat_map(before).filter(|id| !inside.contains(id)).collect();
+    Ok(Selection { members: top.into_iter().filter(|id| inside.contains(id) || recorded.contains(id)).collect(), recorded })
 }
 
 pub fn top_level(pipeline: &Pipeline, parents: &HashMap<String, String>) -> Vec<String> {

@@ -15,7 +15,10 @@ import { NodeIconTile } from "../canvas/nodes/NodeIcons";
 import { HelpIcon } from "../HintOverlay";
 import { useDraft } from "../../hooks/useDraft";
 import { sameContent } from "../../lib/pipelineDiff";
+import RunPartMenu from "./RunPartMenu";
 import SettingField from "./SettingField";
+import TestData from "./TestData";
+import TriggerSwitch from "./TriggerSwitch";
 
 const TIMEOUT_OPTIONS = [
   { label: "None", value: 0 },
@@ -110,6 +113,8 @@ export default memo(function NodeConfig() {
   const handleDelete = () => removeNode(node.id);
 
   const isNote = kind.role === "note";
+  // Not in place of an answer, which only the user gives
+  const takesSample = isKnownType(node.type) && kind.role === "step" && !kind.asks && (!isSimple || !!node.sample);
   // The other groups have no time limit of their own
   const hasTimeout = kind.role === "step" || kind.repeats;
   const fields = kind.fields.filter((f) => isShown(f, (key) => settings[key]));
@@ -136,10 +141,11 @@ export default memo(function NodeConfig() {
         <SheetSection>
           <div className="flex items-center gap-2.5">
             <NodeIconTile type={node.type} />
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-medium text-secondary">{isSimple ? kind.friendly_label : kind.label}</div>
               {!isSimple && <div className="truncate font-mono text-2xs text-subtle">{node.id}</div>}
             </div>
+            <RunPartMenu node={node} />
           </div>
           {!isKnownType(node.type) && (
             <ErrorBox>This version of AgentFlow does not know this kind of step. Its settings are kept as they are.</ErrorBox>
@@ -177,6 +183,7 @@ export default memo(function NodeConfig() {
           )}
 
           {main.map(settingField)}
+          {kind.starts && <TriggerSwitch wanted={fields.length > 1} />}
         </SheetSection>
 
         {advanced.length > 0 && <SheetSection title="Options">{advanced.map(settingField)}</SheetSection>}
@@ -244,6 +251,7 @@ export default memo(function NodeConfig() {
             )}
           </SheetSection>
         )}
+        {takesSample && <TestData key={node.id} node={node} />}
       </SheetBody>
 
       <SheetFooter>

@@ -9,7 +9,8 @@ import { Field, Hint } from "../ui/field";
 import { Select } from "../ui/select";
 import { EmptyState, SheetSection } from "../ui/sheet";
 import { Segmented } from "../ui/tabs";
-import ProjectRules from "./ProjectRules";
+import BudgetSettings from "./BudgetSettings";
+import UpdateSettings from "./UpdateSettings";
 import type { AppSettings, ExperienceMode } from "../../types/settings";
 
 const DAYS = [["", "For ever"], ["365", "One year"], ["90", "90 days"], ["30", "30 days"], ["7", "7 days"]];
@@ -126,7 +127,10 @@ export default memo(function Settings() {
 
         <Runs />
 
-        <ProjectRules />
+        <BudgetSettings />
+
+        <UpdateSettings />
+
     </>
   );
 });

@@ -5,6 +5,49 @@ All notable changes to AgentFlow will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Versions up to 0.2.2 are those of the original project, [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow). This project goes on from there.
+
+## [0.3.0-beta.1] - 2027-01-01
+
+First version of this project. It has its own identity: it is installed next to the original app, and does not take over its history nor its settings. Workflows are files of your projects, so they are still there; older ones are converted when you open them, after a few questions.
+
+### Before you install it
+
+- This is a beta. It was tried on Linux, with a stand-in for Claude Code and for the model services: tell us what happens with the real ones
+- Nobody has tried the Windows and macOS packages. They are not signed with a paid certificate, so both systems warn before the first start. On Windows, commands need `bash`, for instance the one of Git
+
+### Added
+
+- **Steps**: LLM, HTTP Request, Condition, Merge and Wait; explicit Git operations that show what will change; loops that run several items at once or as long as a condition is true; values given to and returned by sub-pipelines; comments and time limits on approvals
+- **Triggers**: start at a set time, every few hours or minutes, or when files change, once you allow it on your computer
+- **Runs**: several at once in several projects, pause, a single step or a part of a workflow, test data kept in the workflow, resume after a cancellation or a crash
+- **Monitor**: what runs in all projects, questions waiting for you, and each agent at work with its task, its tools and its log; stop one step or start it over without touching the others
+- **Projects**: a page for each one, with its instructions and documents for AI steps, its secrets, rules, budget, tasks, user feedback and activity
+- **History**: search in all the runs, show any of them on its canvas, compare two, run again from one of their steps, see the files that changed
+- **Costs**: by project, workflow and model, and budgets that warn at 80% and 100%
+- **Model services**: Ollama, LM Studio, Mistral, OpenAI, OpenRouter and any other that speaks the protocol of OpenAI, tested for free from Integrations
+- **Updates**: a new version is announced in the sidebar, and installed only when you ask. Its signature is checked, and you are asked before it stops a run
+
+### Changed
+
+- New interface: a sidebar with the studio, the monitor, the projects, the history and the integrations; panels you can resize; a command palette (`Ctrl+K`); compact steps
+- A link without a condition now means "after a success". You are asked what to do with those of older files
+- Settings of a step are applied as you type, and undone with `Ctrl+Z`
+- Workflows with hundreds of steps stay fluid
+
+### Fixed
+
+- Work lost when renaming a workflow, changing project, closing the app, or when another program changed the file
+- Steps of a loop or a parallel group that ran twice, failures shown as successes, costs counted twice
+- Programs still running after a cancellation, a time limit or the end of the app
+
+### Security
+
+- A project you open can run nothing until you trust it
+- Commands such as `git push` or `rm -r` ask first, with rules you can change for each project
+- Secrets are kept in the keychain of the system and hidden from logs, results and the history
+- Data given to a script is never read as code
+
 ## [0.2.2] - 2026-02-22
 
 ### Added

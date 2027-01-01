@@ -73,8 +73,9 @@ impl NodeKind for SubPipeline {
             let name = &sub.pipeline.name;
             // Its steps have their own names: the outside only sees what it cost, and what it gives.
             let mut done = Done { cost: inside.cost, fresh: inside.fresh, ..Default::default() };
-            let outcome = if inside.failed() {
-                Outcome::new(NodeStatus::Failed, format!("Sub-pipeline '{}' failed", name))
+            let outcome = if let Some(problem) = inside.problem() {
+                let what = if problem == NodeStatus::Failed { "failed" } else { "was stopped" };
+                Outcome::new(problem, format!("Sub-pipeline '{}' {}", name, what))
             } else if sub.pipeline.returns.is_empty() || step.is_cancelled() {
                 Outcome::new(NodeStatus::Success, format!("Sub-pipeline '{}' completed", name))
             } else {

@@ -29,6 +29,10 @@ const CHANGES: &[Change] = &[
     Change { question: |_| None, apply: |_, _| true },
     // 5: git steps that hold an operation instead of a command. An older version would run nothing.
     Change { question: |_| None, apply: |_, _| true },
+    // 6: a step that says when the pipeline starts, and test data. An older version would lose it.
+    Change { question: |_| None, apply: |_, _| true },
+    // 7: a model of another service, as `service/model`. An older version would ask Claude for it.
+    Change { question: |_| None, apply: |_, _| true },
 ];
 
 /// The format of the files this version writes.

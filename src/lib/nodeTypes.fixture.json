@@ -1,5 +1,201 @@
 [
   {
+    "type": "trigger",
+    "label": "Trigger",
+    "description": "Start at a set time or when files change",
+    "friendly_label": "When to Start",
+    "friendly_description": "Choose when this pipeline starts",
+    "icon": "zap",
+    "advanced": false,
+    "role": "step",
+    "has_children": false,
+    "repeats": false,
+    "ai": false,
+    "talks": false,
+    "commands": false,
+    "retries": false,
+    "asks": false,
+    "starts": true,
+    "entry": false,
+    "exit": true,
+    "results": [
+      "started_by",
+      "date",
+      "time",
+      "files"
+    ],
+    "fields": [
+      {
+        "key": "config.when",
+        "label": "Start",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "Only when I press Run"
+            },
+            {
+              "value": "day",
+              "label": "At a set time"
+            },
+            {
+              "value": "hours",
+              "label": "Every … hours"
+            },
+            {
+              "value": "minutes",
+              "label": "Every … minutes"
+            },
+            {
+              "value": "files",
+              "label": "When files change"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": false,
+        "plain": true
+      },
+      {
+        "key": "config.at",
+        "label": "Time",
+        "help": "In the time of this computer, from 00:00 to 23:59",
+        "placeholder": "09:30",
+        "input": {
+          "kind": "line"
+        },
+        "required": true,
+        "advanced": false,
+        "only": [
+          "config.when",
+          [
+            "day"
+          ]
+        ],
+        "plain": true
+      },
+      {
+        "key": "config.days",
+        "label": "Days",
+        "help": "None chosen: every day",
+        "placeholder": "",
+        "input": {
+          "kind": "several",
+          "options": [
+            {
+              "value": "mon",
+              "label": "Mon"
+            },
+            {
+              "value": "tue",
+              "label": "Tue"
+            },
+            {
+              "value": "wed",
+              "label": "Wed"
+            },
+            {
+              "value": "thu",
+              "label": "Thu"
+            },
+            {
+              "value": "fri",
+              "label": "Fri"
+            },
+            {
+              "value": "sat",
+              "label": "Sat"
+            },
+            {
+              "value": "sun",
+              "label": "Sun"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": false,
+        "only": [
+          "config.when",
+          [
+            "day"
+          ]
+        ],
+        "plain": true
+      },
+      {
+        "key": "config.count",
+        "label": "How many between two starts",
+        "help": "",
+        "placeholder": "",
+        "input": {
+          "kind": "number",
+          "min": 1.0,
+          "max": 1440.0
+        },
+        "required": true,
+        "advanced": false,
+        "only": [
+          "config.when",
+          [
+            "hours",
+            "minutes"
+          ]
+        ],
+        "plain": true
+      },
+      {
+        "key": "config.missed",
+        "label": "If that time was missed",
+        "help": "The app was closed, or the computer asleep",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "Wait for the next one"
+            },
+            {
+              "value": "run",
+              "label": "Start as soon as possible"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": true,
+        "only": [
+          "config.when",
+          [
+            "day",
+            "hours",
+            "minutes"
+          ]
+        ]
+      },
+      {
+        "key": "config.paths",
+        "label": "Files to watch",
+        "help": "One per line. ** goes through folders. Files that git ignores do not count, and neither does what changes while a pipeline of this project runs.",
+        "placeholder": "src/**/*.ts\ndocs/*.md",
+        "input": {
+          "kind": "code"
+        },
+        "required": true,
+        "advanced": false,
+        "only": [
+          "config.when",
+          [
+            "files"
+          ]
+        ],
+        "plain": true
+      }
+    ]
+  },
+  {
     "type": "ai-task",
     "label": "AI Task",
     "description": "Run a prompt with Claude Code",
@@ -15,6 +211,7 @@
     "commands": false,
     "retries": true,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -64,6 +261,31 @@
         "advanced": true
       },
       {
+        "key": "config.project",
+        "label": "What it is told about the project",
+        "help": "Its instructions and the list of its documents, written in the page of the project",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "Instructions and documents"
+            },
+            {
+              "value": "instructions",
+              "label": "Instructions only"
+            },
+            {
+              "value": "none",
+              "label": "Nothing"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": true
+      },
+      {
         "key": "cache",
         "label": "Reuse the result if nothing changed",
         "help": "Skips this step when its instructions are the same as last time",
@@ -80,7 +302,7 @@
     "type": "llm",
     "label": "LLM",
     "description": "Ask a model, without access to the project",
-    "friendly_label": "Ask Claude",
+    "friendly_label": "Ask a model",
     "friendly_description": "Sort, summarise or extract from a text",
     "icon": "message",
     "advanced": false,
@@ -92,6 +314,7 @@
     "commands": false,
     "retries": true,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -139,10 +362,10 @@
       {
         "key": "model",
         "label": "Model",
-        "help": "Haiku is the fastest, Opus the most capable",
+        "help": "Haiku is the fastest, Opus the most capable. Other services are added in Integrations.",
         "placeholder": "",
         "input": {
-          "kind": "model"
+          "kind": "anymodel"
         },
         "required": false,
         "advanced": false
@@ -150,13 +373,39 @@
       {
         "key": "config.key",
         "label": "Key of the Claude API",
-        "help": "Billed by the Claude API, apart from a claude.ai plan. None: the key or the sign-in of this computer.",
+        "help": "Billed by the Claude API, apart from a claude.ai plan. None: the one of this computer, see Integrations.",
         "placeholder": "",
         "input": {
           "kind": "secret"
         },
         "required": false,
-        "advanced": false
+        "advanced": false,
+        "claude": true
+      },
+      {
+        "key": "config.project",
+        "label": "What it is told about the project",
+        "help": "With the documents, their whole text is sent, and paid for, each time",
+        "placeholder": "",
+        "input": {
+          "kind": "choice",
+          "options": [
+            {
+              "value": "",
+              "label": "Instructions only"
+            },
+            {
+              "value": "all",
+              "label": "Instructions and documents"
+            },
+            {
+              "value": "none",
+              "label": "Nothing"
+            }
+          ]
+        },
+        "required": false,
+        "advanced": true
       },
       {
         "key": "cache",
@@ -215,12 +464,13 @@
           ]
         },
         "required": false,
-        "advanced": true
+        "advanced": true,
+        "claude": true
       },
       {
         "key": "config.max_tokens",
         "label": "Longest answer",
-        "help": "In tokens, thinking included",
+        "help": "In tokens, thinking included. Other services have their own limit.",
         "placeholder": "32000",
         "input": {
           "kind": "number",
@@ -248,6 +498,7 @@
     "commands": true,
     "retries": true,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -281,6 +532,7 @@
     "commands": false,
     "retries": true,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [
@@ -520,6 +772,7 @@
     "commands": true,
     "retries": true,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [
@@ -722,6 +975,7 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -840,6 +1094,7 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -887,6 +1142,7 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -920,6 +1176,7 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -1148,6 +1405,7 @@
     "commands": false,
     "retries": false,
     "asks": true,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -1202,6 +1460,7 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -1246,6 +1505,7 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "starts": false,
     "entry": true,
     "exit": true,
     "results": [],
@@ -1281,6 +1541,7 @@
     "commands": false,
     "retries": false,
     "asks": false,
+    "starts": false,
     "entry": false,
     "exit": false,
     "results": [],

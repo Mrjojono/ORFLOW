@@ -1,77 +1,78 @@
-import { useEffect, useState } from "react";
-import { listRunHistory } from "../../lib/tauri";
+import { useState } from "react";
 import { useProjectStore } from "../../stores/projectStore";
 import { useRunStore } from "../../stores/runStore";
-import type { RunRow } from "../../types/run";
+import { useUIStore, type HistoryView } from "../../stores/uiStore";
+import { PERIODS, type Period } from "../../lib/period";
+import type { RunFilter } from "../../types/run";
 import CostDashboard from "../panels/CostDashboard";
 import RunHistory from "../panels/RunHistory";
 import { Page } from "../ui/page";
 import { Select } from "../ui/select";
 import { EmptyState } from "../ui/sheet";
 import { Segmented } from "../ui/tabs";
+import RunPanel from "./RunPanel";
 
-type View = "runs" | "usage";
+type Whose = "here" | "all" | "unsorted";
 
 export default function HistoryPage() {
   const project = useProjectStore((s) => s.currentProject);
-  const rows = useRunStore((s) => s.persistedHistory);
   const error = useRunStore((s) => s.historyError);
-  const [view, setView] = useState<View>("runs");
-  /** In "runs": those without a project. In "usage": all projects. */
-  const [others, setOthers] = useState(false);
-  const [unsorted, setUnsorted] = useState<RunRow[]>([]);
-  useEffect(() => {
-    listRunHistory(null, 200).then(setUnsorted, () => {});
-  }, []);
+  const view = useUIStore((s) => s.historyView);
+  const setView = useUIStore((s) => s.setHistoryView);
+  const [whose, setWhose] = useState<Whose>("here");
+  const [period, setPeriod] = useState<Period>("all");
 
-  const here = project?.name ?? "This project";
-  const descriptions = {
-    runs: others ? "Made before the app recorded the project of each run" : `The latest runs of ${here}`,
-    usage: `What AI steps have cost in ${others ? "all projects" : here}`,
-  };
+  const here = project?.name ?? "this project";
+  // Runs without a project have no costs of their own to show: those of all projects count them
+  const shown = view === "usage" && whose === "unsorted" ? "here" : whose;
+  const places = { here, all: "all projects", unsorted: "no known project: made before the app recorded it" };
+  const filter: RunFilter["whose"] = shown === "here" ? { project: project?.path ?? "" } : shown;
   return (
-    <Page
-      title="History"
-      description={descriptions[view]}
-      actions={
-        <>
-          {(view === "usage" || unsorted.length > 0) && (
-            <Select
-              aria-label="Project"
-              size="sm"
+    <div className="absolute inset-0 flex">
+      <div className="relative min-w-0 flex-1">
+        <Page
+          title="History"
+          description={view === "runs" ? `Every run of ${places[shown]}` : `What AI steps have cost in ${places[shown]}`}
+          actions={
+            <Segmented<HistoryView>
+              aria-label="View"
+              value={view}
+              onValueChange={setView}
+              items={[{ value: "runs", label: "Runs" }, { value: "usage", label: "Usage" }]}
               className="h-8 w-40"
-              value={others ? "others" : "here"}
-              onValueChange={(v) => setOthers(v === "others")}
-              options={[
-                { value: "here", label: "This project" },
-                { value: "others", label: view === "usage" ? "All projects" : "Unsorted" },
-              ]}
             />
+          }
+        >
+          {error ? (
+            <div className="rounded-lg border border-border bg-surface">
+              <EmptyState title="The history cannot be read">{error}</EmptyState>
+            </div>
+          ) : (
+            <>
+              <div className="mb-3 flex gap-2">
+                <Select
+                  aria-label="Project"
+                  className="w-40"
+                  value={shown}
+                  onValueChange={(v) => setWhose(v as Whose)}
+                  options={[
+                    { value: "here", label: "This project" },
+                    { value: "all", label: "All projects" },
+                    ...(view === "runs" ? [{ value: "unsorted", label: "Unsorted" }] : []),
+                  ]}
+                />
+                <Select aria-label="Period" className="w-40" value={period} onValueChange={(v) => setPeriod(v as Period)} options={PERIODS} />
+              </div>
+              {view === "usage" ? (
+                <CostDashboard projectPath={shown === "here" ? project?.path ?? null : null} period={period} />
+              ) : (
+                <RunHistory whose={filter} period={period} />
+              )}
+            </>
           )}
-          <Segmented<View>
-            aria-label="View"
-            value={view}
-            onValueChange={(v) => {
-              setView(v);
-              setOthers(false);
-            }}
-            items={[{ value: "runs", label: "Runs" }, { value: "usage", label: "Usage" }]}
-            className="h-8"
-          />
-        </>
-      }
-    >
-      <div className="overflow-hidden rounded-lg border border-border bg-surface">
-        {error ? (
-          <EmptyState title="The history cannot be read">{error}</EmptyState>
-        ) : view === "usage" ? (
-          <CostDashboard projectPath={others ? null : project?.path ?? null} />
-        ) : others ? (
-          <RunHistory key="unsorted" rows={unsorted} over />
-        ) : (
-          <RunHistory key="project" rows={rows} />
-        )}
+        </Page>
       </div>
-    </Page>
+      <RunPanel />
+    </div>
   );
 }

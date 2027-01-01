@@ -40,12 +40,24 @@ export function formatMs(ms: number): string {
 }
 
 /** "14:32" today, "31 Dec, 14:32" before. */
-export function formatMoment(iso: string): string {
+export function formatMoment(iso: string, seconds = false): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return iso;
+  const now = new Date();
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: seconds ? "2-digit" : undefined });
+  if (at.toDateString() === now.toDateString()) return time;
+  const year = at.getFullYear() === now.getFullYear() ? undefined : "numeric";
+  return `${at.toLocaleDateString([], { day: "numeric", month: "short", year })}, ${time}`;
+}
+
+/** "today at 14:32", "tomorrow at 09:00", "Mon 4 Jan at 09:00". */
+export function formatNext(iso: string, now = new Date()): string {
+  const at = new Date(iso);
   const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (at.toDateString() === new Date().toDateString()) return time;
-  return `${at.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const day = [now, tomorrow].findIndex((d) => d.toDateString() === at.toDateString());
+  const name = ["today", "tomorrow"][day] ?? at.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  return `${name} at ${time}`;
 }
 
 export function formatElapsed(startedAt: string): string {

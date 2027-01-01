@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
 
-/** A module of the app: its title, its actions, and a column that scrolls. */
-export function Page({ title, description, actions, children }: { title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+/** A module of the app: its title, its actions, and a column that scrolls. `wide`: as wide as the window. */
+export function Page({ title, description, actions, wide, children }: { title: string; description?: ReactNode; actions?: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
     <main className="nokey absolute inset-0 overflow-y-auto bg-background">
-      <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col px-6 py-6">
+      <div className={cn("mx-auto flex min-h-full w-full flex-col px-6 py-6", !wide && "max-w-4xl")}>
         <div className="mb-6 flex min-h-8 items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-lg font-semibold text-foreground">{title}</h1>

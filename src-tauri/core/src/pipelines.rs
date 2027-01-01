@@ -1,11 +1,10 @@
 use crate::engine::NodeStatus;
-use crate::{files, formats, nodes, process, projects, text};
+use crate::{files, formats, nodes, process, projects, runtimes, text};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tokio::process::Command;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct RetryPolicy {
@@ -61,7 +60,18 @@ pub struct PipelineNode {
     /// Settings of the kinds of nodes that have their own. See `nodes::Field`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub config: BTreeMap<String, serde_json::Value>,
+    /// Given instead of doing the work, in the runs that ask for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<Sample>,
     pub position: Position,
+}
+
+/// A result kept to try the rest of a pipeline.
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq)]
+pub struct Sample {
+    pub output: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub results: BTreeMap<String, String>,
 }
 
 impl PipelineNode {
@@ -430,6 +440,19 @@ fn find_called<'a>(files: &'a [File], reference: &str) -> Result<&'a File, Strin
     })
 }
 
+/// The pipeline that has this identity, with its file, as it is when opened in the app.
+pub fn load_by_id(project_path: &str, id: &str) -> Result<(PathBuf, Pipeline), String> {
+    projects::check(project_path)?;
+    let files = pipeline_files(project_path)?;
+    let (path, _) = files.iter().find(|(_, v)| v["id"].as_str() == Some(id)).ok_or("This pipeline no longer exists")?;
+    let pipeline = read_pipeline(path.to_string_lossy().to_string())?;
+    formats::check(&pipeline)?;
+    if formats::upgrade(pipeline.clone(), None).question.is_some() {
+        return Err("It was made with an older version: open it once in the app to check it".into());
+    }
+    Ok((path.clone(), pipeline))
+}
+
 /// The pipeline that a step calls.
 pub fn load_called(project_path: &str, reference: &str) -> Result<Pipeline, String> {
     let files = pipeline_files(project_path)?;
@@ -593,19 +616,24 @@ pub async fn generate_pipeline(
     let schema = PIPELINE_SCHEMA_PROMPT.replace("TYPES", &types.join(" | ")).replace("KINDS\n", &kinds);
     let full_prompt = format!("{}{}\"\n\nRespond with ONLY the JSON object.", schema, prompt);
 
-    let mut command = Command::new(&cli_path);
-    command.arg("--print").args(projects::policy(&project_path)?.claude_args()).current_dir(&project_path);
+    let runtime = runtimes::usual();
+    let mut command = runtime.command(&runtimes::to_start(&cli_path), &runtimes::Work::default(), &projects::policy(&project_path)?);
+    command.current_dir(&project_path);
     let messages = Arc::new(Mutex::new(Vec::new()));
     let heard = messages.clone();
-    let log = move |lines: Vec<String>| heard.lock().unwrap_or_else(|e| e.into_inner()).extend(lines);
+    let log = move |said: Vec<process::Said>| {
+        let lines = said.into_iter().filter_map(|s| if let process::Said::Line(line) = s { Some(line) } else { None });
+        heard.lock().unwrap_or_else(|e| e.into_inner()).extend(lines);
+    };
     let (_keep, never) = tokio::sync::watch::channel(false);
     let limit = Some(std::time::Duration::from_secs(120));
-    let outcome = process::run(command, Some(full_prompt), false, limit, &never, log).await;
+    let outcome = process::run(command, Some(full_prompt), Some(runtime.reader()), limit, &never, log).await;
     if outcome.status != NodeStatus::Success {
         let messages = messages.lock().unwrap_or_else(|e| e.into_inner()).join("\n");
-        let end = text::tail(&messages, 1000);
-        log::error!("Claude CLI generation error: {}", end);
-        return Err(format!("Claude CLI failed: {}", end));
+        // Its own explanation, when it has one
+        let end = text::tail(if outcome.output.is_empty() { &messages } else { &outcome.output }, 1000);
+        log::error!("Pipeline generation: {}", end);
+        return Err(format!("{} failed: {}", runtime.name(), end));
     }
     let stdout = outcome.output.trim();
 
@@ -618,7 +646,7 @@ pub async fn generate_pipeline(
                 serde_json::from_str(&json)
                     .map_err(|e| format!("Failed to parse extracted JSON: {}", e))
             })
-    }).map_err(|e| format!("Failed to parse Claude's response as a pipeline: {}. Raw output starts with: {}", e, text::head(stdout, 200)))?;
+    }).map_err(|e| format!("The answer is not a pipeline: {}. Raw output starts with: {}", e, text::head(stdout, 200)))?;
 
     // Validate edge references
     let node_ids: Vec<&str> = pipeline.nodes.iter().map(|n| n.id.as_str()).collect();

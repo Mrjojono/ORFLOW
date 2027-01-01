@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type { DiffEntry } from "../lib/pipelineDiff";
+import type { Part } from "../types/run";
+import type { Task } from "../types/task";
 
 /** The modules of the app. The studio is where pipelines are drawn. */
 export type Page = "studio" | "monitor" | "projects" | "history" | "integrations" | "settings";
@@ -8,6 +10,16 @@ export type Page = "studio" | "monitor" | "projects" | "history" | "integrations
 export type PanelView = "library" | "editor" | "nodeConfig" | "edgeConfig" | "pipelineSettings";
 /** Below the canvas, so that it can be read next to the settings of a step. */
 export type DockView = "liveLog" | "errorLog";
+
+export type HistoryView = "runs" | "usage";
+export type ProjectView = "overview" | "tasks" | "feedback" | "context" | "access";
+
+/** An earlier run whose results are used, and what it was given. */
+export interface Earlier {
+  run: string;
+  started_at: string;
+  inputs: Record<string, string>;
+}
 
 export interface Toast {
   id: string;
@@ -34,7 +46,13 @@ interface UIState {
 
   /** Window shown before a run: what is missing, or the inputs and the cost. */
   runDialog: "setup" | "inputs" | null;
-  askToRun: (dialog: "setup" | "inputs" | null) => void;
+  /** What to run, if it is not the whole pipeline. */
+  runPart: Part | null;
+  /** The run it follows, if the user chose one. */
+  runAfter: Earlier | null;
+  /** The task it works on. */
+  runTask: Task | null;
+  askToRun: (dialog: "setup" | "inputs" | null, part?: Part | null, after?: Earlier | null, task?: Task | null) => void;
 
   page: Page;
   goTo: (page: Page) => void;
@@ -42,6 +60,24 @@ interface UIState {
   toggleSidebar: () => void;
   commandsOpen: boolean;
   setCommandsOpen: (open: boolean) => void;
+
+  /** The step followed in the monitor. */
+  watched: { run: string; step: string } | null;
+  watch: (watched: { run: string; step: string } | null) => void;
+
+  /** The run read in the history. */
+  examined: string | null;
+  examine: (run: string | null) => void;
+  historyView: HistoryView;
+  setHistoryView: (view: HistoryView) => void;
+  /** Part of the page of the project. */
+  projectView: ProjectView;
+  showProject: (view: ProjectView) => void;
+  /** The task read next to the others. */
+  openedTask: number | null;
+  openTask: (task: number | null) => void;
+  /** What was spent: where warnings about a budget lead. */
+  showUsage: () => void;
 
   panelView: PanelView | null;
   panelOpen: boolean;
@@ -84,7 +120,10 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   runDialog: null,
-  askToRun: (runDialog) => set({ runDialog }),
+  runPart: null,
+  runAfter: null,
+  runTask: null,
+  askToRun: (runDialog, runPart = null, runAfter = null, runTask = null) => set({ runDialog, runPart, runAfter, runTask }),
 
   page: "studio",
   goTo: (page) => set({ page }),
@@ -96,6 +135,19 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
   commandsOpen: false,
   setCommandsOpen: (commandsOpen) => set({ commandsOpen }),
+
+  watched: null,
+  watch: (watched) => set({ watched }),
+
+  examined: null,
+  examine: (examined) => set({ examined }),
+  historyView: "runs",
+  setHistoryView: (historyView) => set({ historyView }),
+  projectView: "overview",
+  showProject: (projectView) => set({ page: "projects", projectView }),
+  openedTask: null,
+  openTask: (openedTask) => set(openedTask === null ? { openedTask } : { page: "projects", projectView: "tasks", openedTask }),
+  showUsage: () => set({ page: "history", historyView: "usage" }),
 
   panelView: null,
   panelOpen: false,

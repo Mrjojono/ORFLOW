@@ -13,6 +13,11 @@ export interface RetryPolicy {
   delay: number;
 }
 
+export interface Sample {
+  output: string;
+  results?: Record<string, string>;
+}
+
 export interface PipelineNode {
   id: string;
   name: string;
@@ -36,6 +41,8 @@ export interface PipelineNode {
   cache?: boolean;
   /** Settings of the types that have their own. */
   config?: Record<string, unknown>;
+  /** A result kept to try the steps that follow. */
+  sample?: Sample;
   position: { x: number; y: number };
 }
 

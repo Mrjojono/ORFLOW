@@ -1,9 +1,12 @@
 //! External commands: started, streamed, and stopped with everything they started.
 
-use crate::engine::{parse_cost_from_stderr, NodeStatus};
+use crate::engine::NodeStatus;
 use crate::text;
+use crate::work::Progress;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,10 +25,12 @@ pub struct Outcome {
     pub exit_code: Option<i32>,
     pub cost_usd: Option<f64>,
     pub tokens: Option<Tokens>,
+    /// The same for each model, when it is told.
+    pub models: Vec<Used>,
     /// What it gives besides its output, as `{output.step.name}`.
     pub results: BTreeMap<String, String>,
     pub output: String,
-    /// Claude conversation, to continue it in a later step.
+    /// Conversation of an agent, to continue it in a later step.
     pub session_id: Option<String>,
     /// Trying again would change nothing.
     pub is_final: bool,
@@ -36,6 +41,22 @@ pub struct Outcome {
 pub struct Tokens {
     pub input: i64,
     pub output: i64,
+}
+
+/// What one model did, and cost if it is known.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Used {
+    /// Empty: it was not recorded.
+    pub model: String,
+    pub cost_usd: Option<f64>,
+    pub tokens: Tokens,
+}
+
+/// What a command tells while it runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said {
+    Line(String),
+    Progress(Progress),
 }
 
 impl std::ops::AddAssign for Tokens {
@@ -57,6 +78,7 @@ impl Outcome {
             exit_code,
             cost_usd: None,
             tokens: None,
+            models: Vec::new(),
             results: BTreeMap::new(),
             output: output.into(),
             session_id: None,
@@ -217,79 +239,62 @@ fn kill(pid: u32) {
 
 // --- Output ---
 
+/// What a command gives, as it is understood so far.
 #[derive(Default)]
-struct Capture {
-    stdout: String,
-    stderr: Vec<String>,
-    stderr_size: usize,
-    /// Claude's final answer, better than the text gathered along the way.
-    answer: Option<String>,
-    cost_usd: Option<f64>,
-    tokens: Option<Tokens>,
-    session_id: Option<String>,
-    reported_error: bool,
+pub struct Told {
+    /// Text gathered along the way.
+    pub text: String,
+    /// The final answer, better than that text.
+    pub answer: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub tokens: Option<Tokens>,
+    pub models: Vec<Used>,
+    pub session_id: Option<String>,
+    /// It says that it failed, whatever its exit code.
+    pub failed: bool,
+    /// Tokens read up to now, for a conversation that is cut short.
+    pub read: i64,
     cut: bool,
 }
 
-impl Capture {
-    /// Keep a line of output, up to the limit.
-    fn keep(&mut self, line: &str) {
-        let room = MAX_CAPTURE.saturating_sub(self.stdout.len());
-        if !self.stdout.is_empty() && room > 0 {
-            self.stdout.push('\n');
+impl Told {
+    /// Keep a part of the output, up to the limit.
+    pub fn keep(&mut self, line: &str) {
+        let room = MAX_CAPTURE.saturating_sub(self.text.len());
+        if !self.text.is_empty() && room > 0 {
+            self.text.push('\n');
         }
         let kept = text::head(line, room);
         self.cut |= kept.len() < line.len();
-        self.stdout.push_str(kept);
+        self.text.push_str(kept);
     }
+}
 
+/// Understands what a program says, when it is more than lines to show.
+pub trait Reader: Send {
+    /// Read one line of its output. Returns what to show.
+    fn line(&mut self, line: &str, told: &mut Told) -> Vec<Said>;
+
+    /// What it cost, if it only says so among its messages.
+    fn cost_in(&self, _messages: &[String]) -> Option<f64> {
+        None
+    }
+}
+
+#[derive(Default)]
+struct Capture {
+    told: Told,
+    reader: Option<Box<dyn Reader>>,
+    stderr: Vec<String>,
+    stderr_size: usize,
+}
+
+impl Capture {
     fn keep_stderr(&mut self, line: &str) {
         if self.stderr_size < MAX_CAPTURE {
             self.stderr_size += line.len() + 1;
             self.stderr.push(line.to_string());
         }
-    }
-
-    /// Read one `stream-json` event of the Claude CLI. Returns the lines to show.
-    fn claude_event(&mut self, line: &str) -> Vec<String> {
-        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
-            return vec![];
-        };
-        let mut shown = Vec::new();
-        match event["type"].as_str() {
-            Some("assistant") => {
-                for item in event["message"]["content"].as_array().into_iter().flatten() {
-                    match item["type"].as_str() {
-                        Some("text") => {
-                            let text = item["text"].as_str().unwrap_or_default();
-                            shown.extend(text.lines().filter(|l| !l.is_empty()).map(str::to_string));
-                            self.keep(text);
-                        }
-                        Some("tool_use") => {
-                            shown.push(format!("[tool] {}", item["name"].as_str().unwrap_or("unknown")));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Some("result") => {
-                self.answer = event["result"].as_str().map(str::to_string);
-                self.cost_usd = event["total_cost_usd"].as_f64();
-                let count = |name: &str| event["usage"][name].as_i64();
-                self.tokens = count("output_tokens").map(|output| {
-                    let read = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
-                    Tokens { input: read.iter().filter_map(|name| count(name)).sum(), output }
-                });
-                self.session_id = event["session_id"].as_str().map(str::to_string);
-                self.reported_error = event["is_error"].as_bool().unwrap_or(false);
-                if self.reported_error {
-                    let detail = self.answer.as_deref().or(event["subtype"].as_str()).unwrap_or("no detail");
-                    shown.push(format!("Claude reported an error: {}", detail));
-                }
-            }
-            _ => {}
-        }
-        shown
     }
 }
 
@@ -307,28 +312,64 @@ async fn read_lines(source: impl AsyncRead + Unpin, mut on_line: impl FnMut(&str
     }
 }
 
+/// An AppImage points its own environment to its own libraries: Python, for one, does not even
+/// start with them. What a step asked for itself is kept.
+pub fn leave_image(command: &mut std::process::Command) {
+    let Some(image) = std::env::var_os("APPDIR").filter(|_| cfg!(target_os = "linux")) else { return };
+    let given: BTreeSet<OsString> = command.get_envs().map(|(name, _)| name.to_owned()).collect();
+    for (name, value) in outside_image(std::env::vars_os(), Path::new(&image)) {
+        if given.contains(&name) {
+            continue;
+        }
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+}
+
+/// The variables that an AppImage changed, as they were before it. None: there was nothing.
+fn outside_image(all: impl Iterator<Item = (OsString, OsString)>, image: &Path) -> Vec<(OsString, Option<OsString>)> {
+    const ITS_OWN: [&str; 4] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"];
+    all.filter_map(|(name, value)| {
+        if ITS_OWN.iter().any(|own| name == *own) {
+            return Some((name, None));
+        }
+        let parts: Vec<PathBuf> = std::env::split_paths(&value).collect();
+        if !parts.iter().any(|part| part.starts_with(image)) {
+            return None;
+        }
+        // It also leaves empty parts behind, which would mean the current folder
+        let kept: Vec<PathBuf> = parts.into_iter().filter(|part| !part.as_os_str().is_empty() && !part.starts_with(image)).collect();
+        Some((name, std::env::join_paths(kept).ok().filter(|kept| !kept.is_empty())))
+    })
+    .collect()
+}
+
 /// Run a command to its end, its time limit or the cancellation, whichever comes first.
 ///
 /// `input` is what the command reads. A text given this way has no size limit, cannot be
-/// taken for an option, and does not appear in the list of processes.
+/// taken for an option, and does not appear in the list of processes. `reader` understands
+/// what the command says; without one, its lines are its result.
 pub async fn run(
     mut command: Command,
     input: Option<String>,
-    claude: bool,
+    reader: Option<Box<dyn Reader>>,
     limit: Option<Duration>,
     cancel: &watch::Receiver<bool>,
-    log: impl Fn(Vec<String>) + Send + Sync + 'static,
+    log: impl Fn(Vec<Said>) + Send + Sync + 'static,
 ) -> Outcome {
     // No input: a program that asks a question must fail, not wait for nobody.
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     command.process_group(0);
+    leave_image(command.as_std_mut());
 
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
             let message = format!("Could not start the command: {}", e);
-            log(vec![message.clone()]);
+            log(vec![Said::Line(message.clone())]);
             return Outcome { exit_code: None, ..Outcome::new(NodeStatus::Failed, message) };
         }
     };
@@ -339,22 +380,23 @@ pub async fn run(
         tokio::spawn(async move { stdin.write_all(input.as_bytes()).await });
     }
 
-    let capture = Arc::new(Mutex::new(Capture::default()));
+    let capture = Arc::new(Mutex::new(Capture { reader, ..Default::default() }));
     let lock = |c: &Arc<Mutex<Capture>>| -> Capture {
         std::mem::take(&mut *c.lock().unwrap_or_else(|e| e.into_inner()))
     };
     let log = Arc::new(log);
-    let (lines, mut to_show) = mpsc::unbounded_channel::<String>();
+    let (lines, mut to_show) = mpsc::unbounded_channel::<Said>();
 
     if let Some(stdout) = child.stdout.take() {
         let (lines, capture) = (lines.clone(), capture.clone());
         tokio::spawn(read_lines(stdout, move |line| {
             let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
-            if claude {
-                capture.claude_event(line).into_iter().for_each(|l| drop(lines.send(l)));
+            let Capture { told, reader, .. } = &mut *capture;
+            if let Some(reader) = reader {
+                reader.line(line, told).into_iter().for_each(|l| drop(lines.send(l)));
             } else {
-                capture.keep(line);
-                let _ = lines.send(line.to_string());
+                told.keep(line);
+                let _ = lines.send(Said::Line(line.to_string()));
             }
         }));
     }
@@ -362,7 +404,7 @@ pub async fn run(
         let capture = capture.clone();
         tokio::spawn(read_lines(stderr, move |line| {
             capture.lock().unwrap_or_else(|e| e.into_inner()).keep_stderr(line);
-            let _ = lines.send(format!("[stderr] {}", line));
+            let _ = lines.send(Said::Line(format!("[stderr] {}", line)));
         }));
     } else {
         drop(lines);
@@ -401,8 +443,11 @@ pub async fn run(
             let secs = limit.unwrap_or_default().as_secs_f64();
             (NodeStatus::Failed, format!("Timeout after {:.0}s: the command was stopped", secs))
         };
-        log(vec![message]);
-        return Outcome { exit_code: None, ..Outcome::new(status, lock(&capture).stdout) };
+        log(vec![Said::Line(message)]);
+        let done = lock(&capture).told;
+        // It was paid for, even if its cost is not known.
+        let tokens = (done.read > 0).then_some(Tokens { input: done.read, output: 0 });
+        return Outcome { exit_code: None, tokens, ..Outcome::new(status, done.text) };
     };
 
     // The end of the output can arrive after the end of the command. If a process left in
@@ -412,25 +457,26 @@ pub async fn run(
     }
     tree.release();
 
-    let done = lock(&capture);
+    let Capture { told: done, reader, stderr, .. } = lock(&capture);
     if done.cut {
-        log(vec![format!("Only the first {} KB of this output are passed to the next steps", MAX_CAPTURE / 1024)]);
+        log(vec![Said::Line(format!("Only the first {} KB of this output are passed to the next steps", MAX_CAPTURE / 1024))]);
     }
     let code = match exit {
         Ok(exit) => exit.code(),
         Err(e) => {
-            log(vec![format!("Process error: {}", e)]);
+            log(vec![Said::Line(format!("Process error: {}", e))]);
             None
         }
     };
-    let status = if code == Some(0) && !done.reported_error { NodeStatus::Success } else { NodeStatus::Failed };
+    let status = if code == Some(0) && !done.failed { NodeStatus::Success } else { NodeStatus::Failed };
     Outcome {
         status,
         exit_code: code,
-        cost_usd: if claude { done.cost_usd.or_else(|| parse_cost_from_stderr(&done.stderr)) } else { None },
+        cost_usd: done.cost_usd.or_else(|| reader?.cost_in(&stderr)),
         tokens: done.tokens,
+        models: done.models,
         session_id: done.session_id,
-        ..Outcome::new(NodeStatus::Success, done.answer.unwrap_or(done.stdout))
+        ..Outcome::new(NodeStatus::Success, done.answer.unwrap_or(done.text))
     }
 }
 
@@ -438,7 +484,6 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
 
     const PART: &str = "AGENTFLOW_TEST_PART";
     const FILE: &str = "AGENTFLOW_TEST_FILE";
@@ -447,6 +492,54 @@ mod tests {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.args(["--exact", "process::tests::actor_of_the_other_tests", "--nocapture"]).env(PART, part).env(FILE, file);
         command
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_an_appimage_changed_is_undone_and_nothing_else() {
+        let all = [
+            ("APPDIR", "/tmp/.mount_ab"),
+            ("OWD", "/home/me"),
+            ("PYTHONHOME", "/tmp/.mount_ab/usr/"),
+            // Its own parts come first, then an empty one when there was nothing
+            ("PYTHONPATH", "/tmp/.mount_ab/usr/share/pyshared/:"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_ab//usr/lib:/tmp/.mount_ab/usr/lib64:/opt/cuda/lib"),
+            ("PATH", "/tmp/.mount_ab/usr/bin:/tmp/.mount_abc/bin:/usr/bin"),
+            ("PROJECTS", "/home/me/a::/home/me/b"),
+            ("TEXT", "see /tmp/.mount_ab"),
+        ];
+        let all = all.into_iter().map(|(name, value)| (name.into(), value.into()));
+        let told: Vec<(String, Option<String>)> = outside_image(all, Path::new("/tmp/.mount_ab"))
+            .into_iter()
+            .map(|(name, value)| (name.into_string().unwrap(), value.map(|v| v.into_string().unwrap())))
+            .collect();
+        let expected = [
+            ("APPDIR", None),
+            ("OWD", None),
+            ("PYTHONHOME", None),
+            ("PYTHONPATH", None),
+            ("LD_LIBRARY_PATH", Some("/opt/cuda/lib")),
+            ("PATH", Some("/tmp/.mount_abc/bin:/usr/bin")),
+        ];
+        assert_eq!(told, expected.map(|(name, value)| (name.to_string(), value.map(str::to_string))));
+    }
+
+    /// In another process: the environment of the tests is shared between them.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_command_started_from_an_appimage_has_the_environment_of_the_user() {
+        let file = std::env::temp_dir().join(format!("agentflow-image-{}", std::process::id()));
+        let image = "/tmp/.mount_ab";
+        let status = actor("image", &file)
+            .env("APPDIR", image)
+            .env("PYTHONHOME", format!("{image}/usr"))
+            .env("GIVEN", format!("{image}/before"))
+            .env("LD_LIBRARY_PATH", format!("{image}/usr/lib:/opt/lib"))
+            .status();
+        assert!(status.unwrap().success());
+        let told = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(told.trim(), "none none /opt/lib /tmp/.mount_ab/asked");
     }
 
     /// Does nothing in a normal run of the tests.
@@ -462,6 +555,14 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(50));
                 }
             }
+            "image" => {
+                let mut command = Command::new("bash");
+                command.args(["-c", "echo ${APPDIR:-none} ${PYTHONHOME:-none} $LD_LIBRARY_PATH $GIVEN"]).env("GIVEN", "/tmp/.mount_ab/asked");
+                let (_keep, never) = watch::channel(false);
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                let done = runtime.block_on(run(command, None, None, None, &never, |_| {}));
+                std::fs::write(&file, done.output).unwrap();
+            }
             "parent" => drop(actor("ticker", &file).status()),
             "grandparent" => drop(actor("parent", &file).status()),
             "talker" => {
@@ -473,7 +574,7 @@ mod tests {
             "app" => runtime().block_on(async {
                 let (_cancel, cancelled) = watch::channel(false);
                 let started = file.clone();
-                tokio::spawn(async move { run(actor("grandparent", &file).into(), None, false, None, &cancelled, |_| {}).await });
+                tokio::spawn(async move { run(actor("grandparent", &file).into(), None, None, None, &cancelled, |_| {}).await });
                 ticks(&started).await;
                 stop_all();
                 std::process::exit(0);
@@ -520,7 +621,7 @@ mod tests {
         let file = TempFile::new();
         let (cancel, cancelled) = watch::channel(false);
         let command = actor("grandparent", &file.0).into();
-        let running = tokio::spawn(async move { run(command, None, false, None, &cancelled, |_| {}).await });
+        let running = tokio::spawn(async move { run(command, None, None, None, &cancelled, |_| {}).await });
         ticks(&file.0).await;
         assert!(is_ticking(&file.0).await);
         cancel.send(true).unwrap();
@@ -533,7 +634,7 @@ mod tests {
         let file = TempFile::new();
         let (_cancel, cancelled) = watch::channel(false);
         let limit = Some(Duration::from_secs(3));
-        let outcome = run(actor("grandparent", &file.0).into(), None, false, limit, &cancelled, |_| {}).await;
+        let outcome = run(actor("grandparent", &file.0).into(), None, None, limit, &cancelled, |_| {}).await;
         assert_eq!((outcome.status, outcome.exit_code), (NodeStatus::Failed, None));
         assert!(file.0.exists(), "the command had no time to start");
         assert!(!is_ticking(&file.0).await);
@@ -553,12 +654,12 @@ mod tests {
         let (_cancel, cancelled) = watch::channel(false);
         let shown = Arc::new(Mutex::new(Vec::new()));
         let log = shown.clone();
-        let outcome = run(actor("talker", &file.0).into(), Some("été 🚀".into()), false, None, &cancelled, move |lines| {
+        let outcome = run(actor("talker", &file.0).into(), Some("été 🚀".into()), None, None, &cancelled, move |lines| {
             log.lock().unwrap().extend(lines);
         });
         let outcome = outcome.await;
         assert_eq!((outcome.status, outcome.exit_code), (NodeStatus::Failed, Some(3)));
         assert!(outcome.output.contains("said: été 🚀"), "{}", outcome.output);
-        assert!(shown.lock().unwrap().iter().any(|l| l == "[stderr] a warning"));
+        assert!(shown.lock().unwrap().iter().any(|l| *l == Said::Line("[stderr] a warning".into())));
     }
 }

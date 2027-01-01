@@ -127,3 +127,23 @@ describe("steps that act outside", () => {
     expect(summary(http)).not.toContain("MY_KEY");
   });
 });
+
+describe("a step that says when the pipeline starts", () => {
+  const trigger = (config: Record<string, unknown> | undefined, id = "t") => node({ type: "trigger", id, name: id, config });
+  it("says it in a few words", () => {
+    expect(summary(trigger(undefined))).toBe("");
+    expect(summary(trigger({ when: "hours", count: 2 }))).toBe("Every 2 hours");
+    expect(summary(trigger({ when: "day", at: "09:30", days: ["mon", "fri"] }))).toBe("At a set time\n09:30\nMon, Fri");
+    expect(summary(trigger({ when: "files", paths: "src/**" }))).toBe("When files change\nsrc/**");
+    // What is left of another choice does not count
+    expect(summary(trigger({ when: "minutes", count: 5, at: "09:30" }))).toBe("Every 5 minutes");
+  });
+
+  it("needs what goes with the choice, and to be alone", () => {
+    const problems = (...nodes: PipelineNode[]) =>
+      validatePipeline({ name: "p", description: "", version: "1", variables: {}, edges: [], nodes }).filter((p) => p.severity === "error").map((p) => p.message);
+    expect(problems(trigger(undefined))).toEqual([]);
+    expect(problems(trigger({ when: "day" }))).toEqual(['Node "t": "Time" is empty']);
+    expect(problems(trigger(undefined), trigger(undefined, "u"))).toEqual(['Node "u": "t" already says when this pipeline starts']);
+  });
+});

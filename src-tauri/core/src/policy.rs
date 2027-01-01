@@ -132,7 +132,7 @@ impl Policy {
             } else if let Some(rule) = of(Action::Ask) {
                 (Action::Ask, format!("contains '{}'", rule.pattern))
             } else {
-                (self.otherwise, "every command of this project is confirmed".to_string())
+                (self.otherwise, "has no rule in this project, where every other command asks first".to_string())
             };
             if found.0 > worst.0 {
                 worst = found;
@@ -142,14 +142,18 @@ impl Policy {
     }
 
     /// Options that hold the Claude CLI to the same rules. Nobody is there to answer it
-    /// during a run: what should be confirmed is refused too.
+    /// during a run: what should be confirmed is refused too. Claude Code has no exception to
+    /// a refusal: when everything else is confirmed, it runs no command at all.
     pub fn claude_args(&self) -> Vec<String> {
         let mut args = Vec::new();
         if let Some(mode) = &self.claude_mode {
             args.extend(["--permission-mode".to_string(), mode.clone()]);
         }
         let refused = self.rules.iter().filter(|r| r.action != Action::Allow);
-        let refused: Vec<String> = refused.map(|r| format!("Bash({} *)", r.pattern.trim())).collect();
+        let mut refused: Vec<String> = refused.map(|r| format!("Bash({} *)", r.pattern.trim())).collect();
+        if self.otherwise != Action::Allow {
+            refused = vec!["Bash".to_string()];
+        }
         if !refused.is_empty() {
             args.extend(["--disallowedTools".to_string(), refused.join(",")]);
         }
@@ -194,6 +198,14 @@ mod tests {
         assert_eq!((strict.check("npm test").0, strict.check("ls").0), (Action::Allow, Action::Ask));
     }
 
+    /// Shown after "This command".
+    #[test]
+    fn the_reason_ends_a_sentence() {
+        let strict = Policy { otherwise: Action::Ask, ..Policy::default() };
+        assert_eq!(strict.check("make").1, "has no rule in this project, where every other command asks first");
+        assert_eq!(strict.check("git push").1, "contains 'git push'");
+    }
+
     #[test]
     fn claude_gets_the_same_rules() {
         let policy = Policy {
@@ -206,6 +218,9 @@ mod tests {
             claude_mode: Some("acceptEdits".into()),
         };
         assert_eq!(policy.claude_args(), ["--permission-mode", "acceptEdits", "--disallowedTools", "Bash(git push *),Bash(sudo *)"]);
+        // What no rule mentions is confirmed too, so refused: a list of some commands would say nothing of the others
+        let strict = Policy { otherwise: Action::Ask, ..policy.clone() };
+        assert_eq!(strict.claude_args()[2..], ["--disallowedTools", "Bash"]);
         assert!(Policy { claude_mode: Some("bypassPermissions".into()), ..policy }.validate().is_err());
     }
 }

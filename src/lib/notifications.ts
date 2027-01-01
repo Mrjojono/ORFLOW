@@ -36,6 +36,10 @@ export async function notifyRunComplete(
   });
 }
 
+export async function notify(title: string, body: string): Promise<void> {
+  if (await ensurePermission()) sendNotification({ title, body });
+}
+
 export async function notifyApprovalNeeded(nodeName: string): Promise<void> {
   if (document.hasFocus()) return;
   if (!(await ensurePermission())) return;

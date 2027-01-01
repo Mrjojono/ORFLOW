@@ -1,7 +1,6 @@
+use agentflow_core::runtimes;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use tauri::{AppHandle, Manager};
 
 fn default_true() -> bool {
@@ -18,12 +17,18 @@ pub struct AppSettings {
     pub theme: String,
     #[serde(default = "default_true")]
     pub notifications_enabled: bool,
+    /// Look for a new version when the app starts, then each day.
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
     /// Runs at the same time. The others wait.
     #[serde(default = "default_limit")]
     pub max_runs: usize,
     /// Days during which results and logs are kept. None: for ever.
     #[serde(default)]
     pub keep_days: Option<u32>,
+    /// A warning is shown near this amount, for all projects together. None: no limit.
+    #[serde(default)]
+    pub month_budget_usd: Option<f64>,
 }
 
 impl Default for AppSettings {
@@ -32,8 +37,10 @@ impl Default for AppSettings {
             claude_cli_path: None,
             theme: "dark".to_string(),
             notifications_enabled: true,
+            check_updates: true,
             max_runs: default_limit(),
             keep_days: None,
+            month_budget_usd: None,
         }
     }
 }
@@ -68,84 +75,6 @@ pub async fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), 
     Ok(())
 }
 
-/// Verify a candidate path is an executable file.
-fn is_executable(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = path.metadata() {
-            return meta.permissions().mode() & 0o111 != 0;
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        return true; // On non-unix, existence is good enough
-    }
-    #[cfg(unix)]
-    false
-}
-
-/// Build a list of candidate paths where the Claude CLI might live.
-fn candidate_paths() -> Vec<PathBuf> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let mut paths = Vec::new();
-
-    if !home.is_empty() {
-        let h = Path::new(&home);
-
-        // npm global installs (nvm, fnm, direct)
-        // Walk nvm versions dir for all installed node versions
-        let nvm_dir = std::env::var("NVM_DIR")
-            .unwrap_or_else(|_| format!("{}/.nvm", home));
-        let versions_dir = Path::new(&nvm_dir).join("versions").join("node");
-        if let Ok(entries) = fs::read_dir(&versions_dir) {
-            for entry in entries.flatten() {
-                paths.push(entry.path().join("bin").join("claude"));
-            }
-        }
-
-        // fnm
-        let fnm_dir = h.join(".local").join("share").join("fnm").join("node-versions");
-        if let Ok(entries) = fs::read_dir(&fnm_dir) {
-            for entry in entries.flatten() {
-                paths.push(entry.path().join("installation").join("bin").join("claude"));
-            }
-        }
-
-        // bun global
-        paths.push(h.join(".bun").join("bin").join("claude"));
-
-        // npm global (no version manager)
-        paths.push(h.join(".npm-global").join("bin").join("claude"));
-
-        // Claude Desktop / local installs
-        paths.push(h.join(".claude").join("local").join("claude"));
-
-        // Cargo-installed (unlikely but possible)
-        paths.push(h.join(".cargo").join("bin").join("claude"));
-
-        // Local bin
-        paths.push(h.join(".local").join("bin").join("claude"));
-    }
-
-    // Homebrew (macOS)
-    paths.push(PathBuf::from("/opt/homebrew/bin/claude"));
-    // Homebrew (Linux linuxbrew)
-    paths.push(PathBuf::from("/home/linuxbrew/.linuxbrew/bin/claude"));
-
-    // System-wide
-    paths.push(PathBuf::from("/usr/local/bin/claude"));
-    paths.push(PathBuf::from("/usr/bin/claude"));
-
-    // Snap
-    paths.push(PathBuf::from("/snap/bin/claude"));
-
-    paths
-}
-
 #[derive(Debug, Serialize, Clone)]
 pub struct CliDetectResult {
     pub path: Option<String>,
@@ -176,64 +105,19 @@ fn identify_source(path: &str) -> String {
     }
 }
 
-/// Try to get the version string from a Claude binary.
-fn get_cli_version(path: &str) -> Option<String> {
-    let output = Command::new(path)
-        .arg("--version")
-        .output()
-        .ok()?;
-    if output.status.success() {
-        let ver = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !ver.is_empty() {
-            return Some(ver);
-        }
-    }
-    None
+#[tauri::command]
+pub async fn detect_claude_cli_detailed() -> Result<CliDetectResult, String> {
+    let agent = runtimes::usual();
+    let Some(path) = runtimes::locate(agent.program()) else {
+        log::warn!("{} was not found", agent.name());
+        return Ok(CliDetectResult { path: None, version: None, source: None });
+    };
+    let path = path.to_string_lossy().into_owned();
+    let version = runtimes::version(&path).await.ok();
+    Ok(CliDetectResult { version, source: Some(identify_source(&path)), path: Some(path) })
 }
 
 #[tauri::command]
-pub fn detect_claude_cli() -> Result<Option<String>, String> {
-    let result = detect_claude_cli_detailed()?;
-    Ok(result.path)
-}
-
-#[tauri::command]
-pub fn detect_claude_cli_detailed() -> Result<CliDetectResult, String> {
-    // 1. Try `which claude` first (respects user's PATH)
-    if let Ok(output) = Command::new("which").arg("claude").output() {
-        if output.status.success() {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !path.is_empty() && is_executable(Path::new(&path)) {
-                let source = identify_source(&path);
-                let version = get_cli_version(&path);
-                return Ok(CliDetectResult {
-                    path: Some(path),
-                    version,
-                    source: Some(source),
-                });
-            }
-        }
-    }
-
-    // 2. Probe known install locations
-    for candidate in candidate_paths() {
-        if is_executable(&candidate) {
-            let path_str = candidate.to_string_lossy().to_string();
-            let source = identify_source(&path_str);
-            let version = get_cli_version(&path_str);
-            return Ok(CliDetectResult {
-                path: Some(path_str),
-                version,
-                source: Some(source),
-            });
-        }
-    }
-
-    // 3. Nothing found
-    log::warn!("Claude CLI not found in any known location");
-    Ok(CliDetectResult {
-        path: None,
-        version: None,
-        source: None,
-    })
+pub fn detect_claude_cli() -> Option<String> {
+    runtimes::locate(runtimes::usual().program()).map(|path| path.to_string_lossy().into_owned())
 }

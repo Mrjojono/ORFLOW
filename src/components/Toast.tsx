@@ -39,7 +39,7 @@ function ToastItem({ id, message, level, onClick, onDismiss }: Toast & { onDismi
           onClick={() => { onClick(); onDismiss(id); }}
           className="min-w-0 flex-1 text-left text-xs leading-relaxed break-words text-secondary underline decoration-dotted underline-offset-2 hover:text-foreground"
         >
-          {message} <span className="text-2xs text-subtle">(click to locate)</span>
+          {message} <span className="text-2xs text-subtle">(click to see)</span>
         </button>
       ) : (
         <p className="min-w-0 flex-1 text-xs leading-relaxed break-words text-secondary">{message}</p>

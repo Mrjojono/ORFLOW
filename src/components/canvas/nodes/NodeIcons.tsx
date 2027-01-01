@@ -1,5 +1,5 @@
 import {
-  CircleHelp, Clock, GitBranch, Globe, Layers, Merge, MessageCircleQuestionMark, MessageSquareText, Repeat, ShieldCheck, Sparkles, Split, SquareTerminal, Workflow,
+  CircleHelp, Clock, GitBranch, Globe, Layers, Merge, MessageCircleQuestionMark, MessageSquareText, Repeat, ShieldCheck, Sparkles, Split, SquareTerminal, Workflow, Zap,
   type LucideIcon,
 } from "lucide-react";
 import { nodeType } from "../../../lib/nodeTypes";
@@ -19,6 +19,7 @@ const ICONS: Record<string, [LucideIcon, string]> = {
   shield: [ShieldCheck, "var(--node-approval)"],
   workflow: [Workflow, "var(--node-sub)"],
   clock: [Clock, "var(--node-sub)"],
+  zap: [Zap, "var(--node-ai)"],
   note: [MessageSquareText, "var(--node-comment)"],
 };
 const UNKNOWN: [LucideIcon, string] = [CircleHelp, "var(--node-comment)"];

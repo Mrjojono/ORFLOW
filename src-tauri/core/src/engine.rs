@@ -1,17 +1,22 @@
 //! Starts, resumes, stops and shows runs. See `runner` for what happens inside one.
 
+use crate::work::Work;
+use crate::how::How;
+use crate::providers::Providers;
 use crate::pipelines::{read_project_pipelines, Pipeline, PipelineNode};
 use crate::runner::{self, PriorStep, Run};
 use crate::nodes::{self, Role};
 use crate::journal::{self, Journal};
 use crate::process::Tokens;
-use crate::{db, graph, projects, secrets};
+use crate::watch::Picture;
+use crate::{db, graph, projects, secrets, tasks};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 /// Receives what happens during a run, to show it.
@@ -27,6 +32,13 @@ pub enum NodeStatus {
     Failed,
     Skipped,
     Cancelled,
+}
+
+impl NodeStatus {
+    /// It did not do what it had to: nothing that needs it can go on.
+    pub fn is_problem(&self) -> bool {
+        matches!(self, NodeStatus::Failed | NodeStatus::Cancelled)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,11 +88,13 @@ pub struct RunState {
     pub project_path: Option<String>,
     /// When it was asked for, then when it started.
     pub started_at: String,
-    /// `queued`, `running`, or how it ended.
+    /// `queued`, `running`, `paused`, or how it ended.
     pub status: String,
     pub node_results: HashMap<String, NodeResult>,
     pub current_node: Option<String>,
     pub total_cost_usd: f64,
+    #[serde(default)]
+    pub how: How,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +128,21 @@ pub struct ActiveRun {
     /// By request id.
     pub questions: HashMap<String, Question>,
     pub cancel_tx: tokio::sync::watch::Sender<bool>,
+    pub pause_tx: tokio::sync::watch::Sender<bool>,
+    /// Time spent paused, and since when.
+    pub paused: Arc<std::sync::Mutex<(Duration, Option<Instant>)>>,
+    pub orders: Orders,
+}
+
+/// What the user asked of the steps that are running, by id. Several turns of a loop may run
+/// the same one.
+pub type Orders = Arc<std::sync::Mutex<HashMap<String, Vec<Arc<Order>>>>>;
+
+/// How to reach one step that is running.
+pub struct Order {
+    pub stop: tokio::sync::watch::Sender<bool>,
+    /// Stopped to start over, not for good.
+    pub again: std::sync::atomic::AtomicBool,
 }
 
 pub type ActiveRunHandle = Arc<Mutex<Option<ActiveRun>>>;
@@ -124,6 +153,8 @@ pub struct RunView {
     pub state: RunState,
     /// The last lines of each step.
     pub logs: HashMap<String, std::collections::VecDeque<String>>,
+    /// What each AI step did.
+    pub agents: HashMap<String, Work>,
     pub questions: Vec<serde_json::Value>,
     /// Number of the last event it contains.
     pub seq: u64,
@@ -136,6 +167,7 @@ pub struct Engine {
     events: Arc<dyn Events>,
     /// Folder of the journals. None: they are not kept.
     logs: Option<PathBuf>,
+    providers: Providers,
     line: Arc<Mutex<Line>>,
 }
 
@@ -146,6 +178,8 @@ struct Line {
     limit: usize,
     /// The app is quitting: nothing starts any more.
     closing: bool,
+    /// Runs asked for in each project since the app started.
+    asked: HashMap<String, u64>,
 }
 
 struct Entry {
@@ -313,18 +347,29 @@ pub fn parse_cost_from_stderr(lines: &[String]) -> Option<f64> {
 pub struct Request {
     pub pipeline: Pipeline,
     pub inputs: HashMap<String, String>,
-    /// Empty: `claude`, wherever the system finds it.
+    /// Empty: the usual agent, wherever it is found.
     pub cli_path: String,
     pub project_path: String,
+    pub how: How,
 }
 
 impl Engine {
     pub fn new(pool: SqlitePool, events: Arc<dyn Events>, logs: Option<PathBuf>) -> Self {
-        let line = Line { entries: Vec::new(), limit: DEFAULT_LIMIT, closing: false };
-        Self { pool, events, logs, line: Arc::new(Mutex::new(line)) }
+        let line = Line { entries: Vec::new(), limit: DEFAULT_LIMIT, closing: false, asked: HashMap::new() };
+        Self { pool, events, logs, providers: Providers::default(), line: Arc::new(Mutex::new(line)) }
+    }
+
+    /// What this computer can use.
+    pub fn with_providers(self, providers: Providers) -> Self {
+        Self { providers, ..self }
     }
 
     pub async fn start(&self, request: Request) -> Result<String, String> {
+        if let Some(task) = request.how.task {
+            if !tasks::exists(&self.pool, &request.project_path, task).await? {
+                return Err("This task no longer exists".into());
+            }
+        }
         self.launch(request, HashMap::new(), None).await
     }
 
@@ -358,7 +403,7 @@ impl Engine {
             before = db::get_run(&self.pool, &id).await?.and_then(|r| r.resumed_from);
         }
         let prior = runner::prior_steps(steps);
-        self.launch(Request { pipeline, inputs, cli_path, project_path }, prior, Some(run_id)).await
+        self.launch(Request { pipeline, inputs, cli_path, project_path, how: source.how }, prior, Some(run_id)).await
     }
 
     /// Put the run in line. It starts at once if nothing prevents it.
@@ -368,10 +413,15 @@ impl Engine {
         prior: HashMap<String, PriorStep>,
         resumed_from: Option<&str>,
     ) -> Result<String, String> {
-        let Request { pipeline, inputs, cli_path, project_path } = request;
+        let Request { pipeline, inputs, cli_path, project_path, how } = request;
         projects::check_trusted(&project_path)?;
         nodes::check(&pipeline, &project_path)?;
         graph::group_parents(&pipeline)?;
+        let recorded = match how.after.as_deref().filter(|_| how.part.is_some()) {
+            Some(id) => runner::recorded_steps(db::get_run_steps(&self.pool, id).await?),
+            None => HashMap::new(),
+        };
+        runner::check_part(&pipeline, &how, &recorded)?;
 
         // Two runs can start in the same millisecond.
         let unique = uuid::Uuid::new_v4().simple().to_string();
@@ -390,11 +440,15 @@ impl Engine {
                 pipeline_hash: &hash_pipeline(&pipeline),
                 pipeline_json: &serde_json::to_string(&pipeline).map_err(|e| e.to_string())?,
                 project_path: &project_path,
+                how: how.clone(),
             },
         )
         .await?;
+        tasks::run_asked(&self.pool, &how).await;
+        *line.asked.entry(project_path.clone()).or_default() += 1;
 
         let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
+        let (pause_tx, pause) = tokio::sync::watch::channel(false);
         let state = RunState {
             run_id: run_id.clone(),
             pipeline_name: pipeline.name.clone(),
@@ -405,23 +459,33 @@ impl Engine {
             node_results: HashMap::new(),
             current_node: None,
             total_cost_usd: 0.0,
+            how: how.clone(),
         };
         let file = self.logs.as_deref().map(|folder| journal::path(folder, &run_id));
         let journal = Arc::new(Journal::new(self.events.clone(), file.as_deref()));
-        let target = (project_path.clone(), pipeline.id.clone().unwrap_or_else(|| pipeline.name.clone()));
-        let active = Arc::new(Mutex::new(Some(ActiveRun { state, questions: HashMap::new(), cancel_tx })));
+        let target = target(&project_path, &pipeline);
+        let active = Arc::new(Mutex::new(Some(ActiveRun { state, questions: HashMap::new(), cancel_tx, pause_tx, paused: Default::default(), orders: Default::default() })));
+        let (paused, orders) = active.lock().await.as_ref().map(|a| (a.paused.clone(), a.orders.clone())).unwrap_or_default();
         let run = Run {
             journal: journal.clone(),
             pool: self.pool.clone(),
             id: run_id.clone(),
-            cli_path: if cli_path.is_empty() { "claude".into() } else { cli_path },
+            cli_path: crate::runtimes::to_start(&cli_path),
             project_path,
             active: active.clone(),
             cancel,
+            pause,
+            paused,
+            how,
             prior,
+            recorded,
             secrets: Default::default(),
+            providers: self.providers.clone(),
+            brief: Ok(Default::default()),
             confirmed: Default::default(),
             lanes: Default::default(),
+            works: Default::default(),
+            orders,
         };
         let waiting = Some(Ready { run, pipeline, inputs });
         line.entries.push(Entry { id: run_id.clone(), target, active: active.clone(), journal: journal.clone(), waiting });
@@ -457,6 +521,7 @@ impl Engine {
     fn execute(self, ready: Ready) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
         Box::pin(async move {
             let Ready { mut run, pipeline, inputs } = ready;
+            run.brief = crate::brief::read(&run.project_path);
             // The system may ask to unlock the keychain: only when it is needed.
             let uses_secrets = |n: &PipelineNode| {
                 // Another pipeline: what it uses is only known once it is read.
@@ -471,6 +536,7 @@ impl Engine {
                 }
             }
             let run = Arc::new(run);
+            let before = picture(&run.project_path).await;
             // In its own task: whatever happens inside, its place in line is freed.
             let status = tokio::spawn(runner::run_pipeline(run.clone(), pipeline, inputs)).await;
             let status = status.unwrap_or_else(|e| {
@@ -478,10 +544,69 @@ impl Engine {
                 "failed".into()
             });
             finish_run(&self.pool, &run.journal, &run.active, status).await;
+            // After its end is recorded: the app may be quitting.
+            if let (Some(before), Some(after)) = (before, picture(&run.project_path).await) {
+                match db::set_run_files(&self.pool, &run.id, &before.changes_until(&after)).await {
+                    Ok(()) => self.events.send("run-files", serde_json::json!({"run_id": run.id})),
+                    Err(e) => log::error!("{}", e),
+                }
+            }
             let mut line = self.line.lock().await;
             line.entries.retain(|e| e.id != run.id);
             self.advance(&mut line).await;
         })
+    }
+
+    /// Is this pipeline running, or waiting to?
+    pub async fn is_busy(&self, project_path: &str, pipeline: &Pipeline) -> bool {
+        let target = target(project_path, pipeline);
+        self.line.lock().await.entries.iter().any(|e| e.target == target)
+    }
+
+    /// Runs asked for in this project since the app started, and whether one is not over.
+    pub async fn activity(&self, project_path: &str) -> (u64, bool) {
+        let line = self.line.lock().await;
+        let asked = line.asked.get(project_path).copied().unwrap_or(0);
+        (asked, line.entries.iter().any(|e| e.target.0 == project_path))
+    }
+
+    /// Paused: the steps that are running go on to their end, no other one starts.
+    pub async fn pause(&self, run_id: &str, paused: bool) -> Result<(), String> {
+        let line = self.line.lock().await;
+        let entry = line.entries.iter().find(|e| e.id == run_id).ok_or("This run is over")?;
+        let mut active = entry.active.lock().await;
+        let active = active.as_mut().ok_or("This run is over")?;
+        let (from, to) = if paused { ("running", "paused") } else { ("paused", "running") };
+        if active.state.status == to {
+            return Ok(());
+        }
+        if active.state.status != from {
+            return Err("Only a run in progress can be paused".into());
+        }
+        {
+            let mut clock = active.paused.lock().unwrap_or_else(|e| e.into_inner());
+            match clock.1.take() {
+                Some(since) => clock.0 += since.elapsed(),
+                None => clock.1 = Some(Instant::now()),
+            }
+        }
+        active.state.status = to.into();
+        active.pause_tx.send_replace(paused);
+        show_run(&entry.journal, &active.state);
+        Ok(())
+    }
+
+    /// Stop one step that is running, and nothing else. `again`: to start it over.
+    pub async fn stop_step(&self, run_id: &str, node_id: &str, again: bool) -> Result<(), String> {
+        let active = self.active(run_id).await.ok_or("This run is over")?;
+        let active = active.lock().await;
+        let orders = active.as_ref().ok_or("This run is over")?.orders.lock().unwrap_or_else(|e| e.into_inner());
+        let running = orders.get(node_id).filter(|all| !all.is_empty()).ok_or("This step is not running")?;
+        for order in running {
+            order.again.store(again, std::sync::atomic::Ordering::SeqCst);
+            order.stop.send_replace(true);
+        }
+        Ok(())
     }
 
     pub async fn set_limit(&self, limit: usize) {
@@ -543,11 +668,12 @@ impl Engine {
             let Some(active) = active.as_ref() else { continue };
             let questions = active.questions.values().map(|q| q.asked.clone()).collect();
             // Its state only changes along with an event, under the same lock.
-            views.push(RunView { state: active.state.clone(), logs: HashMap::new(), questions, seq: entry.journal.position() });
+            views.push(RunView { state: active.state.clone(), logs: HashMap::new(), agents: HashMap::new(), questions, seq: entry.journal.position() });
         }
         drop(line);
         for view in &mut views {
-            view.logs = self.told(&view.state.run_id, view.seq).await.logs;
+            let told = self.told(&view.state.run_id, view.seq).await;
+            (view.logs, view.agents) = (told.logs, told.agents);
         }
         views
     }
@@ -598,8 +724,9 @@ impl Engine {
             node_results,
             current_node: None,
             total_cost_usd: row.cost_usd,
+            how: row.how,
         };
-        Ok(RunView { state, logs: told.logs, questions: Vec::new(), seq: u64::MAX >> 11 })
+        Ok(RunView { state, logs: told.logs, agents: told.agents, questions: Vec::new(), seq: u64::MAX >> 11 })
     }
 
     /// To call once, when the app starts: runs it left unfinished are recorded as interrupted,
@@ -646,6 +773,16 @@ impl Engine {
     }
 }
 
+async fn picture(project_path: &str) -> Option<Picture> {
+    let project = PathBuf::from(project_path);
+    tokio::task::spawn_blocking(move || Picture::take(&project)).await.ok().flatten()
+}
+
+/// What never runs twice at once.
+fn target(project_path: &str, pipeline: &Pipeline) -> (String, String) {
+    (project_path.to_string(), pipeline.id.clone().unwrap_or_else(|| pipeline.name.clone()))
+}
+
 fn show_run(journal: &Journal, state: &RunState) {
     journal.send("run-update", serde_json::json!(state));
 }
@@ -666,6 +803,7 @@ async fn finish_run(pool: &SqlitePool, journal: &Journal, active: &ActiveRunHand
     if let Err(e) = db::update_run_status(pool, &active.state.run_id, &active.state.status, failed).await {
         log::error!("{}", e);
     }
+    tasks::run_ended(pool, &active.state.how, &active.state.status).await;
     show_run(journal, &active.state);
 }
 
@@ -690,9 +828,29 @@ pub struct RunEstimate {
     pub estimated_low: Option<f64>,
     pub estimated_high: Option<f64>,
     pub max_cost_usd: Option<f64>,
+    /// Steps that could give their test data instead of doing their work.
+    pub sample_count: usize,
 }
 
-pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, project_path: &str) -> Result<RunEstimate, String> {
+pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, how: &How, project_path: &str) -> Result<RunEstimate, String> {
+    let parents = graph::group_parents(pipeline)?;
+    let selection = how.part.as_ref().map(|part| graph::select(pipeline, &parents, part)).transpose()?;
+    let top = |node: &PipelineNode| {
+        let mut at = &node.id;
+        while let Some(parent) = parents.get(at) {
+            at = parent;
+        }
+        at.clone()
+    };
+    let concerned: Vec<&PipelineNode> = pipeline.nodes.iter().filter(|n| selection.as_ref().is_none_or(|s| s.members.contains(&top(n)))).collect();
+    let has_sample = |n: &PipelineNode| {
+        let asked = how.part.as_ref().is_some_and(|p| p.step == n.id);
+        n.sample.is_some() && !asked && nodes::find(&n.node_type).is_some_and(|k| k.manifest().takes_sample())
+    };
+    let sample_count = concerned.iter().filter(|n| has_sample(n)).count();
+    let works = |n: &&&PipelineNode| !(how.samples && has_sample(n) || selection.as_ref().is_some_and(|s| s.recorded.contains(&top(n))));
+    let working: Vec<&PipelineNode> = concerned.iter().filter(works).copied().collect();
+
     // Build a map of loop-child node IDs to their estimated iteration count
     let mut loop_multipliers: HashMap<String, usize> = HashMap::new(); // child_id -> estimated iterations
     for node in &pipeline.nodes {
@@ -710,7 +868,7 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, project_path: 
     let mut effective_ai_count: usize = 0;
     let mut ai_count: usize = 0;
     let mut shell_count: usize = 0;
-    for node in &pipeline.nodes {
+    for node in &working {
         let Some(kind) = nodes::find(&node.node_type).map(|k| k.manifest()) else { continue };
         if kind.ai {
             ai_count += 1;
@@ -719,7 +877,7 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, project_path: 
             shell_count += 1;
         }
     }
-    let other_count = pipeline.nodes.len() - ai_count - shell_count;
+    let other_count = working.len() - ai_count - shell_count;
 
     let avg = db::get_avg_ai_step_cost(pool, project_path).await?;
 
@@ -744,6 +902,7 @@ pub async fn estimate_run(pool: &SqlitePool, pipeline: &Pipeline, project_path: 
         estimated_low: low,
         estimated_high: high,
         max_cost_usd: pipeline.max_cost_usd,
+        sample_count,
     })
 }
 
@@ -774,7 +933,7 @@ mod tests {
             loop_separator: None,
             max_iterations: None,
             loop_timeout: None,
-            loop_model: None, config: Default::default(),
+            loop_model: None, config: Default::default(), sample: None,
             position: Position { x: 0.0, y: 0.0 },
         }
     }

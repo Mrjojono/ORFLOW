@@ -1,11 +1,12 @@
 import type { PipelineNode } from "../types/pipeline";
+import { isOfService } from "./providers";
 import { listNodeTypes } from "./tauri";
 
 /** How a setting is edited. Mirrors `Input` in `core/src/nodes/mod.rs`. */
 export type NodeInput =
-  | { kind: "text" | "code" | "line" | "switch" | "list" | "separator" | "agent" | "model" | "pipeline" | "steps" | "secret" }
+  | { kind: "text" | "code" | "line" | "switch" | "list" | "separator" | "agent" | "model" | "anymodel" | "pipeline" | "steps" | "secret" }
   | { kind: "number"; min: number; max: number }
-  | { kind: "choice"; options: Option[] }
+  | { kind: "choice" | "several"; options: Option[] }
   | { kind: "rules"; tests: Test[] }
   | { kind: "branches"; tests: Test[]; otherwise: Option }
   | { kind: "arguments" }
@@ -43,6 +44,8 @@ export interface NodeField {
   initial?: unknown;
   /** Only makes sense when this other setting has one of these values. */
   only?: [key: string, values: string[]];
+  /** Only makes sense with a model of Claude. */
+  claude?: boolean;
   /** Its value says enough: no need for its label. */
   plain?: boolean;
 }
@@ -64,6 +67,8 @@ export interface NodeType {
   commands: boolean;
   retries: boolean;
   asks: boolean;
+  /** It says when the pipeline starts. */
+  starts: boolean;
   /** Links can arrive at it, and start from it. */
   entry: boolean;
   exit: boolean;
@@ -92,7 +97,7 @@ export function nodeType(type: string): NodeType {
   return types.get(type) ?? {
     type, label: type, description: "", friendly_label: type, friendly_description: "", icon: "unknown",
     advanced: true, role: "step", has_children: false, repeats: false, ai: false, commands: false,
-    retries: false, asks: false, entry: true, exit: true, results: [], fields: [],
+    retries: false, asks: false, starts: false, entry: true, exit: true, results: [], fields: [],
   };
 }
 
@@ -105,7 +110,8 @@ export function getSetting(node: PipelineNode, key: string): unknown {
 }
 
 /** Does this setting make sense, given the others? */
-export const isShown = (field: NodeField, get: (key: string) => unknown) => !field.only || field.only[1].includes(String(get(field.only[0]) ?? ""));
+export const isShown = ({ only, claude }: NodeField, get: (key: string) => unknown) =>
+  (!only || only[1].includes(String(get(only[0]) ?? ""))) && !(claude && isOfService(get("model")));
 
 /** The settings of a step that make sense now. */
 const shownFields = (node: PipelineNode) => nodeType(node.type).fields.filter((f) => isShown(f, (key) => getSetting(node, key)));
@@ -173,7 +179,8 @@ export function withSettings(node: PipelineNode, settings: Record<string, unknow
 
 /** A setting in a few words. Null: there is no short way to say it. */
 function describe({ label, input, plain }: NodeField, value: unknown): string | null {
-  if (plain) return input.kind === "choice" ? input.options.find((o) => o.value === value)?.label ?? String(value) : String(value);
+  const named = "options" in input ? [value].flat().map((v) => input.options.find((o) => o.value === v)?.label ?? String(v)).join(", ") : null;
+  if (plain) return named ?? String(value);
   switch (input.kind) {
     case "rules":
     case "secret":
@@ -187,7 +194,8 @@ function describe({ label, input, plain }: NodeField, value: unknown): string | 
     case "arguments":
       return `${label}: ${Object.keys(value as object).join(", ")}`;
     case "choice":
-      return `${label}: ${input.options.find((o) => o.value === value)?.label ?? value}`;
+    case "several":
+      return `${label}: ${named}`;
     default:
       return `${label}: ${String(value)}`;
   }
@@ -197,8 +205,16 @@ function describe({ label, input, plain }: NodeField, value: unknown): string | 
 export function summary(node: PipelineNode): string {
   const fields = shownFields(node);
   if (node.instructions && (fields.some((f) => f.key === "instructions") || !isKnownType(node.type))) return node.instructions;
-  return fields
-    .filter((f) => f.key.startsWith(CONFIG) && !isUnset(getSetting(node, f.key)))
-    .flatMap((f) => describe(f, getSetting(node, f.key)) ?? [])
-    .join("\n");
+  const lines: string[] = [];
+  let gap = false;
+  for (const field of fields) {
+    const value = getSetting(node, field.key);
+    const line = field.key.startsWith(CONFIG) && !isUnset(value) ? describe(field, value) : null;
+    if (line === null) continue;
+    // "Every … hours", then 2
+    if (gap && field.plain) lines.push(lines.pop()!.replace("…", line));
+    else lines.push(line);
+    gap = field.input.kind === "choice" && line.includes("…");
+  }
+  return lines.join("\n");
 }

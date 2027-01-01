@@ -39,7 +39,7 @@ impl NodeKind for Git {
             let operation = step.setting("operation").unwrap_or_default();
             let mut outcome = if operation.is_empty() {
                 match step.script().await {
-                    Ok(command) => step.execute(command, None, false).await,
+                    Ok(command) => step.execute(command, None, None).await,
                     Err(refused) => refused,
                 }
             } else {
@@ -77,7 +77,7 @@ fn git(args: &[&str]) -> Command {
 async fn look(step: &Step, args: &[&str]) -> Option<String> {
     let mut command = git(args);
     command.current_dir(step.project_path()).env("GIT_OPTIONAL_LOCKS", "0");
-    let done = process::run(command, None, false, step.limit(), &step.run.cancel, |_| {}).await;
+    let done = process::run(command, None, None, step.limit(), &step.cancel, |_| {}).await;
     (done.status == NodeStatus::Success).then(|| done.output.trim_end().to_string())
 }
 
@@ -210,7 +210,7 @@ async fn confirm(step: &Step, commands: &[&[&str]], shown: Option<String>) -> Re
 
 async fn run(step: &Step, args: &[&str]) -> Result<Outcome, Outcome> {
     step.log(format!("$ {}", spelled(args)));
-    Ok(step.execute(git(args), None, false).await)
+    Ok(step.execute(git(args), None, None).await)
 }
 
 pub fn git_step() -> Git {

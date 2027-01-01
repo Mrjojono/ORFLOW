@@ -1,20 +1,36 @@
-import { formatCost } from "../../lib/format";
+import { formatCost, formatMoment } from "../../lib/format";
 import { useState, useEffect } from "react";
 import type { PipelineVariables, Pipeline } from "../../types/pipeline";
 import { nodeType } from "../../lib/nodeTypes";
 import { estimateRun, type RunEstimate } from "../../lib/tauri";
+import { describePart } from "../../lib/runPart";
+import { lastRunOf } from "../../lib/runs";
 import { useProjectStore } from "../../stores/projectStore";
+import { useBudgetStore } from "../../stores/budgetStore";
+import type { Earlier } from "../../stores/uiStore";
+import { describeBudget, levelOf } from "../../lib/budgets";
+import { StatusIcon } from "../ui/status";
+import type { How, Part } from "../../types/run";
+import type { Task } from "../../types/task";
+import { fillFromTask, taskText } from "../../lib/tasks";
 import { Play } from "lucide-react";
 import { Button } from "../ui/button";
+import { CheckField } from "../ui/checkbox";
 import { Dialog, DialogBody, DialogFooter } from "../ui/dialog";
 import { Field } from "../ui/field";
-import { Input } from "../ui/input";
+import { Input, Textarea } from "../ui/input";
 
 interface InputPromptProps {
   open: boolean;
   pipeline: Pipeline | null;
   variables: PipelineVariables;
-  onRun: (inputs: Record<string, string>) => void;
+  /** What to run, if it is not the whole pipeline. */
+  part: Part | null;
+  /** The run whose results are used. None: the last one. */
+  after: Earlier | null;
+  /** The task it works on. */
+  task: Task | null;
+  onRun: (inputs: Record<string, string>, how: How) => void;
   onCancel: () => void;
 }
 
@@ -22,6 +38,9 @@ export default function InputPrompt({
   open,
   pipeline,
   variables,
+  part,
+  after,
+  task,
   onRun,
   onCancel,
 }: InputPromptProps) {
@@ -69,16 +88,24 @@ export default function InputPrompt({
   const [estimate, setEstimate] = useState<RunEstimate | null>(null);
   const [costLoading, setCostLoading] = useState(true);
 
+  const project = useProjectStore((s) => s.currentProject?.path);
+  const budgets = useBudgetStore((s) => s.budgets);
+  const low = budgets.filter((b) => levelOf(b) !== "fine" && (!b.project_path || b.project_path === project));
+
+  const [samples, setSamples] = useState(false);
+  // To try a part, what was kept for that is what one wants
+  useEffect(() => setSamples(!!part), [open, part]);
+
   useEffect(() => {
     if (!open || !pipeline) return;
     let cancelled = false;
     setCostLoading(true);
-    estimateRun(pipeline, useProjectStore.getState().currentProject?.path ?? "")
+    estimateRun(pipeline, useProjectStore.getState().currentProject?.path ?? "", { part: part ?? undefined, samples })
       .then((est) => { if (!cancelled) setEstimate(est); })
       .catch(() => { if (!cancelled) setEstimate(null); })
       .finally(() => { if (!cancelled) setCostLoading(false); });
     return () => { cancelled = true; };
-  }, [open, pipeline]);
+  }, [open, pipeline, part, samples]);
 
   // Reset values when variables or pipeline change
   useEffect(() => {
@@ -89,13 +116,16 @@ export default function InputPrompt({
     rootInputKeys.forEach((k) => {
       init[k] = "";
     });
+    if (task) Object.assign(init, fillFromTask(Object.keys(init), task));
+    for (const [k, value] of Object.entries(after?.inputs ?? {})) if (k in init) init[k] = value;
     setValues(init);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variables, pipeline]);
+  }, [variables, pipeline, after, task]);
 
   if (!open) return null;
 
   // Use backend estimate for node counts and cost projections
+  const sampleCount = estimate?.sample_count ?? 0;
   const aiCount = estimate?.ai_node_count ?? 0;
   const shellCount = estimate?.shell_node_count ?? 0;
   const subPipelineCount = pipeline
@@ -118,7 +148,12 @@ export default function InputPrompt({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onRun(values);
+    onRun(values, {
+      part: part ?? undefined,
+      after: (part && pipeline && (after?.run ?? lastRunOf(pipeline))) || undefined,
+      task: task?.id,
+      samples: (samples && sampleCount > 0) || undefined,
+    });
   };
 
   const runButtonLabel = (() => {
@@ -130,18 +165,25 @@ export default function InputPrompt({
 
   const hasFields = rootInputKeys.length > 0 || varKeys.length > 0;
   const field = (key: string, placeholder: string, autoFocus = false) => (
-    <Field key={key} label={<span className="font-mono">{key}</span>}>
-      {(id) => (
-        <Input
-          id={id}
-          value={values[key] || ""}
-          onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))}
-          placeholder={placeholder}
-          autoFocus={autoFocus}
-        />
-      )}
+    <Field
+      key={key}
+      label={<span className="font-mono">{key}</span>}
+      action={task && !values[key] && <Button type="button" size="xs" variant="ghost" onClick={() => setValues((v) => ({ ...v, [key]: taskText(task) }))}>Use the task</Button>}
+    >
+      {(id) => {
+        const props = {
+          id,
+          value: values[key] || "",
+          onChange: (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value })),
+          placeholder,
+          autoFocus,
+        };
+        // A single line would lose the others
+        return props.value.includes("\n") ? <Textarea rows={5} {...props} /> : <Input {...props} />;
+      }}
     </Field>
   );
+  const isTold = !task || Object.values(values).some((value) => value.includes(task.title));
 
   const counts = [
     aiCount > 0 && `${aiCount} AI node${aiCount !== 1 ? "s" : ""}`,
@@ -156,8 +198,8 @@ export default function InputPrompt({
       onClose={onCancel}
       closeOnOutsideClick={false}
       icon={<Play />}
-      title="Run Pipeline"
-      description={hasFields ? "Provide inputs and variables before starting." : "Ready to run this pipeline."}
+      title={part ? "Run a Part" : "Run Pipeline"}
+      description={task && !part ? `“${pipeline?.name}” will work on “${task.title}”.` : part && pipeline ? describePart(pipeline, part) : hasFields ? "Provide inputs and variables before starting." : "Ready to run this pipeline."}
       className="max-w-md"
     >
       <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
@@ -175,6 +217,24 @@ export default function InputPrompt({
               {rootInputKeys.length > 0 && <h3 className="text-xs font-semibold text-foreground">Variables</h3>}
               {varKeys.map((key) => field(key, variables[key] || `Enter ${key}...`))}
             </section>
+          )}
+
+          {!isTold && (
+            <p className="text-xs text-subtle">
+              This pipeline is not told what the task is.{" "}
+              {hasFields ? "Put it in one of these fields" : "Add a variable named “task” in its settings, then write $task in a step"} if it needs to know.
+            </p>
+          )}
+          {part && part.extent !== "until" && (
+            <p className="text-xs text-subtle">The steps before are not run again: {after ? `their results of ${formatMoment(after.started_at)} are used` : "their last results are used"}.</p>
+          )}
+          {sampleCount > 0 && (
+            <CheckField
+              label={`Use the test data of ${sampleCount} ${sampleCount === 1 ? "step" : "steps"}`}
+              hint="They give the result that you kept, without doing their work."
+              checked={samples}
+              onCheckedChange={setSamples}
+            />
           )}
 
           {/* Cost Estimate Section */}
@@ -208,6 +268,12 @@ export default function InputPrompt({
                   {estimate?.max_cost_usd != null && (
                     <p className="text-muted">Budget cap: {formatCost(estimate.max_cost_usd)}</p>
                   )}
+                  {low.map((budget) => (
+                    <p key={budget.project_path} className="flex items-center gap-1.5 text-secondary">
+                      <StatusIcon status="budget_exceeded" />
+                      {describeBudget(budget)}
+                    </p>
+                  ))}
                 </div>
               )}
             </section>

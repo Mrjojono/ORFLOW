@@ -6,18 +6,19 @@ import type { ApprovalRequest } from "../../types/run";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/input";
 
-/** Questions of a run, each with its own answer. `where`: which run it is, if several are shown. */
-export default function Approvals({ requests, where }: { requests: ApprovalRequest[]; where?: string }) {
+/** Questions of a run, each with its own answer. */
+export default function Approvals({ requests }: { requests: ApprovalRequest[] }) {
   return (
     <div className="flex flex-col gap-2">
-      {requests.map((request) => <Approval key={request.request_id} request={request} where={where} />)}
+      {requests.map((request) => <Approval key={request.request_id} request={request} />)}
     </div>
   );
 }
 
 const clock = (time: string) => new Date(time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
-function Approval({ request, where }: { request: ApprovalRequest; where?: string }) {
+/** `where`: which run it is, if several are shown. `onShow`: to look at that run first. */
+export function Approval({ request, where, onShow }: { request: ApprovalRequest; where?: string; onShow?: () => void }) {
   const respond = useRunStore((s) => s.respondToApproval);
   const [comment, setComment] = useState("");
   const answer = (approved: boolean) => {
@@ -29,8 +30,9 @@ function Approval({ request, where }: { request: ApprovalRequest; where?: string
         <ShieldQuestionMark className="mt-0.5 size-4 shrink-0 text-warning" />
         <span className="min-w-0 break-words">
           Approval required for: <strong className="font-semibold text-foreground">{request.name}</strong>
-          {where && <span className="block text-xs text-subtle">{where}</span>}
+          {where && <span className="block text-xs text-subtle">{where}{request.asked_at && `, asked at ${clock(request.asked_at)}`}</span>}
         </span>
+        {onShow && <Button size="xs" variant="outline" className="ml-auto" onClick={onShow}>Show</Button>}
       </div>
       {request.message && (
         <p className="mt-2 max-h-40 overflow-y-auto text-sm break-words whitespace-pre-wrap text-secondary">{request.message}</p>

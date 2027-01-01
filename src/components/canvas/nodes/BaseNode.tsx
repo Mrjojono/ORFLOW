@@ -1,7 +1,8 @@
 import { memo } from "react";
 import { Handle, Position, useStore, type Node, type NodeProps } from "@xyflow/react";
-import { Bot, Check, Layers, Repeat } from "lucide-react";
+import { Bot, Check, FlaskConical, Layers, Repeat } from "lucide-react";
 import { useNodeResult } from "../../../hooks/useStudioRun";
+import { useTrigger } from "../../../hooks/useTrigger";
 import { exitHandle, type StepData } from "../../../lib/canvasGraph";
 import { EXIT_H, exitY, NODE_H } from "../../../lib/autoLayout";
 import { calledPipeline, MISSING_PIPELINE } from "../../../lib/calledPipeline";
@@ -14,6 +15,11 @@ import NodeIcon, { NodeIconTile } from "./NodeIcons";
 
 /** Under this zoom small text cannot be read: only the icon and the name are drawn, larger. */
 export const FAR = 0.45;
+
+/** Whether the pipeline really starts by itself on this computer. */
+function Armed() {
+  return <span className="shrink-0 rounded-sm border border-border px-1 text-secondary">{useTrigger() ? "On" : "Off"}</span>;
+}
 
 /** A step: its name, what it does, how it went. Its size never changes, whatever it shows. */
 export default memo(function BaseNode({ id, data, selected }: NodeProps<Node<StepData>>) {
@@ -93,6 +99,8 @@ export default memo(function BaseNode({ id, data, selected }: NodeProps<Node<Ste
                 {group.repeats ? <Repeat className="size-3 text-subtle" /> : <Layers className="size-3 text-subtle" />}
               </span>
             )}
+            {step.sample && <FlaskConical aria-label="Has test data" className="size-3 shrink-0 text-subtle" />}
+            {kind.starts && !!step.config && <Armed />}
             {step.agent && (
               <span className="flex max-w-1/2 shrink-0 items-center gap-1 text-secondary">
                 <Bot className="size-3 shrink-0 text-subtle" />

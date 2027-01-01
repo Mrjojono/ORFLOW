@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { formatCost } from "./format";
-import { needsAttention } from "./runs";
+import { formatCost, formatNext } from "./format";
+import { needsAttention, unusual } from "./runs";
+import { canRunPart, describePart } from "./runPart";
 import { search } from "./search";
 import { shiftIntoView } from "./view";
 import type { RunRow } from "../types/run";
@@ -16,6 +17,12 @@ describe("what needs attention", () => {
       row(3, "crashed", "interrupted"), row(2, "expensive", "budget_exceeded"), row(1, "active", "running"),
     ];
     expect(needsAttention(rows).map((r) => r.id)).toEqual(["7", "3", "2"]);
+  });
+
+  it("is not told by the run of a part, good or bad", () => {
+    const part = (r: RunRow): RunRow => ({ ...r, how: { part: { extent: "only", step: "a" } } });
+    const rows = [part(row(4, "fine", "failed")), row(3, "fine", "success"), part(row(2, "broken", "success")), row(1, "broken", "failed")];
+    expect(needsAttention(rows).map((r) => r.id)).toEqual(["1"]);
   });
 });
 
@@ -39,4 +46,26 @@ describe("keeping a step in view", () => {
 
 it("shows costs below a cent, and zero", () => {
   expect([0, 0.0042, 1.5].map(formatCost)).toEqual(["$0.00", "$0.0042", "$1.50"]);
+});
+
+it("says what is unusual about a run, and nothing for the others", () => {
+  expect(unusual()).toEqual([]);
+  expect(unusual({ by: "schedule" })).toEqual(["scheduled"]);
+  expect(unusual({ part: { extent: "from", step: "a" }, samples: true, after: "x" })).toEqual(["a part", "test data"]);
+});
+
+it("says when the next start is", () => {
+  const now = new Date(2026, 11, 31, 22, 0);
+  const says = (...at: [number, number, number, number, number]) => formatNext(new Date(...at).toISOString(), now);
+  expect(says(2026, 11, 31, 23, 5)).toMatch(/^today at /);
+  expect(says(2027, 0, 1, 0, 5)).toMatch(/^tomorrow at /);
+  expect(says(2027, 0, 4, 9, 0)).not.toMatch(/today|tomorrow/);
+});
+
+it("runs a part from any step that is not in a group", () => {
+  const step = (id: string, type: string, children?: string[]) => ({ id, name: id, type, instructions: "", inputs: [], outputs: [], children, position: { x: 0, y: 0 } });
+  const nodes = [step("start", "trigger"), step("g", "loop", ["in"]), step("in", "shell"), step("note", "comment"), step("b", "shell")];
+  const pipeline = { name: "p", description: "", version: "1", variables: {}, edges: [], nodes };
+  expect(nodes.filter((n) => canRunPart(pipeline, n)).map((n) => n.id)).toEqual(["g", "b"]);
+  expect(describePart(pipeline, { extent: "until", step: "b" })).toBe("The steps up to “b” will run.");
 });

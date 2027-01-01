@@ -5,7 +5,10 @@ import { useAgentStore } from "../../stores/agentStore";
 import type { PipelineNode } from "../../types/pipeline";
 import { calledPipeline, MISSING_PIPELINE } from "../../lib/calledPipeline";
 import { branchesOf, nodeType, type AnswerPart, type NodeField, type Rules } from "../../lib/nodeTypes";
-import { MODEL_OPTIONS } from "../../data/models";
+import { MODEL_OPTIONS, modelName } from "../../data/models";
+import { modelChoices } from "../../lib/providers";
+import { useProjectStore } from "../../stores/projectStore";
+import { useProviderStore } from "../../stores/providerStore";
 import type { Result } from "../../lib/results";
 import { InsertResult, PairsField, SecretField, ShapeField } from "./ListFields";
 import { BranchesField, RulesField } from "./RulesField";
@@ -54,6 +57,24 @@ export default function SettingField({ field, node, value, onChange, isSimple }:
     return <Steps field={field} node={node} chosen={Array.isArray(value) ? value : []} onChange={onChange} />;
   }
 
+  if (input.kind === "several") {
+    const chosen = Array.isArray(value) ? (value as string[]) : [];
+    return (
+      <div className="flex flex-col gap-1.5" role="group" aria-label={field.label}>
+        <div className="text-xs font-medium text-muted">{field.label}</div>
+        <div className="flex flex-wrap gap-1">
+          {input.options.map((o) => {
+            const on = chosen.includes(o.value);
+            // In the order of the choices, not of the clicks
+            const next = input.options.map((x) => x.value).filter((v) => (v === o.value ? !on : chosen.includes(v)));
+            return <Button key={o.value} type="button" size="sm" variant={on ? "secondary" : "outline"} aria-pressed={on} className={on ? "border-border-strong" : "text-subtle"} onClick={() => onChange(next)}>{o.label}</Button>;
+          })}
+        </div>
+        {field.help && <Hint>{field.help}</Hint>}
+      </div>
+    );
+  }
+
   if (["rules", "branches", "arguments", "pairs", "shape"].includes(input.kind)) {
     return <Conditions field={field} node={node} value={value} onChange={onChange} results={results} />;
   }
@@ -97,6 +118,8 @@ export default function SettingField({ field, node, value, onChange, isSimple }:
             return <Agent id={id} {...props} />;
           case "model":
             return <Model id={id} {...props} />;
+          case "anymodel":
+            return <AnyModel id={id} {...props} />;
           case "pipeline":
             return <OtherPipeline id={id} {...props} />;
           case "secret":
@@ -226,14 +249,42 @@ function Agent({ id, value, onChange }: ControlProps) {
   );
 }
 
+function useDefaultModel() {
+  const ofPipeline = usePipelineStore((s) => s.currentPipeline?.default_model);
+  const ofProject = useProjectStore((s) => s.about?.brief.model);
+  const inherited = ofPipeline || ofProject;
+  return { value: "", label: inherited ? `Default (${modelName(inherited)})` : "Default" };
+}
+
 function Model({ id, value, onChange }: ControlProps) {
-  const inherited = usePipelineStore((s) => s.currentPipeline?.default_model);
+  return <Select id={id} value={value} onValueChange={onChange} options={[useDefaultModel(), ...MODEL_OPTIONS]} />;
+}
+
+const TYPED = "\0typed";
+
+function AnyModel({ id, value, onChange }: ControlProps) {
+  const providers = useProviderStore((s) => s.providers);
+  const usual = useDefaultModel();
+  const [typed, setTyped] = useState(false);
+  if (typed) {
+    return (
+      <Input
+        id={id}
+        autoFocus
+        value={value}
+        onChange={(e) => onChange(e.target.value.trim())}
+        onBlur={() => setTyped(false)}
+        placeholder="claude-opus-5-6 or service/model"
+        className="font-mono text-xs"
+      />
+    );
+  }
   return (
     <Select
       id={id}
       value={value}
-      onValueChange={onChange}
-      options={[{ value: "", label: inherited ? `Default (${inherited})` : "Default" }, ...MODEL_OPTIONS]}
+      onValueChange={(v) => (v === TYPED ? setTyped(true) : onChange(v))}
+      options={[usual, ...modelChoices(providers, value), { value: TYPED, label: "Type its name…" }]}
     />
   );
 }

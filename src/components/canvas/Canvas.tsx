@@ -22,7 +22,7 @@ import { useProjectStore } from "../../stores/projectStore";
 import { useStudioRunning } from "../../hooks/useStudioRun";
 import { useUIStore } from "../../stores/uiStore";
 import { logError, addToast } from "../../lib/errorReporter";
-import { heightOf, NODE_H, NODE_W } from "../../lib/autoLayout";
+import { heightOf, NODE_H, NODE_W, placeForNew } from "../../lib/autoLayout";
 import { computeLayoutAsync } from "../../lib/autoLayoutAsync";
 import { buildEdges, buildNodes, makeDecorator, neighbours, outputOf, type LinkData, type Links, type StepData } from "../../lib/canvasGraph";
 import { getCachedLayout, type PositionMap } from "../../lib/layoutCache";
@@ -218,17 +218,13 @@ export default function Canvas() {
     usePipelineStore.getState().addNode(type, flow.current.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
   }, []);
 
-  /** In the middle of what is shown, or under the steps that are already there. */
+  /** After the selected step, which is the last one added, or in the middle of what is shown. */
   const addInView = useCallback((type: string) => {
     const area = wrapper.current?.getBoundingClientRect();
     if (!flow.current || !area) return;
     const { x, y } = flow.current.screenToFlowPosition({ x: area.x + area.width / 2, y: area.y + area.height / 2 });
-    const at = { x: Math.round(x - NODE_W / 2), y: Math.round(y - NODE_H / 2) };
-    const { currentPipeline, addNode } = usePipelineStore.getState();
-    while (currentPipeline?.nodes.some((n) => Math.abs(n.position.x - at.x) < NODE_W && n.position.y < at.y + NODE_H && n.position.y + heightOf(n) > at.y)) {
-      at.y += NODE_H + 24;
-    }
-    addNode(type, at);
+    const { currentPipeline, selectedNodeId, addNode } = usePipelineStore.getState();
+    addNode(type, placeForNew(currentPipeline?.nodes ?? [], selectedNodeId, { x: Math.round(x - NODE_W / 2), y: Math.round(y - NODE_H / 2) }));
   }, []);
 
   // ── What is shown ──

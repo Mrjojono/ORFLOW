@@ -48,7 +48,7 @@ fn entry(project_path: &str, key: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(&format!("agentflow:{}", project_path), key).map_err(unavailable)
 }
 
-fn unavailable(e: keyring::Error) -> String {
+pub(crate) fn unavailable(e: keyring::Error) -> String {
     match e {
         keyring::Error::NoEntry => "it is not saved on this computer".into(),
         e => format!("the system keychain did not answer ({}). Is it installed and unlocked?", e),
@@ -85,7 +85,7 @@ fn remove(project_path: &str, key: &str) -> Result<(), String> {
 }
 
 /// The keychain can wait for the user to unlock it: never on the thread of the window.
-async fn blocking<T: Send + 'static>(task: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(task: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tokio::task::spawn_blocking(task).await.map_err(|e| e.to_string())?
 }
 
@@ -148,7 +148,7 @@ impl Secrets {
         match self.values.get(name) {
             Some(Ok(value)) => Ok(value),
             Some(Err(why)) => Err(format!("Secret {} cannot be used: {}", name, why)),
-            None => Err(format!("Secret {} does not exist. Add it in the Variables panel", name)),
+            None => Err(format!("Secret {} does not exist. Add it in the page of the project, or in the Variables panel", name)),
         }
     }
 

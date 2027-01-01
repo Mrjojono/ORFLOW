@@ -1,73 +1,76 @@
-import { FolderPlus, Lock, ShieldCheck, Workflow } from "lucide-react";
-import { useProjectStore } from "../../stores/projectStore";
-import { usePipelineStore } from "../../stores/pipelineStore";
-import { useUIStore } from "../../stores/uiStore";
-import { chooseProject, openPipelineInStudio, switchProject } from "../../lib/actions";
+import type { ReactNode } from "react";
+import { Lock, ShieldCheck } from "lucide-react";
 import { addToast } from "../../lib/errorReporter";
-import { Button, CloseButton } from "../ui/button";
-import { Block, Page } from "../ui/page";
+import { useProjectStore } from "../../stores/projectStore";
+import { useTaskStore } from "../../stores/taskStore";
+import { useUIStore, type ProjectView } from "../../stores/uiStore";
+import { ProjectBudget } from "../panels/BudgetSettings";
+import ProjectContext from "../panels/ProjectContext";
+import ProjectRules from "../panels/ProjectRules";
+import Secrets from "../panels/Secrets";
+import { Button } from "../ui/button";
+import { Page } from "../ui/page";
+import { Tabs } from "../ui/tabs";
+import FeedbackPage, { isNew } from "./FeedbackPage";
+import ProjectOverview from "./ProjectOverview";
+import TaskPanel from "./TaskPanel";
+import Tasks from "./Tasks";
 
+/** What nobody has looked at yet. */
+function FeedbackLabel() {
+  const count = useTaskStore((s) => s.feedback.filter(isNew).length);
+  return <>Feedback{count > 0 && <span aria-label={`${count} to look at`} className="ml-1.5 text-2xs font-normal text-subtle tabular-nums">{count}</span>}</>;
+}
+
+const VIEWS: { value: ProjectView; label: ReactNode }[] = [
+  { value: "overview", label: "Overview" },
+  { value: "tasks", label: "Tasks" },
+  { value: "feedback", label: <FeedbackLabel /> },
+  { value: "context", label: "Instructions and documents" },
+  { value: "access", label: "Secrets and rules" },
+];
+
+const surface = "max-w-2xl rounded-lg border border-border bg-surface";
+
+/** The open project: what happens in it, what its agents know, what it may do. And the way to the others. */
 export default function Projects() {
-  const current = useProjectStore((s) => s.currentProject);
-  const recent = useProjectStore((s) => s.recentProjects);
-  const removeRecent = useProjectStore((s) => s.removeRecent);
+  const project = useProjectStore((s) => s.currentProject);
   const closeProject = useProjectStore((s) => s.closeProject);
   const ensureTrusted = useProjectStore((s) => s.ensureTrusted);
-  const pipelines = usePipelineStore((s) => s.pipelines);
-  const goTo = useUIStore((s) => s.goTo);
-  const others = recent.filter((p) => p.path !== current?.path);
-
-  return (
+  const view = useUIStore((s) => s.projectView);
+  const showProject = useUIStore((s) => s.showProject);
+  if (!project) return null;
+  const page = (
     <Page
-      title="Projects"
-      description="Each project keeps its own pipelines, agents, rules and history"
-      actions={<Button variant="primary" onClick={() => void chooseProject()}><FolderPlus />Open a folder</Button>}
+      wide={view === "tasks"}
+      title={project.name}
+      description={project.path}
+      actions={
+        <>
+          {project.trusted ? (
+            <span className="flex items-center gap-1.5 px-2 text-xs text-muted"><ShieldCheck className="size-3.5" />Trusted</span>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => void ensureTrusted().catch((e) => addToast(String(e)))}>
+              <Lock className="text-warning" />Read only
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => void closeProject()}>Close</Button>
+        </>
+      }
     >
-      {current && (
-        <Block title="Open project">
-          <div className="flex items-center gap-3 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium text-foreground">{current.name}</div>
-              <div className="truncate text-xs text-subtle">{current.path}</div>
-            </div>
-            {current.trusted ? (
-              <span className="flex items-center gap-1.5 text-xs text-muted"><ShieldCheck className="size-3.5" />Trusted</span>
-            ) : (
-              <Button size="sm" variant="outline" onClick={() => void ensureTrusted().catch((e) => addToast(String(e)))}>
-                <Lock className="text-warning" />Read only
-              </Button>
-            )}
-            <Button size="sm" variant="outline" onClick={() => goTo("settings")}>Rules</Button>
-            <Button size="sm" variant="ghost" onClick={() => void closeProject()}>Close</Button>
-          </div>
-          {pipelines.map((p) => (
-            <button
-              key={p.path}
-              onClick={() => void openPipelineInStudio(p.path)}
-              className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-sm text-secondary transition-colors duration-100 hover:bg-hover focus-visible:-outline-offset-2"
-            >
-              <Workflow className="size-3.5 shrink-0 text-subtle" />
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="text-xs text-subtle tabular-nums">{p.node_count} {p.node_count === 1 ? "step" : "steps"}</span>
-            </button>
-          ))}
-          {pipelines.length === 0 && <p className="px-4 py-3 text-sm text-subtle">No pipelines yet.</p>}
-        </Block>
-      )}
-
-      {others.length > 0 && (
-        <Block title="Recent projects">
-          {others.map((p) => (
-            <div key={p.path} className="flex items-center gap-1 pr-2 transition-colors duration-100 hover:bg-hover">
-              <button onClick={() => void switchProject(p.path)} className="min-w-0 flex-1 px-4 py-2.5 text-left focus-visible:-outline-offset-2">
-                <div className="truncate text-sm font-medium text-foreground">{p.name}</div>
-                <div className="truncate text-xs text-subtle">{p.path}</div>
-              </button>
-              <CloseButton size="icon-xs" onClick={() => void removeRecent(p.path)} title="Remove from list" aria-label={`Remove ${p.name} from list`} />
-            </div>
-          ))}
-        </Block>
-      )}
+      <Tabs aria-label="Parts of the project" value={view} onValueChange={showProject} items={VIEWS} className="mb-6 px-0" />
+      {/* Started again for another project: nothing typed for one may reach the other */}
+      {view === "overview" && <ProjectOverview key={project.path} path={project.path} />}
+      {view === "tasks" && <Tasks key={project.path} path={project.path} />}
+      {view === "feedback" && <FeedbackPage key={project.path} path={project.path} />}
+      {view === "context" && <div className={surface}><ProjectContext key={project.path} path={project.path} /></div>}
+      {view === "access" && <div key={project.path} className={surface}><Secrets /><ProjectBudget /><ProjectRules /></div>}
     </Page>
+  );
+  return (
+    <div className="absolute inset-0 flex">
+      <div className="relative min-w-0 flex-1">{page}</div>
+      {view === "tasks" && <TaskPanel key={project.path} path={project.path} />}
+    </div>
   );
 }

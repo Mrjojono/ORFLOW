@@ -71,7 +71,7 @@ impl NodeKind for Http {
                     step.log(&why);
                     failed(why)
                 }
-                _ = cancelled(&step.run.cancel) => Outcome::new(NodeStatus::Cancelled, "Cancelled"),
+                _ = cancelled(&step.cancel) => Outcome::new(NodeStatus::Cancelled, "Cancelled"),
             }
         })
     }

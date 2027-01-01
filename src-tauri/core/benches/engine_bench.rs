@@ -32,7 +32,7 @@ fn make_node(id: &str, name: &str) -> PipelineNode {
         loop_separator: None,
         max_iterations: None,
         loop_timeout: None,
-        loop_model: None, config: Default::default(),
+        loop_model: None, config: Default::default(), sample: None,
         position: Position { x: 0.0, y: 0.0 },
     }
 }
