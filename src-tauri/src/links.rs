@@ -30,7 +30,7 @@ fn open_outside_image(url: &str) -> Result<(), String> {
     for (program, args) in [("xdg-open", &[][..]), ("gio", &["open"][..])] {
         let mut command = Command::new(program);
         command.args(args).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        orflow_core::process::leave_image(&mut command);
+        worknest_core::process::leave_image(&mut command);
         match command.spawn() {
             Ok(mut child) => {
                 // It can last as long as the browser

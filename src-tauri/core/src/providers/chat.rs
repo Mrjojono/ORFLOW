@@ -41,7 +41,7 @@ pub struct Failure {
 }
 
 fn client() -> Result<Client, String> {
-    let agent = concat!("ORFLOW/", env!("CARGO_PKG_VERSION"));
+    let agent = concat!("Worknest/", env!("CARGO_PKG_VERSION"));
     // Not followed: the next server must not receive the key, nor the question.
     let builder = Client::builder().user_agent(agent).connect_timeout(Duration::from_secs(20)).redirect(redirect::Policy::none());
     builder.build().map_err(|e| format!("The request cannot be prepared: {}", e))

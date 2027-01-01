@@ -4,7 +4,7 @@
 //! with the key whose public part is in `tauri.conf.json`, for the version that was announced.
 
 use crate::executor;
-use orflow_core::process;
+use worknest_core::process;
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;

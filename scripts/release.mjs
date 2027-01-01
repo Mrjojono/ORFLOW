@@ -31,16 +31,16 @@ export function versions(read) {
     "package.json": json("package.json").version,
     "package-lock.json": lock.version === lock.packages[""].version ? lock.version : `${lock.version} and ${lock.packages[""].version}`,
     "src-tauri/tauri.conf.json": json("src-tauri/tauri.conf.json").version,
-    "src-tauri/Cargo.toml": cargo(read("src-tauri/Cargo.toml"), "orflow"),
-    "src-tauri/core/Cargo.toml": cargo(read("src-tauri/core/Cargo.toml"), "orflow-core"),
-    "src-tauri/Cargo.lock (orflow)": cargo(read("src-tauri/Cargo.lock"), "orflow"),
-    "src-tauri/Cargo.lock (orflow-core)": cargo(read("src-tauri/Cargo.lock"), "orflow-core"),
+    "src-tauri/Cargo.toml": cargo(read("src-tauri/Cargo.toml"), "worknest"),
+    "src-tauri/core/Cargo.toml": cargo(read("src-tauri/core/Cargo.toml"), "worknest-core"),
+    "src-tauri/Cargo.lock (worknest)": cargo(read("src-tauri/Cargo.lock"), "worknest"),
+    "src-tauri/Cargo.lock (worknest-core)": cargo(read("src-tauri/Cargo.lock"), "worknest-core"),
   };
 }
 
 const json = (text, version) => text.replace(/"version": "[^"]+"/, `"version": "${version}"`);
 const cargo = (text, version) =>
-  text.replace(/(name = "(?:orflow|orflow-core)"\s+version = )"[^"]+"/g, `$1"${version}"`);
+  text.replace(/(name = "(?:worknest|worknest-core)"\s+version = )"[^"]+"/g, `$1"${version}"`);
 
 /** The files of `versions` with another version. */
 export const withVersion = (read, version) => ({

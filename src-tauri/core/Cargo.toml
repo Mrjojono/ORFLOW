@@ -1,7 +1,7 @@
 [package]
-name = "orflow-core"
+name = "worknest-core"
 version = "0.3.0-beta.2"
-description = "The engine of ORFLOW, without its window"
+description = "The engine of Worknest, without its window"
 license = "MIT"
 repository = "https://github.com/Mrjojono/worknest"
 edition = "2021"

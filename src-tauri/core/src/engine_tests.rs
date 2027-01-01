@@ -2366,7 +2366,7 @@ async fn ai_steps_know_the_project() {
     assert_eq!(go(&e, "r3", &p, &cli, Some("r1")).await, "success");
     assert!(read(&e, "options").lines().count() > 3 && read(&e, "told").contains("Write in English."));
 
-    std::fs::write(e.dir.join(".claude/orflow.json"), "{").unwrap();
+    std::fs::write(e.dir.join(".claude/worknest.json"), "{").unwrap();
     assert_eq!(go(&e, "r4", &p, &cli, None).await, "failed", "not silently without its instructions");
 }
 

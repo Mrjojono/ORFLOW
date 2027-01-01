@@ -89,7 +89,7 @@ pub fn upgrade(mut pipeline: Pipeline, mut answer: Option<&str>) -> Upgrade {
 /// A file from a newer version may hold things this one would lose or misunderstand.
 pub fn check(pipeline: &Pipeline) -> Result<(), String> {
     if pipeline.format > LATEST {
-        Err(format!("\"{}\" was made with a newer version of ORFLOW. Update the app to change it or run it.", pipeline.name))
+        Err(format!("\"{}\" was made with a newer version of Worknest. Update the app to change it or run it.", pipeline.name))
     } else {
         Ok(())
     }

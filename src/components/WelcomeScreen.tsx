@@ -88,7 +88,7 @@ export default function WelcomeScreen() {
             <Workflow className="size-5 text-foreground" strokeWidth={1.75} />
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-lg leading-tight font-semibold text-foreground">ORFLOW</h1>
+            <h1 className="text-lg leading-tight font-semibold text-foreground">Worknest</h1>
             <p className="text-sm text-subtle">Automate your development workflow with AI</p>
           </div>
           <Button variant="primary" onClick={handleOpenProject}>
@@ -165,7 +165,7 @@ export default function WelcomeScreen() {
         <div className="-ml-2.5 flex items-center gap-1">
           <Button variant="ghost" size="sm" onClick={() => setAboutOpen(true)}>
             <CircleQuestionMark />
-            What is ORFLOW?
+            What is Worknest?
           </Button>
           {update && (
             <Button variant="ghost" size="sm" onClick={() => openUpdate(true)}>

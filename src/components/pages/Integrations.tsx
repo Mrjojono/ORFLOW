@@ -171,7 +171,7 @@ export default function Integrations() {
   };
 
   return (
-    <Page title="Integrations" description="What ORFLOW works with on this computer, for all projects.">
+    <Page title="Integrations" description="What Worknest works with on this computer, for all projects.">
       {problem && <ErrorBox className="mb-6">{problem}</ErrorBox>}
       <Block title="Agents">{runtimes.map((r) => <Agent key={r.id} runtime={r} />)}</Block>
       <Block

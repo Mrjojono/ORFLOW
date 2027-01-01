@@ -1,10 +1,10 @@
-//! Commands of the interface about pipelines. See `orflow_core::pipelines`.
+//! Commands of the interface about pipelines. See `worknest_core::pipelines`.
 
-use orflow_core::nodes::{self, Manifest};
-use orflow_core::formats::{self, Upgrade};
-use orflow_core::pipelines::{self, Pipeline, PipelineInfo, SavedPipeline};
-use orflow_core::providers::Providers;
-use orflow_core::runtimes;
+use worknest_core::nodes::{self, Manifest};
+use worknest_core::formats::{self, Upgrade};
+use worknest_core::pipelines::{self, Pipeline, PipelineInfo, SavedPipeline};
+use worknest_core::providers::Providers;
+use worknest_core::runtimes;
 use tauri_plugin_dialog::DialogExt;
 
 /// Everything the interface needs to show the kinds of steps, and to let the user set them up.

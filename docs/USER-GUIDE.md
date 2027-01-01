@@ -24,8 +24,8 @@ Packages are on the [releases page](https://github.com/Mrjojono/worknest/release
 **AppImage**, for any distribution about as recent as Ubuntu 24.04. Keep it in a folder where you can write, or it will not be able to update itself:
 
 ```bash
-chmod +x ORFLOW_*_amd64.AppImage
-./ORFLOW_*_amd64.AppImage
+chmod +x Worknest_*_amd64.AppImage
+./Worknest_*_amd64.AppImage
 ```
 
 If it says that FUSE is missing, install `libfuse2` (`libfuse2t64` on Ubuntu 24.04, `fuse2` on Arch).
@@ -33,7 +33,7 @@ If it says that FUSE is missing, install `libfuse2` (`libfuse2t64` on Ubuntu 24.
 **Debian, Ubuntu and derivatives**:
 
 ```bash
-sudo apt install ./ORFLOW_*_amd64.deb
+sudo apt install ./Worknest_*_amd64.deb
 ```
 
 When you go by hand from a beta to the final version of the same number, `apt` says that it is a downgrade, because it takes `0.3.0-beta.2` for something newer than `0.3.0`. Accept it. The app does this by itself when it updates.
@@ -50,11 +50,11 @@ Drag the app to Applications. It is not registered with Apple: the first time, m
 
 ### Remove it
 
-`sudo apt remove orflow`, delete the AppImage, or use the settings of Windows or the Finder. Your workflows stay in your projects, and [your data](#your-data) on your computer until you delete them.
+`sudo apt remove worknest`, delete the AppImage, or use the settings of Windows or the Finder. Your workflows stay in your projects, and [your data](#your-data) on your computer until you delete them.
 
 ## First workflow
 
-1. **Open a project**: any folder, preferably in Git. ORFLOW only adds a `.claude/` folder to it.
+1. **Open a project**: any folder, preferably in Git. Worknest only adds a `.claude/` folder to it.
 2. **Trust it** if you know who wrote it. Nothing runs before.
 3. Start from a **template**, or create a pipeline from the selector in the top bar.
 4. **Add steps** from the palette on the left, then link them. Click a step to change its settings on the right. They are applied as you type; `Ctrl+S` saves the file.
@@ -76,7 +76,7 @@ Commands such as `git push` or `rm -r` ask first. Change that for each project, 
 
 ## Updates
 
-ORFLOW looks for a new version when it starts, then once a day. It asks GitHub for a small public file, and sends nothing about you or your projects. You can turn this off, or look for a version yourself, in **Settings > Updates**.
+Worknest looks for a new version when it starts, then once a day. It asks GitHub for a small public file, and sends nothing about you or your projects. You can turn this off, or look for a version yourself, in **Settings > Updates**.
 
 When there is one, **Update** appears in the sidebar, or at the bottom of the welcome screen. Nothing is downloaded before you choose **Download and install**. Runs go on during the download. Before the app restarts, you are asked about unsaved changes and runs in progress. If a run has to be stopped, you can resume it from the history.
 

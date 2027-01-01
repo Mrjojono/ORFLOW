@@ -5,13 +5,13 @@ const ISSUES_URL = "https://github.com/Mrjojono/worknest/issues/new";
 
 export function logError(message: string, context?: string) {
   const fullMessage = context ? `${message} [${context}]` : message;
-  console.error("[ORFLOW]", fullMessage);
+  console.error("[Worknest]", fullMessage);
   useErrorLogStore.getState().addError("ERROR", fullMessage);
 }
 
 export function logWarning(message: string, context?: string) {
   const fullMessage = context ? `${message} [${context}]` : message;
-  console.warn("[ORFLOW]", fullMessage);
+  console.warn("[Worknest]", fullMessage);
   useErrorLogStore.getState().addError("WARN", fullMessage);
 }
 
@@ -37,7 +37,7 @@ export function buildGitHubIssueUrl(opts: {
     body += "## Error Log\n\n```\n" + opts.errorLog.slice(0, 3000) + "\n```\n\n";
   }
   if (opts.appVersion) {
-    body += `## Environment\n\n- ORFLOW version: ${opts.appVersion}\n`;
+    body += `## Environment\n\n- Worknest version: ${opts.appVersion}\n`;
   }
   params.set("body", body);
   params.set("labels", "bug");
@@ -48,7 +48,7 @@ export function buildGitHubIssueUrl(opts: {
 export function formatErrorsForExport(
   entries: Array<{ timestamp: string; level: string; message: string }>,
 ): string {
-  const header = `ORFLOW Error Report\nGenerated: ${new Date().toISOString()}\n${"=".repeat(50)}\n\n`;
+  const header = `Worknest Error Report\nGenerated: ${new Date().toISOString()}\n${"=".repeat(50)}\n\n`;
   const lines = entries
     .map((e) => `[${e.timestamp || "N/A"}] [${e.level}] ${e.message}`)
     .join("\n");

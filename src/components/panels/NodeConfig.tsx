@@ -148,7 +148,7 @@ export default memo(function NodeConfig() {
             <RunPartMenu node={node} />
           </div>
           {!isKnownType(node.type) && (
-            <ErrorBox>This version of ORFLOW does not know this kind of step. Its settings are kept as they are.</ErrorBox>
+            <ErrorBox>This version of Worknest does not know this kind of step. Its settings are kept as they are.</ErrorBox>
           )}
 
           <Field label="Name">

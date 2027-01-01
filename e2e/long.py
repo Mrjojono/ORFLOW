@@ -32,8 +32,8 @@ def memory():
     for p in family():
         try: m[name(p)]=m.get(name(p),0)+int(next(l for l in open(f'/proc/{p}/smaps_rollup') if l.startswith('Pss:')).split()[1])/1024
         except (OSError,StopIteration): pass
-    return round(m.get('orflow',0)),round(sum(v for k,v in m.items() if k.startswith('WebKitWebProces')))
-app=lambda: next(p for p in family() if name(p)=='orflow')
+    return round(m.get('worknest',0)),round(sum(v for k,v in m.items() if k.startswith('WebKitWebProces')))
+app=lambda: next(p for p in family() if name(p)=='worknest')
 fds=lambda: len(os.listdir(f'/proc/{app()}/fd'))
 def frame():
     t=time.time(); call('POST',S+'/execute/async',{"script":"const cb=arguments[0]; requestAnimationFrame(()=>requestAnimationFrame(()=>cb(1)))","args":[]}); return (time.time()-t)*1000

@@ -61,7 +61,7 @@ rd=lambda f: (A/f).read_text() if (A/f).exists() else ''
 status=lambda s: wait(lambda: s in text(),f'status {s}',12)
 alive=lambda pid: os.path.exists(f'/proc/{pid}')
 def close_window():
-    w=subprocess.run(['xdotool','search','--onlyvisible','--name','ORFLOW|orflow'],capture_output=True,text=True,env=env).stdout.split()
+    w=subprocess.run(['xdotool','search','--onlyvisible','--name','Worknest|worknest'],capture_output=True,text=True,env=env).stdout.split()
     subprocess.run(['python3',E2E+'wmclose.py',w[-1]])
 gone=lambda: subprocess.run(['pgrep','-f','^'+BIN],capture_output=True).returncode!=0
 try:

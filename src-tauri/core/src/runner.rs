@@ -948,7 +948,7 @@ impl Run {
     async fn crashed(&self, scope: &Scope, context: &Context, id: &str, e: tokio::task::JoinError) -> Done {
         log::error!("Step {} crashed: {}", id, e);
         let Some(node) = scope.nodes.get(id) else { return Done::default() };
-        let message = "Internal error in ORFLOW: this step was stopped. See the error log.";
+        let message = "Internal error in Worknest: this step was stopped. See the error log.";
         self.log(&scope.shown_id(node), message);
         let result = NodeResult::new(node, NodeStatus::Failed, message);
         self.finish(scope, node, context, &result, Details::default()).await;

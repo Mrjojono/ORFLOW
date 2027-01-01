@@ -41,7 +41,7 @@ try:
     openp('Payant'); run(); status('SUCCESS'); go('History'); time.sleep(.8); click('Usage'); time.sleep(.6); check('$2.25' in text(),'a new run adds to the costs of its project at once')
     check(one("select count(*) from workflow_snapshots")>=2 and one("select count(*) from runs where project_id is null")==1,'what ran is kept')
     call('DELETE',S); time.sleep(.8); c=sqlite3.connect(data/'agentflow.db'); c.execute('pragma user_version=99'); c.commit(); c.close(); start(); go('History'); time.sleep(.6)
-    check('newer version of ORFLOW' in text(),'a newer database is left alone, and the page says why'); snap('newer'); check(one('pragma user_version')==99,'nothing was written in it')
+    check('newer version of Worknest' in text(),'a newer database is left alone, and the page says why'); snap('newer'); check(one('pragma user_version')==99,'nothing was written in it')
 finally:
     drv.terminate(); drv.wait(); subprocess.run(['pkill','-f','^'+BIN+'( |$)']); shutil.rmtree(root,ignore_errors=True)
 sys.exit(bad)

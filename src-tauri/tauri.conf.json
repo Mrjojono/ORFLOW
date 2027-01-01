@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "ORFLOW",
+  "productName": "Worknest",
   "version": "0.3.0-beta.2",
   "identifier": "io.github.mrjojono.agentflow",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "ORFLOW",
+        "title": "Worknest",
         "width": 1280,
         "height": 800,
         "minWidth": 900,

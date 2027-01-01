@@ -1,13 +1,13 @@
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
 use std::collections::HashMap;
 
-use orflow_core::graph::{build_execution_order, find_back_edges, should_execute_edge};
-use orflow_core::nodes::split_items;
-use orflow_core::engine::{
+use worknest_core::graph::{build_execution_order, find_back_edges, should_execute_edge};
+use worknest_core::nodes::split_items;
+use worknest_core::engine::{
     hash_instructions, hash_pipeline, parse_cost_from_stderr, parse_structured_outputs,
     NodeStatus,
 };
-use orflow_core::pipelines::{Pipeline, PipelineEdge, PipelineNode, Position};
+use worknest_core::pipelines::{Pipeline, PipelineEdge, PipelineNode, Position};
 
 // ---------------------------------------------------------------------------
 // Data generators
