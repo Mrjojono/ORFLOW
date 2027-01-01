@@ -114,6 +114,7 @@ export default function App() {
       on("run-update-delta"),
       on("node-log"),
       on("node-log-batch"),
+      on("agent-update"),
       on<Extract<RunEvent, { name: "approval-requested" }>>("approval-requested", ({ name }) => {
         if (isNotified()) import("./lib/notifications").then((n) => n.notifyApprovalNeeded(name)).catch(() => {});
       }),

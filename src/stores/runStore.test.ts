@@ -78,7 +78,7 @@ describe("several runs at once", () => {
 });
 
 describe("a window that was reloaded", () => {
-  const view = (seq: number): RunView => ({ state: state("running", { run_id: "r3" }), logs: { a: ["one"] }, questions: [request("q", "r3")], seq });
+  const view = (seq: number): RunView => ({ state: state("running", { run_id: "r3" }), logs: { a: ["one"] }, agents: {}, questions: [request("q", "r3")], seq });
 
   it("finds the runs again, without losing nor repeating anything", async () => {
     let answer: (views: RunView[]) => void = () => {};
@@ -111,4 +111,25 @@ describe("a window that was reloaded", () => {
 it("lets the user resume whatever stopped before its end", () => {
   const statuses = ["queued", "running", "success", "failed", "cancelled", "budget_exceeded", "interrupted"];
   expect(statuses.filter(canResume)).toEqual(["failed", "cancelled", "budget_exceeded", "interrupted"]);
+});
+
+describe("agents", () => {
+  const work = (read: number) => ({ agent: "reviewer", model: null, task: "look", tools: [], tool_count: 0, read });
+
+  it("keeps the last state of each one, and ignores runs it does not know", async () => {
+    store().handleRunUpdate(state("running", { run_id: "r5" }));
+    for (const [run_id, node_id, read] of [["r5", "a", 1], ["r5", "b", 2], ["r5", "a", 3], ["unknown", "a", 4]] as const) {
+      receive({ name: "agent-update", payload: { run_id, node_id, work: work(read) } });
+    }
+    await vi.advanceTimersByTimeAsync(20);
+    expect(run("r5")?.agents).toEqual({ a: work(3), b: work(2) });
+    expect(run("unknown")).toBeUndefined();
+  });
+
+  it("replaces a question that is asked again", () => {
+    store().handleRunUpdate(state("running", { run_id: "r5" }));
+    store().handleApprovalRequest(request("q", "r5"));
+    store().handleApprovalRequest({ ...request("q", "r5"), name: "again" });
+    expect(run("r5")?.questions.map((q) => q.name)).toEqual(["again"]);
+  });
 });

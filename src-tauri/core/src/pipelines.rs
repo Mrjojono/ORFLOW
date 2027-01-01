@@ -621,7 +621,10 @@ pub async fn generate_pipeline(
     command.arg("--print").args(projects::policy(&project_path)?.claude_args()).current_dir(&project_path);
     let messages = Arc::new(Mutex::new(Vec::new()));
     let heard = messages.clone();
-    let log = move |lines: Vec<String>| heard.lock().unwrap_or_else(|e| e.into_inner()).extend(lines);
+    let log = move |said: Vec<process::Said>| {
+        let lines = said.into_iter().filter_map(|s| if let process::Said::Line(line) = s { Some(line) } else { None });
+        heard.lock().unwrap_or_else(|e| e.into_inner()).extend(lines);
+    };
     let (_keep, never) = tokio::sync::watch::channel(false);
     let limit = Some(std::time::Duration::from_secs(120));
     let outcome = process::run(command, Some(full_prompt), false, limit, &never, log).await;

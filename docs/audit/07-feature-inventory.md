@@ -54,7 +54,7 @@
 | Historique | ✓ | Partielle | 50 entrées, sans purge ni export |
 | Pause | — | **Fonctionnelle** | L'étape en cours se termine, les suivantes attendent (7.3) |
 | Plusieurs exécutions | — | **Fonctionnelle** | M10 corrigé au sprint 6 : file d'attente, limite réglable, plusieurs projets |
-| Tableau de suivi des agents | — | Absente | Un panneau de logs seulement |
+| Tableau de suivi des agents | `components/pages/Monitor.tsx`, `AgentPanel.tsx`, `core/src/work.rs` | Fonctionnelle (sprint 8.1) | Activité, outils, tokens lus en direct ; coût connu à la fin seulement |
 
 ## Projets, agents, intégrations, plateforme
 

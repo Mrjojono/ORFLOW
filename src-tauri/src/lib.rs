@@ -40,6 +40,7 @@ pub fn run() {
             executor::start_run,
             executor::cancel_run,
             executor::pause_run,
+            executor::stop_step,
             executor::get_step_result,
             executor::list_triggers,
             executor::set_trigger,

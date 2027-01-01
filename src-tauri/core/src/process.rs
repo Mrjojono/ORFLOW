@@ -2,8 +2,9 @@
 
 use crate::engine::{parse_cost_from_stderr, NodeStatus};
 use crate::text;
+use crate::work::{self, Progress, Tool};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,6 +37,13 @@ pub struct Outcome {
 pub struct Tokens {
     pub input: i64,
     pub output: i64,
+}
+
+/// What a command tells while it runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said {
+    Line(String),
+    Progress(Progress),
 }
 
 impl std::ops::AddAssign for Tokens {
@@ -229,6 +237,10 @@ struct Capture {
     session_id: Option<String>,
     reported_error: bool,
     cut: bool,
+    /// Messages whose tokens were counted: each one comes in several parts.
+    counted: HashSet<String>,
+    /// What they add up to, for a conversation that is cut short.
+    read: i64,
 }
 
 impl Capture {
@@ -250,47 +262,100 @@ impl Capture {
         }
     }
 
-    /// Read one `stream-json` event of the Claude CLI. Returns the lines to show.
-    fn claude_event(&mut self, line: &str) -> Vec<String> {
+    /// Read one `stream-json` event of the Claude CLI. Returns what to show.
+    fn claude_event(&mut self, line: &str) -> Vec<Said> {
         let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
             return vec![];
         };
         let mut shown = Vec::new();
+        let now = || chrono::Utc::now().to_rfc3339();
+        let parts = || event["message"]["content"].as_array().into_iter().flatten();
+        // Set when it comes from an agent that Claude started itself.
+        let parent = event["parent_tool_use_id"].as_str().map(str::to_string);
         match event["type"].as_str() {
+            Some("system") if event["subtype"] == "init" => {
+                let model = event["model"].as_str().map(|name| Progress::Model { name: name.into() });
+                shown.extend(model.map(Said::Progress));
+            }
+            Some("system") if event["subtype"] == "api_retry" => {
+                let why = event["error"].as_str().unwrap_or("no answer").replace('_', " ");
+                let wait = event["retry_delay_ms"].as_f64().unwrap_or(0.0) / 1000.0;
+                shown.push(Said::Line(format!("Claude API: {}, trying again in {:.0}s ({}/{})", why, wait, event["attempt"], event["max_retries"])));
+            }
             Some("assistant") => {
-                for item in event["message"]["content"].as_array().into_iter().flatten() {
+                if event["message"]["id"].as_str().is_none_or(|id| self.counted.insert(id.into())) {
+                    let tokens = tokens_read(&event["message"]["usage"]);
+                    self.read += tokens;
+                    shown.extend((tokens > 0).then_some(Said::Progress(Progress::Read { tokens })));
+                }
+                for item in parts() {
                     match item["type"].as_str() {
                         Some("text") => {
                             let text = item["text"].as_str().unwrap_or_default();
-                            shown.extend(text.lines().filter(|l| !l.is_empty()).map(str::to_string));
-                            self.keep(text);
+                            shown.extend(text.lines().filter(|l| !l.is_empty()).map(|l| Said::Line(l.to_string())));
+                            // What an agent of Claude says is for Claude, not for the next step.
+                            if parent.is_none() {
+                                self.keep(text);
+                            }
                         }
                         Some("tool_use") => {
-                            shown.push(format!("[tool] {}", item["name"].as_str().unwrap_or("unknown")));
+                            let tool = Tool {
+                                id: item["id"].as_str().unwrap_or_default().into(),
+                                name: item["name"].as_str().unwrap_or("unknown").into(),
+                                target: work::target(&item["input"]),
+                                parent: parent.clone(),
+                                started_at: now(),
+                                finished_at: None,
+                                failed: false,
+                            };
+                            shown.push(Said::Progress(Progress::Tool { tool }));
                         }
                         _ => {}
                     }
                 }
             }
+            Some("user") => {
+                let results = parts().filter(|item| item["type"] == "tool_result");
+                shown.extend(results.filter_map(|item| {
+                    let failed = item["is_error"].as_bool().unwrap_or(false);
+                    Some(Said::Progress(Progress::Done { id: item["tool_use_id"].as_str()?.into(), at: now(), failed }))
+                }));
+            }
             Some("result") => {
                 self.answer = event["result"].as_str().map(str::to_string);
                 self.cost_usd = event["total_cost_usd"].as_f64();
-                let count = |name: &str| event["usage"][name].as_i64();
-                self.tokens = count("output_tokens").map(|output| {
-                    let read = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
-                    Tokens { input: read.iter().filter_map(|name| count(name)).sum(), output }
+                self.tokens = tokens_by_model(&event["modelUsage"]).or_else(|| {
+                    let usage = &event["usage"];
+                    usage["output_tokens"].as_i64().map(|output| Tokens { input: tokens_read(usage), output })
                 });
                 self.session_id = event["session_id"].as_str().map(str::to_string);
                 self.reported_error = event["is_error"].as_bool().unwrap_or(false);
                 if self.reported_error {
                     let detail = self.answer.as_deref().or(event["subtype"].as_str()).unwrap_or("no detail");
-                    shown.push(format!("Claude reported an error: {}", detail));
+                    shown.push(Said::Line(format!("Claude reported an error: {}", detail)));
                 }
             }
             _ => {}
         }
         shown
     }
+}
+
+/// What the model read for one answer, whatever its price.
+fn tokens_read(usage: &serde_json::Value) -> i64 {
+    let read = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
+    read.iter().filter_map(|name| usage[name].as_i64()).sum()
+}
+
+/// The same for a whole conversation: `usage` leaves out the agents that Claude started.
+fn tokens_by_model(models: &serde_json::Value) -> Option<Tokens> {
+    let mut total = Tokens::default();
+    for usage in models.as_object()?.values() {
+        let count = |name: &str| usage[name].as_i64().unwrap_or(0);
+        let input = count("inputTokens") + count("cacheReadInputTokens") + count("cacheCreationInputTokens");
+        total += Tokens { input, output: count("outputTokens") };
+    }
+    (total != Tokens::default()).then_some(total)
 }
 
 /// Call `on_line` for each line. Bytes that are not valid text are replaced, not fatal:
@@ -317,7 +382,7 @@ pub async fn run(
     claude: bool,
     limit: Option<Duration>,
     cancel: &watch::Receiver<bool>,
-    log: impl Fn(Vec<String>) + Send + Sync + 'static,
+    log: impl Fn(Vec<Said>) + Send + Sync + 'static,
 ) -> Outcome {
     // No input: a program that asks a question must fail, not wait for nobody.
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -328,7 +393,7 @@ pub async fn run(
         Ok(child) => child,
         Err(e) => {
             let message = format!("Could not start the command: {}", e);
-            log(vec![message.clone()]);
+            log(vec![Said::Line(message.clone())]);
             return Outcome { exit_code: None, ..Outcome::new(NodeStatus::Failed, message) };
         }
     };
@@ -344,7 +409,7 @@ pub async fn run(
         std::mem::take(&mut *c.lock().unwrap_or_else(|e| e.into_inner()))
     };
     let log = Arc::new(log);
-    let (lines, mut to_show) = mpsc::unbounded_channel::<String>();
+    let (lines, mut to_show) = mpsc::unbounded_channel::<Said>();
 
     if let Some(stdout) = child.stdout.take() {
         let (lines, capture) = (lines.clone(), capture.clone());
@@ -354,7 +419,7 @@ pub async fn run(
                 capture.claude_event(line).into_iter().for_each(|l| drop(lines.send(l)));
             } else {
                 capture.keep(line);
-                let _ = lines.send(line.to_string());
+                let _ = lines.send(Said::Line(line.to_string()));
             }
         }));
     }
@@ -362,7 +427,7 @@ pub async fn run(
         let capture = capture.clone();
         tokio::spawn(read_lines(stderr, move |line| {
             capture.lock().unwrap_or_else(|e| e.into_inner()).keep_stderr(line);
-            let _ = lines.send(format!("[stderr] {}", line));
+            let _ = lines.send(Said::Line(format!("[stderr] {}", line)));
         }));
     } else {
         drop(lines);
@@ -401,8 +466,11 @@ pub async fn run(
             let secs = limit.unwrap_or_default().as_secs_f64();
             (NodeStatus::Failed, format!("Timeout after {:.0}s: the command was stopped", secs))
         };
-        log(vec![message]);
-        return Outcome { exit_code: None, ..Outcome::new(status, lock(&capture).stdout) };
+        log(vec![Said::Line(message)]);
+        let done = lock(&capture);
+        // It was paid for, even if its cost is not known.
+        let tokens = (done.read > 0).then_some(Tokens { input: done.read, output: 0 });
+        return Outcome { exit_code: None, tokens, ..Outcome::new(status, done.stdout) };
     };
 
     // The end of the output can arrive after the end of the command. If a process left in
@@ -414,12 +482,12 @@ pub async fn run(
 
     let done = lock(&capture);
     if done.cut {
-        log(vec![format!("Only the first {} KB of this output are passed to the next steps", MAX_CAPTURE / 1024)]);
+        log(vec![Said::Line(format!("Only the first {} KB of this output are passed to the next steps", MAX_CAPTURE / 1024))]);
     }
     let code = match exit {
         Ok(exit) => exit.code(),
         Err(e) => {
-            log(vec![format!("Process error: {}", e)]);
+            log(vec![Said::Line(format!("Process error: {}", e))]);
             None
         }
     };
@@ -559,6 +627,6 @@ mod tests {
         let outcome = outcome.await;
         assert_eq!((outcome.status, outcome.exit_code), (NodeStatus::Failed, Some(3)));
         assert!(outcome.output.contains("said: été 🚀"), "{}", outcome.output);
-        assert!(shown.lock().unwrap().iter().any(|l| l == "[stderr] a warning"));
+        assert!(shown.lock().unwrap().iter().any(|l| *l == Said::Line("[stderr] a warning".into())));
     }
 }

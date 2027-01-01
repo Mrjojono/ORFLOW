@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AgentUpdate,
   ApprovalRequest,
   How,
   NodeLogBatchEvent,
@@ -8,6 +9,7 @@ import type {
   RunState,
   RunStateDelta,
   RunView,
+  Work,
 } from "../types/run";
 import { isFinished } from "../types/run";
 import * as api from "../lib/tauri";
@@ -23,6 +25,8 @@ const MAX_FINISHED = 10;
 export interface LiveRun {
   state: RunState;
   logs: Record<string, string[]>;
+  /** What each AI step does, by id. */
+  agents: Record<string, Work>;
   /** Questions waiting for an answer, oldest first. */
   questions: ApprovalRequest[];
   /** The last answer given, shown for a moment. */
@@ -76,6 +80,7 @@ function flushLogBuffer() {
 /* ── Progress of the steps: drawn once per image, however much arrives ── */
 let deltas: RunStateDelta[] = [];
 let logs: NodeLogBatchEvent[] = [];
+let works: AgentUpdate[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 export function receiveDelta(delta: RunStateDelta) {
@@ -88,14 +93,20 @@ export function receiveLogs(batch: NodeLogBatchEvent) {
   timer ??= setTimeout(flushProgress, 16);
 }
 
+export function receiveWork(update: AgentUpdate) {
+  works.push(update);
+  timer ??= setTimeout(flushProgress, 16);
+}
+
 /** Before anything that must come after it. React draws what changes in one go only once. */
 function flushProgress() {
   if (timer) clearTimeout(timer);
   timer = null;
-  const [states, lines] = [deltas, logs];
-  [deltas, logs] = [[], []];
+  const [states, lines, agents] = [deltas, logs, works];
+  [deltas, logs, works] = [[], [], []];
   const store = useRunStore.getState();
   if (states.length) store.handleRunDelta(...states);
+  if (agents.length) store.handleAgentUpdate(...agents);
   lines.forEach(store.handleNodeLogBatch);
 }
 
@@ -105,6 +116,7 @@ export type RunEvent =
   | { name: "run-update-delta"; payload: RunStateDelta }
   | { name: "node-log"; payload: NodeLogEvent }
   | { name: "node-log-batch"; payload: NodeLogBatchEvent }
+  | { name: "agent-update"; payload: AgentUpdate }
   | { name: "approval-requested"; payload: ApprovalRequest };
 
 /** Events kept aside until the runs they are about are known. */
@@ -119,6 +131,7 @@ export function receive(event: RunEvent) {
   const store = useRunStore.getState();
   if (name === "run-update") store.handleRunUpdate(payload);
   else if (name === "run-update-delta") receiveDelta(payload);
+  else if (name === "agent-update") receiveWork(payload);
   else if (name === "node-log-batch") receiveLogs(payload);
   else if (name === "node-log") receiveLogs({ run_id: payload.run_id, node_id: payload.node_id, lines: [payload.line] });
   else store.handleApprovalRequest(payload);
@@ -172,6 +185,7 @@ interface RunStoreState {
   show: (view: RunView) => void;
   handleRunUpdate: (state: RunState) => void;
   handleRunDelta: (...deltas: RunStateDelta[]) => void;
+  handleAgentUpdate: (...updates: AgentUpdate[]) => void;
   handleNodeLog: (event: NodeLogEvent) => void;
   handleNodeLogBatch: (event: NodeLogBatchEvent) => void;
   handleApprovalRequest: (req: ApprovalRequest) => void;
@@ -237,8 +251,8 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     await api.resumeRun(originalRunId, onScreen, cliPath, projectPath);
   },
 
-  show: ({ state, logs, questions }) => {
-    set((s) => withRun(s, { state, logs, questions, answered: null, loopCostSnapshot: {} }));
+  show: ({ state, logs, agents, questions }) => {
+    set((s) => withRun(s, { state, logs, agents, questions, answered: null, loopCostSnapshot: {} }));
   },
 
   handleRunUpdate: (state) => {
@@ -246,7 +260,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     const finished = isFinished(state.status);
     if (finished) flushLogBuffer();
     set((s) => {
-      const known = s.runs[state.run_id] ?? { logs: {}, questions: [], answered: null, loopCostSnapshot: {} };
+      const known = s.runs[state.run_id] ?? { logs: {}, agents: {}, questions: [], answered: null, loopCostSnapshot: {} };
       return withRun(s, { ...known, state, ...(finished ? { questions: [] } : {}) });
     });
     if (historyDebounce) clearTimeout(historyDebounce);
@@ -282,6 +296,16 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     });
   },
 
+  handleAgentUpdate: (...updates) => {
+    set((s) => {
+      const runs = { ...s.runs };
+      for (const { run_id, node_id, work } of updates) {
+        if (runs[run_id]) runs[run_id] = { ...runs[run_id], agents: { ...runs[run_id].agents, [node_id]: work } };
+      }
+      return { runs };
+    });
+  },
+
   handleNodeLog: ({ run_id, node_id, line }) => get().handleNodeLogBatch({ run_id, node_id, lines: [line] }),
 
   handleNodeLogBatch: ({ run_id, node_id, lines }) => {
@@ -292,7 +316,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
   handleApprovalRequest: (req) => {
     flushProgress();
-    set((s) => change(s, req.run_id, { questions: [...(s.runs[req.run_id]?.questions ?? []), req] }));
+    // A step that starts over asks again
+    const others = (s: RunStoreState) => s.runs[req.run_id]?.questions.filter((r) => r.request_id !== req.request_id) ?? [];
+    set((s) => change(s, req.run_id, { questions: [...others(s), req] }));
   },
 
   setProject: (path) => {

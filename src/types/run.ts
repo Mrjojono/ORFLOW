@@ -69,10 +69,37 @@ export interface RunState {
   seq?: number;
 }
 
+/** What an AI step does while it works. Mirrors `core/src/work.rs`. */
+export interface Work {
+  agent: string | null;
+  /** The one that answers, as soon as it is known. */
+  model: string | null;
+  task: string;
+  /** The last ones, oldest first. */
+  tools: ToolUse[];
+  /** All of them. */
+  tool_count: number;
+  /** Tokens read so far. Those written are only known at the end. */
+  read: number;
+}
+
+export interface ToolUse {
+  id: string;
+  name: string;
+  /** A file, a command, an address… */
+  target: string;
+  /** Set if an agent started by Claude itself uses it. */
+  parent?: string;
+  started_at: string;
+  finished_at: string | null;
+  failed: boolean;
+}
+
 /** A run, with what is needed to show it from nothing. */
 export interface RunView {
   state: RunState;
   logs: Record<string, string[]>;
+  agents: Record<string, Work>;
   questions: ApprovalRequest[];
   /** Number of the last event it contains. */
   seq: number;
@@ -95,6 +122,13 @@ export interface NodeLogEvent {
   seq?: number;
 }
 
+export interface AgentUpdate {
+  run_id: string;
+  node_id: string;
+  work: Work;
+  seq?: number;
+}
+
 export interface NodeLogBatchEvent {
   run_id: string;
   node_id: string;
@@ -114,6 +148,7 @@ export interface ApprovalRequest {
   command?: string | null;
   /** The answer may come with a text. */
   comment?: boolean;
+  asked_at?: string;
   /** When it is too late to answer, and what happens then. */
   until?: string | null;
   silence_approves?: boolean;

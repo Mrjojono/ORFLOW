@@ -178,6 +178,11 @@ export async function setTrigger(projectPath: string, pipelineId: string, on: bo
   return invoke("set_trigger", { projectPath, pipelineId, on });
 }
 
+/** Stop one step, and nothing else. `again`: to start it over. */
+export async function stopStep(runId: string, nodeId: string, again: boolean): Promise<void> {
+  return invoke("stop_step", { runId, nodeId, again });
+}
+
 export async function cancelRun(runId: string): Promise<void> {
   return invoke("cancel_run", { runId });
 }

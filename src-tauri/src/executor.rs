@@ -61,6 +61,12 @@ pub async fn pause_run(app: AppHandle, run_id: String, paused: bool) -> Result<(
     engine(&app)?.pause(&run_id, paused).await
 }
 
+/// Stop one step, and nothing else. `again`: to start it over.
+#[tauri::command]
+pub async fn stop_step(app: AppHandle, run_id: String, node_id: String, again: bool) -> Result<(), String> {
+    engine(&app)?.stop_step(&run_id, &node_id, again).await
+}
+
 /// What a step gave in a run, to keep it as test data.
 #[tauri::command]
 pub async fn get_step_result(app: AppHandle, run_id: String, node_id: String) -> Result<Sample, String> {

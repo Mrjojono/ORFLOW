@@ -3,14 +3,17 @@ import { useProjectStore } from "../../stores/projectStore";
 import { useRunStore, type LiveRun } from "../../stores/runStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useUIStore } from "../../stores/uiStore";
+import { agentsOf, countBusy } from "../../lib/agents";
 import { useElapsed } from "../../hooks/useElapsed";
 import { pause, resume, showRun } from "../../lib/actions";
 import { formatCost, formatDuration, formatMoment, formatMs } from "../../lib/format";
 import { addToast } from "../../lib/errorReporter";
 import { busyPipelines, folderName, liveRuns, needsAttention, unusual } from "../../lib/runs";
 import { isFinished, type RunRow } from "../../types/run";
-import Approvals from "../panels/Approvals";
+import { Approval } from "../panels/Approvals";
 import { Badge } from "../ui/badge";
+import AgentLine from "./AgentLine";
+import AgentPanel from "./AgentPanel";
 import Planned from "./Planned";
 import { Button } from "../ui/button";
 import { Block, Page } from "../ui/page";
@@ -34,26 +37,31 @@ function Current({ run }: { run: LiveRun }) {
   const elapsed = useElapsed(state.started_at, true);
   const paused = state.status === "paused";
   const over = results.filter((r) => !["Pending", "Running"].includes(r.status)).length;
+  const agents = agentsOf(run);
   return (
-    <div data-run={state.run_id} className="flex items-start gap-3 px-4 py-3">
-      <StatusIcon status={state.status} className="mt-1" />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 truncate text-sm font-medium text-foreground">{state.pipeline_name}</span>
-          <Place path={state.project_path} />
-          {unusual(state.how).map((label) => <Badge key={label}>{label}</Badge>)}
+    <div data-run={state.run_id}>
+      <div className="flex items-start gap-3 px-4 py-3">
+        <StatusIcon status={state.status} className="mt-1" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 truncate text-sm font-medium text-foreground">{state.pipeline_name}</span>
+            <Place path={state.project_path} />
+            {unusual(state.how).map((label) => <Badge key={label}>{label}</Badge>)}
+          </div>
+          <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-subtle tabular-nums">
+            <span className="min-w-0 truncate text-secondary">{active.map((r) => r.node_name || r.node_id).join(", ") || (paused ? "Paused" : "Starting…")}</span>
+            {paused && active.length > 0 && <span>Pausing after this step</span>}
+            <span>{over} {over === 1 ? "step" : "steps"} done</span>
+            {elapsed != null && <span>{formatMs(elapsed * 1000)}</span>}
+            {state.total_cost_usd > 0 && <span>{formatCost(state.total_cost_usd)}</span>}
+          </div>
         </div>
-        <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-subtle tabular-nums">
-          <span className="min-w-0 truncate text-secondary">{active.map((r) => r.node_name || r.node_id).join(", ") || (paused ? "Paused" : "Starting…")}</span>
-          {paused && active.length > 0 && <span>Pausing after this step</span>}
-          <span>{over} {over === 1 ? "step" : "steps"} done</span>
-          {elapsed != null && <span>{formatMs(elapsed * 1000)}</span>}
-          {state.total_cost_usd > 0 && <span>{formatCost(state.total_cost_usd)}</span>}
-        </div>
+        <Button size="sm" variant="outline" onClick={() => void showRun(state)}>Show</Button>
+        <Button size="sm" variant="outline" onClick={() => void pause(state.run_id, !paused)}>{paused ? "Continue" : "Pause"}</Button>
+        <Button size="sm" variant="danger" onClick={() => stop(run)}>Stop</Button>
       </div>
-      <Button size="sm" variant="outline" onClick={() => void showRun(state)}>Show</Button>
-      <Button size="sm" variant="outline" onClick={() => void pause(state.run_id, !paused)}>{paused ? "Continue" : "Pause"}</Button>
-      <Button size="sm" variant="danger" onClick={() => stop(run)}>Stop</Button>
+      {agents.shown.map((step) => <AgentLine key={step.id} run={state.run_id} step={step} />)}
+      {agents.more > 0 && <p className="border-t border-border-subtle py-2 pl-10 text-xs text-subtle">{agents.more} more {agents.more === 1 ? "agent is" : "agents are"} done</p>}
     </div>
   );
 }
@@ -100,67 +108,76 @@ export default function Monitor() {
   const live = liveRuns(runs);
   const current = live.filter((r) => r.state.status !== "queued");
   const waiting = live.filter((r) => r.state.status === "queued");
-  const asking = current.filter((r) => r.questions.length > 0);
+  const asking = current
+    .flatMap((run) => run.questions.map((question) => ({ question, state: run.state })))
+    .sort((a, b) => (a.question.asked_at ?? "").localeCompare(b.question.asked_at ?? ""));
+  const agents = countBusy(current);
   const busy = busyPipelines(runs, project?.path).split("\n");
   const past = history.filter((row) => isFinished(row.status));
   const stopped = needsAttention(past).filter((row) => !busy.includes(row.pipeline_name));
 
   return (
-    <Page title="Monitor" description="What runs in all projects, and what needs you">
-      {asking.length > 0 && (
-        <section className="mb-6">
-          <h2 className="mb-2 flex min-h-7 items-center text-sm font-semibold text-foreground">Waiting for your answer</h2>
-          <div className="flex flex-col gap-2">
-            {asking.map(({ state, questions }) => (
-              <Approvals
-                key={state.run_id}
-                requests={questions}
-                where={state.project_path === project?.path ? state.pipeline_name : `${state.pipeline_name}, in ${folderName(state.project_path)}`}
-              />
-            ))}
-          </div>
-        </section>
-      )}
+    <div className="absolute inset-0 flex">
+      <div className="relative min-w-0 flex-1">
+        <Page title="Monitor" description="What runs in all projects, and what needs you">
+          {asking.length > 0 && (
+            <section className="mb-6">
+              <h2 className="mb-2 flex min-h-7 items-center text-sm font-semibold text-foreground">Waiting for your answer</h2>
+              <div className="flex flex-col gap-2">
+                {asking.map(({ state, question }) => (
+                  <Approval
+                    key={`${state.run_id} ${question.request_id}`}
+                    request={question}
+                    onShow={() => void showRun(state)}
+                    where={state.project_path === project?.path ? state.pipeline_name : `${state.pipeline_name}, in ${folderName(state.project_path)}`}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
 
-      <Block title="Running now">
-        {current.map((run) => <Current key={run.state.run_id} run={run} />)}
-        {current.length === 0 && <Quiet>Nothing is running.</Quiet>}
-      </Block>
+          <Block title="Running now" action={agents > 0 && <span className="text-xs text-subtle tabular-nums">{agents} {agents === 1 ? "agent" : "agents"} at work</span>}>
+            {current.map((run) => <Current key={run.state.run_id} run={run} />)}
+            {current.length === 0 && <Quiet>Nothing is running.</Quiet>}
+          </Block>
 
-      {waiting.length > 0 && (
-        <Block
-          title="Waiting for their turn"
-          action={<Button size="sm" variant="ghost" onClick={() => goTo("settings")}>{limit} at once</Button>}
-        >
-          {waiting.map((run) => <Waiting key={run.state.run_id} run={run} />)}
-        </Block>
-      )}
+          {waiting.length > 0 && (
+            <Block
+              title="Waiting for their turn"
+              action={<Button size="sm" variant="ghost" onClick={() => goTo("settings")}>{limit} at once</Button>}
+            >
+              {waiting.map((run) => <Waiting key={run.state.run_id} run={run} />)}
+            </Block>
+          )}
 
-      <Planned />
+          <Planned />
 
-      <Block title={`Stopped before the end in ${project?.name}`}>
-        {stopped.map((row) => <Stopped key={row.id} row={row} />)}
-        {stopped.length === 0 && (
-          <p className="flex items-center gap-2 px-4 py-4 text-sm text-subtle">
-            <CircleCheck className="size-4" />
-            {past.length ? "Nothing to look at: no pipeline is stopped by a problem." : "No run yet in this project."}
-          </p>
-        )}
-      </Block>
+          <Block title={`Stopped before the end in ${project?.name}`}>
+            {stopped.map((row) => <Stopped key={row.id} row={row} />)}
+            {stopped.length === 0 && (
+              <p className="flex items-center gap-2 px-4 py-4 text-sm text-subtle">
+                <CircleCheck className="size-4" />
+                {past.length ? "Nothing to look at: no pipeline is stopped by a problem." : "No run yet in this project."}
+              </p>
+            )}
+          </Block>
 
-      {past.length > 0 && (
-        <Block title={`Latest runs in ${project?.name}`} action={<Button size="sm" variant="ghost" onClick={() => goTo("history")}>All the history</Button>}>
-          {past.slice(0, 6).map((row) => (
-            <div key={row.id} className="flex items-center gap-3 px-4 py-2 text-xs text-subtle tabular-nums">
-              <StatusIcon status={row.status} />
-              <span className="min-w-0 truncate text-sm text-secondary">{row.pipeline_name}</span>
-              <span className="flex min-w-0 flex-1 gap-1.5">{unusual(row.how).map((label) => <Badge key={label}>{label}</Badge>)}</span>
-              {row.finished_at && <span>{formatDuration(row.started_at, row.finished_at)}</span>}
-              <span className="w-28 text-right">{formatMoment(row.started_at)}</span>
-            </div>
-          ))}
-        </Block>
-      )}
-    </Page>
+          {past.length > 0 && (
+            <Block title={`Latest runs in ${project?.name}`} action={<Button size="sm" variant="ghost" onClick={() => goTo("history")}>All the history</Button>}>
+              {past.slice(0, 6).map((row) => (
+                <div key={row.id} className="flex items-center gap-3 px-4 py-2 text-xs text-subtle tabular-nums">
+                  <StatusIcon status={row.status} />
+                  <span className="min-w-0 truncate text-sm text-secondary">{row.pipeline_name}</span>
+                  <span className="flex min-w-0 flex-1 gap-1.5">{unusual(row.how).map((label) => <Badge key={label}>{label}</Badge>)}</span>
+                  {row.finished_at && <span>{formatDuration(row.started_at, row.finished_at)}</span>}
+                  <span className="w-28 text-right">{formatMoment(row.started_at)}</span>
+                </div>
+              ))}
+            </Block>
+          )}
+        </Page>
+      </div>
+      <AgentPanel />
+    </div>
   );
 }

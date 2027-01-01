@@ -76,7 +76,8 @@ async fn run(step: &Step) -> Outcome {
     step.run.forget_lanes(&step.scope, &node.id);
     let mut done = Done::default();
     let mut current = Context { default_model: node.loop_model.clone().or(context.default_model.clone()), ..context.clone() };
-    let mut failed_at = None;
+    // How the loop ends if it is not by itself.
+    let mut failed_at: Option<(NodeStatus, String)> = None;
     let mut started = 0;
     let mut running = JoinSet::new();
     // Turns that are over, until those before them are too.
@@ -93,12 +94,12 @@ async fn run(step: &Step) -> Outcome {
                         Ok(true) if i < count => (i + 1).to_string(),
                         // Going on would act on something that is not settled
                         Ok(true) => {
-                            failed_at = Some((i, format!("The condition is still true after {} turns (limit of this loop)", count)));
+                            failed_at = Some((NodeStatus::Failed, format!("The condition is still true after {} turns (limit of this loop)", count)));
                             break;
                         }
                         Ok(false) => break,
                         Err(e) => {
-                            failed_at = Some((i, e));
+                            failed_at = Some((NodeStatus::Failed, e));
                             break;
                         }
                     }
@@ -124,22 +125,23 @@ async fn run(step: &Step) -> Outcome {
 
         let Some(turn) = running.join_next().await else {
             break match failed_at {
-                Some((_, why)) => Outcome::new(NodeStatus::Failed, why),
+                Some((status, why)) => Outcome::new(status, why),
                 None if matches!(turns, Turns::While(_)) => Outcome::new(NodeStatus::Success, format!("Loop completed: {} turns", started)),
                 None => Outcome::new(NodeStatus::Success, format!("Loop completed: {} items", count)),
             };
         };
         match turn {
             Ok((i, turn)) => {
-                if turn.failed() && failed_at.is_none() {
+                if let Some(problem) = turn.problem().filter(|_| failed_at.is_none()) {
                     let of = if matches!(turns, Turns::Items(_)) { format!("item {}/{}", i + 1, count) } else { format!("turn {}", i + 1) };
-                    failed_at = Some((i, format!("Loop stopped by a failure at {}", of)));
+                    let why = if problem == NodeStatus::Failed { "Loop stopped by a failure at" } else { "Stopped at" };
+                    failed_at = Some((problem, format!("{} {}", why, of)));
                 }
                 ended.insert(i, turn);
             }
             Err(e) => {
                 log::error!("A turn of the loop {} crashed: {}", node.id, e);
-                failed_at = Some((started, "Internal error in AgentFlow: this loop was stopped. See the error log.".into()));
+                failed_at = Some((NodeStatus::Failed, "Internal error in AgentFlow: this loop was stopped. See the error log.".into()));
             }
         }
         while let Some(turn) = ended.remove(&next_kept) {
@@ -176,7 +178,7 @@ fn keep(done: &mut Done, turn: Done, current: &mut Context, next_sees_it: bool) 
         current.outputs.extend(done.outputs.clone());
     }
     for (id, result) in turn.results {
-        if done.results.get(&id).is_none_or(|r| r.status != NodeStatus::Failed) {
+        if done.results.get(&id).is_none_or(|r| !r.status.is_problem()) {
             done.results.insert(id, result);
         }
     }

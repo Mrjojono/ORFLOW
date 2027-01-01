@@ -7,16 +7,18 @@ use crate::how::How;
 use crate::nodes;
 use crate::pipelines::PipelineNode;
 use crate::policy::Action;
-use crate::process::{self, cancelled, Outcome};
+use crate::process::{self, cancelled, Outcome, Said};
 use crate::projects;
 use crate::runner::{run_graph, Context, Done, Run, Scope, Session};
 use crate::secrets;
 use crate::shell::{self, Place, Reference};
 use crate::text;
+use crate::work::Progress;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::process::Command;
+use tokio::sync::watch;
 
 /// Share of each previous result given to an AI step.
 const MAX_CONTEXT: usize = 4096;
@@ -38,6 +40,8 @@ pub struct Step {
     pub(crate) context: Context,
     /// Claude conversation to continue.
     pub(crate) session: Option<Session>,
+    /// True: stop here. The whole run is, or only this step.
+    pub(crate) cancel: watch::Receiver<bool>,
     /// For a group: what was done inside it.
     pub(crate) inside: Mutex<Done>,
 }
@@ -71,7 +75,8 @@ impl Step {
         context: Context,
         session: Option<Session>,
     ) -> Self {
-        Self { run, scope, node, context, session, inside: Default::default() }
+        let cancel = run.cancel.clone();
+        Self { run, scope, node, context, session, cancel, inside: Default::default() }
     }
 
     pub fn project_path(&self) -> &str {
@@ -84,7 +89,12 @@ impl Step {
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.run.is_cancelled()
+        self.run.is_cancelled() || *self.cancel.borrow()
+    }
+
+    /// Tell what an AI does.
+    pub fn progress(&self, progress: Vec<Progress>) {
+        self.run.progress(&self.scope.shown_id(&self.node), progress);
     }
 
     /// Show a line in the log of this step. Secrets are hidden.
@@ -219,11 +229,25 @@ impl Step {
     pub async fn execute(&self, mut command: Command, input: Option<String>, claude: bool) -> Outcome {
         command.current_dir(&self.run.project_path);
         let (run, shown, lane) = (self.run.clone(), self.scope.shown_id(&self.node), self.context.lane.clone());
-        let log = move |lines: Vec<String>| {
+        let log = move |said: Vec<Said>| {
+            let (mut lines, mut progress) = (Vec::new(), Vec::new());
+            for said in said {
+                match said {
+                    Said::Line(line) => lines.push(line),
+                    Said::Progress(mut step) => {
+                        if let Progress::Tool { tool } = &mut step {
+                            tool.target = inside_project(&run.secrets.hide(&tool.target), &run.project_path);
+                            lines.push(format!("[tool] {} {}", tool.name, tool.target).trim_end().to_string());
+                        }
+                        progress.push(step);
+                    }
+                }
+            }
             run.show_lines(&shown, lines.iter().map(|l| format!("{}{}", lane, run.secrets.hide(l))).collect());
+            run.progress(&shown, progress);
         };
         command.env(process::MARK, process::mark(&self.run.id, &self.scope.shown_id(&self.node)));
-        process::run(command, input, claude, self.limit(), &self.run.cancel, log).await
+        process::run(command, input, claude, self.limit(), &self.cancel, log).await
     }
 
     /// Prepare a command and make sure that it may run: rules of the project, then the user.
@@ -291,7 +315,7 @@ impl Step {
         };
         tokio::select! {
             _ = tokio::time::sleep(time) => {}
-            _ = cancelled(&self.run.cancel) => return Outcome::new(NodeStatus::Cancelled, "Cancelled"),
+            _ = cancelled(&self.cancel) => return Outcome::new(NodeStatus::Cancelled, "Cancelled"),
         }
         if in_time {
             Outcome::new(NodeStatus::Success, "")
@@ -317,7 +341,7 @@ impl Step {
         let question = serde_json::json!({
             "run_id": run.id, "request_id": request, "node_id": shown, "name": node.name,
             "message": message, "reason": reason, "command": command,
-            "comment": ask.comment, "until": until, "silence_approves": ask.silence_approves,
+            "comment": ask.comment, "asked_at": chrono::Utc::now().to_rfc3339(), "until": until, "silence_approves": ask.silence_approves,
         });
         if let Some(active) = run.active.lock().await.as_mut() {
             active.questions.insert(request.clone(), Question { answer, asked: question.clone() });
@@ -343,7 +367,7 @@ impl Step {
             } else {
                 (NodeStatus::Failed, "No answer in time", Some("no answer"))
             },
-            _ = cancelled(&run.cancel) => (NodeStatus::Cancelled, "Cancelled", None),
+            _ = cancelled(&self.cancel) => (NodeStatus::Cancelled, "Cancelled", None),
         };
         let closed = match (recorded, decision) {
             (Ok(id), Some(decision)) => {
@@ -376,6 +400,12 @@ impl Step {
     pub(crate) fn keep(&self, done: Done) {
         *self.inside.lock().unwrap_or_else(|e| e.into_inner()) = done;
     }
+}
+
+/// A file of the project, without the path of the project.
+fn inside_project(target: &str, project_path: &str) -> String {
+    let inside = target.strip_prefix(project_path).map(|rest| rest.trim_start_matches(['/', '\\']));
+    inside.filter(|rest| !rest.is_empty()).unwrap_or(target).to_string()
 }
 
 /// Longest names first, so that `$KEY` does not eat the start of `$KEY_2`.

@@ -2,7 +2,7 @@
 
 use crate::db::{self, NewStep};
 use crate::engine::{
-    hash_instructions, parse_structured_outputs, to_env_var_name, ActiveRunHandle, NodeResult, NodeStatus, RunStateDelta,
+    hash_instructions, parse_structured_outputs, to_env_var_name, ActiveRunHandle, NodeResult, NodeStatus, Order, Orders, RunStateDelta,
 };
 use crate::graph::{self, Link, Plan};
 use crate::how::{Extent, How, Part};
@@ -12,10 +12,13 @@ use crate::pipelines::{Pipeline, PipelineNode, Sample};
 use crate::process::{cancelled, Outcome, Tokens};
 use crate::secrets::Secrets;
 use crate::step::Step;
+use crate::text;
+use crate::work::{Progress, Work};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -47,6 +50,10 @@ pub struct Run {
     pub confirmed: Mutex<HashSet<String>>,
     /// Steps that several turns of a loop run at once: how many, and the last failure.
     pub lanes: Mutex<HashMap<String, (u32, Option<NodeResult>)>>,
+    /// What the AI steps do, by id.
+    pub works: Mutex<HashMap<String, Work>>,
+    /// To reach the steps that are running.
+    pub orders: Orders,
 }
 
 pub struct PriorStep {
@@ -155,8 +162,10 @@ pub(crate) struct Done {
 }
 
 impl Done {
-    pub(crate) fn failed(&self) -> bool {
-        self.results.values().any(|r| r.status == NodeStatus::Failed)
+    /// How this ends, if a step failed or was stopped.
+    pub(crate) fn problem(&self) -> Option<NodeStatus> {
+        let problems = || self.results.values().map(|r| &r.status).filter(|s| s.is_problem());
+        problems().find(|s| **s == NodeStatus::Failed).or_else(|| problems().next()).cloned()
     }
 
     fn step(id: &str, result: NodeResult) -> Self {
@@ -201,10 +210,12 @@ pub async fn run_pipeline(run: Arc<Run>, mut pipeline: Pipeline, inputs: HashMap
         status // budget exceeded, or the app is quitting
     } else if run.is_cancelled() {
         "cancelled".into()
-    } else if done.failed() {
-        "failed".into()
     } else {
-        "success".into()
+        match done.problem() {
+            Some(NodeStatus::Failed) => "failed".into(),
+            Some(_) => "cancelled".into(), // a step was stopped, not the others
+            None => "success".into(),
+        }
     }
 }
 
@@ -236,7 +247,7 @@ fn check_links(
         }
         match status_of(scope, link, results) {
             Some(status) if lets_through(scope, link, &status, results) => open = true,
-            Some(NodeStatus::Failed) => drop(because.insert(link.from.clone())),
+            Some(status) if status.is_problem() => drop(because.insert(link.from.clone())),
             _ => {}
         }
     }
@@ -435,7 +446,7 @@ pub(crate) async fn run_graph(
             asked = true;
         }
         let handled = asked
-            || done.results.get(&id).is_none_or(|r| r.status != NodeStatus::Failed)
+            || done.results.get(&id).is_none_or(|r| !r.status.is_problem())
             || plan.links.iter().any(|l| l.from == id && matches!(l.condition.as_deref(), Some("failure" | "always")));
         stopped = in_sequence && !handled;
     }
@@ -586,19 +597,36 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
     let attempts = node.retry.as_ref().filter(|_| retries).map_or(1, |r| r.max.max(1));
     let delay = Duration::from_secs(node.retry.as_ref().map_or(0, |r| r.delay as u64));
 
+    if ai {
+        let task = text::head(&run.secrets.hide(&step.text()), MAX_TASK).to_string();
+        step.progress(vec![Progress::Task { agent: node.agent.clone(), model: model.clone(), task }]);
+    }
+
+    let orders = Listening::new(&run, &shown);
+    step.cancel = orders.order.stop.subscribe();
     let mut cost: Option<f64> = None;
     let mut tokens: Option<Tokens> = None;
     let mut attempt = 1;
     let outcome = loop {
-        run.wait_while_paused().await;
-        if run.is_cancelled() {
+        if orders.starts_over() {
+            step.log("--- Started over ---");
+            attempt = 1;
+        }
+        tokio::select! {
+            _ = run.wait_while_paused() => {}
+            _ = cancelled(&step.cancel) => {}
+        }
+        if orders.must_start_over() {
+            continue;
+        }
+        if step.is_cancelled() {
             break Outcome::new(NodeStatus::Cancelled, "Cancelled");
         }
         step.log(format!("--- {} (attempt {}/{}) ---", node.name, attempt, attempts));
         let outcome = if step.limit().is_some_and(|l| l.is_zero()) {
             step.refuse("The time allowed to this step is over")
         } else {
-            kind.run(&step).await
+            orders.obeyed(kind.run(&step)).await
         };
         // Every attempt is paid for, the failed ones too.
         if let Some(spent) = outcome.cost_usd {
@@ -608,6 +636,9 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
         if let Some(used) = outcome.tokens {
             *tokens.get_or_insert_default() += used;
         }
+        if outcome.status != NodeStatus::Success && orders.must_start_over() {
+            continue;
+        }
         if outcome.status != NodeStatus::Failed || outcome.is_final || attempt == attempts {
             break outcome;
         }
@@ -615,11 +646,16 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
             step.log(format!("Retrying in {}s...", delay.as_secs()));
             tokio::select! {
                 _ = tokio::time::sleep(delay) => {}
+                _ = cancelled(&step.cancel) => {}
                 _ = cancelled(&run.cancel) => {}
             }
         }
         attempt += 1;
     };
+    drop(orders);
+    if outcome.status == NodeStatus::Cancelled && !run.is_cancelled() {
+        step.log("Stopped by you. What needs its result does not run.");
+    }
 
     let output = run.secrets.hide(&outcome.output);
     let results = outcome.results.into_iter().map(|(name, value)| (name, run.secrets.hide(&value))).collect::<BTreeMap<_, _>>();
@@ -653,7 +689,59 @@ async fn run_step(kind: &dyn NodeKind, mut step: Step) -> Done {
     }
 }
 
-/// Names under which the next steps find this output.
+/// Start of the task of an AI step, shown while it works.
+const MAX_TASK: usize = 2000;
+
+/// A step that can be stopped alone, for as long as this exists.
+struct Listening<'a> {
+    run: &'a Run,
+    shown_id: &'a str,
+    order: Arc<Order>,
+}
+
+impl<'a> Listening<'a> {
+    fn new(run: &'a Run, shown_id: &'a str) -> Self {
+        let order = Arc::new(Order { stop: watch::channel(false).0, again: Default::default() });
+        run.orders.lock().unwrap_or_else(|e| e.into_inner()).entry(shown_id.into()).or_default().push(order.clone());
+        Self { run, shown_id, order }
+    }
+
+    /// Do some work, which stops when the whole run does too.
+    async fn obeyed<T>(&self, work: impl Future<Output = T>) -> T {
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            done = &mut work => return done,
+            _ = cancelled(&self.run.cancel) => {}
+        }
+        self.order.stop.send_replace(true);
+        work.await
+    }
+
+    fn must_start_over(&self) -> bool {
+        self.order.again.load(Ordering::SeqCst) && !self.run.is_cancelled()
+    }
+
+    /// The order is carried out: the next one is another.
+    fn starts_over(&self) -> bool {
+        let again = self.must_start_over();
+        if again {
+            self.order.again.store(false, Ordering::SeqCst);
+            self.order.stop.send_replace(false);
+        }
+        again
+    }
+}
+
+impl Drop for Listening<'_> {
+    fn drop(&mut self) {
+        let mut orders = self.run.orders.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(all) = orders.get_mut(self.shown_id) {
+            all.retain(|o| !Arc::ptr_eq(o, &self.order));
+        }
+    }
+}
+
 /// What the history keeps of a step, and nothing else needs.
 #[derive(Default)]
 struct Details<'a> {
@@ -717,6 +805,18 @@ impl Run {
         }
     }
 
+    /// What an AI step does, for the one who watches it.
+    pub(crate) fn progress(&self, shown_id: &str, progress: Vec<Progress>) {
+        if progress.is_empty() {
+            return;
+        }
+        // Held while sending, so that the last one sent is the last one that happened.
+        let mut works = self.works.lock().unwrap_or_else(|e| e.into_inner());
+        let work = works.entry(shown_id.into()).or_default();
+        progress.iter().cloned().for_each(|p| work.add(p));
+        self.journal.send("agent-update", serde_json::json!({ "run_id": self.id, "node_id": shown_id, "work": work, "progress": progress }));
+    }
+
     /// Update the state of a step in the interface.
     pub(crate) async fn show(&self, scope: &Scope, node: &PipelineNode, result: &NodeResult, current: bool) {
         let shown = scope.shown_id(node);
@@ -765,7 +865,7 @@ impl Run {
         let mut lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
         let (busy, failure) = lanes.entry(scope.shown_id(node)).or_default();
         *busy = busy.saturating_sub(1);
-        if result.status == NodeStatus::Failed {
+        if result.status.is_problem() {
             *failure = Some(result.clone());
         }
         match failure {

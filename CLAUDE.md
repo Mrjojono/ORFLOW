@@ -41,6 +41,7 @@ agent-flow/
 │   │   ├── triggers.rs     # Pipelines that start by themselves; `schedule.rs`: when, `watch.rs`: which files changed
 │   │   ├── rules.rs        # Comparisons used by conditions and loops
 │   │   ├── step.rs         # What a kind of step can use: texts, commands, questions, children
+│   │   ├── work.rs         # What an AI step does while it works: tools, tokens read, model
 │   │   ├── process.rs      # Child processes: output, timeout, cancel, whole-tree kill
 │   │   ├── shell.rs        # Gives data to bash scripts without turning it into code
 │   │   ├── policy.rs       # Allowed, to confirm, blocked
@@ -96,6 +97,8 @@ agent-flow/
 - **Several runs**: `Engine` keeps them in a line, up to `max_runs` at once and never the same pipeline of a project twice. Anything about a run takes its id. Lock the line before a run, never the other way.
 - **Events of a run**: only through `run.journal`, which numbers, keeps and shows them, and always while holding the run when its state changes: `live()` relies on it. After a reload, `restoreRuns()` takes the views, then applies the events that follow them.
 - **Runs in the interface**: `runStore.runs`, by id. The studio shows the one of the open pipeline: `useStudioRun()`, `useStudioRunning()`, or `studioRun()` outside of a component. Other pages use `liveRuns()`, for all projects.
+- **Work of an agent**: what Claude says goes through `process::claude_event`, which gives lines for the log and `Progress` items. `run.progress()` adds them to the `Work` of the step, sent by `agent-update` and rebuilt from the journal. Tokens written and the cost are only known at the end: show them as unknown before. The interface reads it with `src/lib/agents.ts`.
+- **Stopping one step**: `engine.stop_step(run, step, again)`. A kind of step that waits for something listens to `step.cancel`, never to the run's. What needs a stopped step does not run; the rest of the run goes on, then ends as `cancelled`, so that it can be resumed. Ask `problem()`, not `status == Failed`, to know if what follows may run.
 - **After a crash**: `Engine::recover()`, once at startup. It stops what the unfinished steps left running, found by `AGENTFLOW_STEP` in their environment (Linux only).
 - **Starting a run**: only through `requestRun(part?)` (`src/lib/requestRun.ts`).
 - **Navigation**: `uiStore.page` is the module shown, changed with `goTo()`. The studio stays mounted but `inert` behind the others: anything that listens to the whole window must check `page === "studio"`. `openPanel()` shows settings on the right, `openDock()` what happens, below; both go to the studio.

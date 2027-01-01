@@ -2,6 +2,7 @@
 //! touch the project.
 
 use super::{check_result_name, choice, Boxed, Field, Input, Manifest, NodeKind};
+use crate::work::Progress;
 use crate::engine::NodeStatus;
 use crate::models;
 use crate::pipelines::PipelineNode;
@@ -101,7 +102,7 @@ impl NodeKind for Llm {
                     step.log("The time allowed to this step is over");
                     failed("The time allowed to this step is over".into())
                 }
-                _ = cancelled(&step.run.cancel) => Outcome::new(NodeStatus::Cancelled, "Cancelled"),
+                _ = cancelled(&step.cancel) => Outcome::new(NodeStatus::Cancelled, "Cancelled"),
             }
         })
     }
@@ -143,6 +144,7 @@ fn request(step: &Step, parts: &[Part]) -> MessageCreateParams {
         request = request.add_beta(FALLBACK).fallbacks(BetaFallbacksParam::Default);
     }
     step.log(format!("Asking {}…", model));
+    step.progress(vec![Progress::Model { name: model.to_string() }]);
     request.output_config(output)
 }
 

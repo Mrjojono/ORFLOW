@@ -79,11 +79,12 @@ async fn go_with(
     *e.run.lock().await = Some(ActiveRun {
         state: RunState { run_id: id.into(), pipeline_name: "main".into(), status: "running".into(),
             pipeline_id: None, project_path: None, started_at: String::new(), node_results: HashMap::new(), current_node: None, total_cost_usd: 0.0, how: Default::default() },
-        questions: HashMap::new(), cancel_tx, pause_tx, paused: Default::default() });
+        questions: HashMap::new(), cancel_tx, pause_tx, paused: Default::default(), orders: Default::default() });
+    let orders = e.run.lock().await.as_ref().unwrap().orders.clone();
     let run = Arc::new(Run { journal: Arc::new(Journal::new(Arc::new(Silent), None)), pool: e.pool.clone(), id: id.into(), cli_path: cli.into(),
         project_path: e.dir.to_str().unwrap().into(), active: e.run.clone(), cancel, pause, paused: Default::default(), how: Default::default(), prior, recorded: HashMap::new(),
         secrets: secrets::Secrets::new(secrets.iter().map(|(k, v)| (k.to_string(), Ok(v.to_string()))).collect()),
-        confirmed: Default::default(), lanes: Default::default() });
+        confirmed: Default::default(), lanes: Default::default(), works: Default::default(), orders });
     runner::run_pipeline(run, p.clone(), inputs).await
 }
 fn says_yes(approved: bool) -> Answer { Answer { approved, comment: String::new() } }
@@ -2047,4 +2048,162 @@ fn a_trigger_says_what_it_lacks() {
     }
     let two = pipe(vec![trigger(serde_json::json!({})), PipelineNode { id: "b".into(), ..trigger(serde_json::json!({})) }], vec![]);
     assert!(nodes::check(&two, "").unwrap_err().contains("another step already says"));
+}
+
+// --- Following agents, and stopping one of them ---
+
+async fn launch_with(engine: &Engine, e: &Env, p: &Pipeline, cli: &str) -> String {
+    engine.start(Request { cli_path: cli.into(), ..request(e, p) }).await.unwrap()
+}
+/// The state of a run once `ready` says so.
+async fn when(engine: &Engine, id: &str, ready: impl Fn(&RunView) -> bool) -> RunView {
+    within(20, async {
+        loop {
+            if let Some(view) = engine.live().await.into_iter().find(|v| v.state.run_id == id).filter(&ready) {
+                return view;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+}
+async fn end_of(engine: &Engine, id: &str) -> RunView {
+    within(20, async {
+        while engine.live().await.iter().any(|v| v.state.run_id == id) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    engine.past(id).await.unwrap()
+}
+fn is(view: &RunView, id: &str, status: NodeStatus) -> bool {
+    view.state.node_results.get(id).is_some_and(|r| r.status == status)
+}
+
+#[tokio::test]
+async fn what_an_agent_does_can_be_followed_then_read_again() {
+    let e = env("follow").await;
+    let file = format!("{}/src/a.ts", e.dir.display());
+    let cli = fake_cli(&e, &format!(r#"cat > /dev/null
+echo '{{"type":"system","subtype":"init","model":"claude-opus-5-6"}}'
+echo '{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"m1","usage":{{"input_tokens":10,"cache_read_input_tokens":90}},"content":[{{"type":"text","text":"I look"}}]}}}}'
+echo '{{"type":"assistant","parent_tool_use_id":null,"message":{{"id":"m1","usage":{{"input_tokens":10,"cache_read_input_tokens":90}},"content":[{{"type":"tool_use","id":"t1","name":"Read","input":{{"file_path":"{file}"}}}}]}}}}'
+echo '{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","is_error":true}}]}}}}'
+echo '{{"type":"assistant","parent_tool_use_id":"t1","message":{{"id":"m2","usage":{{"input_tokens":5}},"content":[{{"type":"text","text":"helper"}},{{"type":"tool_use","id":"t2","name":"Bash","input":{{"command":"ls\nrm"}}}}]}}}}'
+while [ ! -e go ]; do sleep 0.02; done
+echo '{{"type":"result","is_error":false,"total_cost_usd":0.5,"usage":{{"input_tokens":1,"output_tokens":1}},"modelUsage":{{"a":{{"inputTokens":100,"outputTokens":7}},"b":{{"cacheReadInputTokens":20,"outputTokens":3}}}}}}'"#));
+    let engine = e.engine();
+    let mut agent = node("a", "ai-task", "Look at $THING");
+    agent.agent = Some("reviewer".into());
+    let mut pipeline = pipe(vec![agent], vec![]);
+    pipeline.variables.insert("THING".into(), "the code".into());
+    let id = launch_with(&engine, &e, &pipeline, &cli).await;
+
+    let view = when(&engine, &id, |v| v.agents.get("a").is_some_and(|w| w.tool_count == 2)).await;
+    let work = &view.agents["a"];
+    assert_eq!((work.agent.as_deref(), work.model.as_deref(), work.task.as_str()), (Some("reviewer"), Some("claude-opus-5-6"), "Look at the code"));
+    assert_eq!(work.read, 105, "a message in two parts is counted once");
+    let tools: Vec<_> = work.tools.iter().map(|t| (t.name.as_str(), t.target.as_str(), t.finished_at.is_some(), t.failed, t.parent.as_deref())).collect();
+    assert_eq!(tools, [("Read", "src/a.ts", true, true, None), ("Bash", "ls", false, false, Some("t1"))]);
+
+    std::fs::write(e.dir.join("go"), "").unwrap();
+    let past = end_of(&engine, &id).await;
+    assert_eq!((past.state.status.as_str(), past.agents["a"].tool_count), ("success", 2));
+    assert!(past.agents["a"].tools[1].finished_at.is_some());
+    let result = &past.state.node_results["a"];
+    assert_eq!(result.tokens, Some(crate::process::Tokens { input: 120, output: 10 }));
+    assert_eq!(result.output, "I look", "what a helper says is not the result");
+    assert!(past.logs["a"].iter().any(|l| l == "[tool] Read src/a.ts"), "{:?}", past.logs["a"]);
+}
+
+/// Three agents that wait for a file with their name.
+fn three_agents(e: &Env) -> (Pipeline, String) {
+    let cli = fake_cli(e, r#"name="$(cat)"
+echo '{"type":"assistant","message":{"id":"m","usage":{"input_tokens":50},"content":[]}}'
+echo "$name" >> started
+while [ ! -e "$name.go" ]; do sleep 0.02; done
+echo '{"type":"result","is_error":false,"result":"done","total_cost_usd":0.1}'"#);
+    let agents = ["a", "b", "c"].map(|id| node(id, "ai-task", id));
+    let after = [says("after_a"), says("after_b"), says("both")];
+    let edges = vec![edge("a", "after_a", None), edge("b", "after_b", None), edge("a", "both", None), edge("c", "both", None)];
+    (pipe(agents.into_iter().chain(after).collect(), edges), cli)
+}
+fn go_on(e: &Env, name: &str) {
+    std::fs::write(e.dir.join(format!("{name}.go")), "").unwrap();
+}
+
+#[tokio::test]
+async fn one_agent_is_stopped_without_disturbing_the_others() {
+    let e = env("stop-one").await;
+    let (pipeline, cli) = three_agents(&e);
+    let engine = e.engine();
+    let id = launch_with(&engine, &e, &pipeline, &cli).await;
+    when(&engine, &id, |_| read(&e, "started").lines().count() == 3).await;
+
+    engine.stop_step(&id, "a", false).await.unwrap();
+    let view = when(&engine, &id, |v| is(v, "a", NodeStatus::Cancelled)).await;
+    assert!(is(&view, "b", NodeStatus::Running) && is(&view, "c", NodeStatus::Running));
+    assert!(engine.stop_step(&id, "a", false).await.is_err(), "it is over");
+    go_on(&e, "b");
+    go_on(&e, "c");
+    let past = end_of(&engine, &id).await;
+    assert_eq!(past.state.status, "cancelled", "it can be resumed");
+    assert_eq!(past.state.node_results["a"].tokens.map(|t| t.input), Some(50), "what it had read is counted");
+    assert_eq!(read(&e, "out"), "after_b\n", "what needs the stopped one does not run");
+
+    // Only what is missing runs again
+    go_on(&e, "a");
+    let project = e.dir.to_string_lossy();
+    let id = engine.resume(&id, None, cli, project.to_string()).await.unwrap();
+    assert_eq!(end_of(&engine, &id).await.state.status, "success");
+    let mut out: Vec<_> = read(&e, "out").lines().map(String::from).collect();
+    out.sort();
+    assert_eq!(out, ["after_a", "after_b", "both"]);
+    assert_eq!(read(&e, "started").lines().filter(|l| *l != "a").count(), 2);
+}
+
+#[tokio::test]
+async fn an_agent_can_start_over() {
+    let e = env("start-over").await;
+    let (pipeline, cli) = three_agents(&e);
+    let engine = e.engine();
+    let id = launch_with(&engine, &e, &pipeline, &cli).await;
+    when(&engine, &id, |_| read(&e, "started").lines().count() == 3).await;
+    engine.stop_step(&id, "a", true).await.unwrap();
+    let view = when(&engine, &id, |_| read(&e, "started").lines().filter(|l| *l == "a").count() == 2).await;
+    assert!(is(&view, "a", NodeStatus::Running));
+    for name in ["a", "b", "c"] {
+        go_on(&e, name);
+    }
+    assert_eq!(end_of(&engine, &id).await.state.status, "success");
+}
+
+#[tokio::test]
+async fn a_step_stopped_inside_a_group_stops_what_needs_the_group() {
+    for (ty, text) in [("parallel", ""), ("loop", "1\n2")] {
+        let e = env(&format!("stop-in-{ty}")).await;
+        let waits = node("waits", "shell", "touch began; while :; do sleep 0.02; done");
+        let cleans = PipelineEdge { condition: Some("always".into()), ..edge("g", "cleans", None) };
+        let p = pipe(vec![group("g", ty, text, &["waits"]), waits, says("next"), says("cleans")], vec![edge("g", "next", None), cleans]);
+        let engine = e.engine();
+        let id = launch_with(&engine, &e, &p, "no-cli").await;
+        when(&engine, &id, |_| e.dir.join("began").exists()).await;
+        engine.stop_step(&id, "waits", false).await.unwrap();
+        let past = end_of(&engine, &id).await;
+        assert!(is(&past, "g", NodeStatus::Cancelled), "{ty}");
+        assert_eq!((past.state.status.as_str(), read(&e, "out").as_str()), ("cancelled", "cleans\n"), "{ty}");
+    }
+}
+
+#[tokio::test]
+async fn a_question_or_a_pause_does_not_prevent_from_stopping_a_step() {
+    let e = env("stop-question").await;
+    let engine = e.engine();
+    let p = pipe(vec![node("ask", "approval-gate", ""), node("slow", "shell", "touch began; sleep 30")], vec![]);
+    let id = launch_with(&engine, &e, &p, "no-cli").await;
+    when(&engine, &id, |v| !v.questions.is_empty() && e.dir.join("began").exists()).await;
+    engine.pause(&id, true).await.unwrap();
+    engine.stop_step(&id, "ask", false).await.unwrap();
+    engine.stop_step(&id, "slow", false).await.unwrap();
+    assert_eq!(end_of(&engine, &id).await.state.status, "cancelled");
 }

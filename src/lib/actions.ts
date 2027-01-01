@@ -5,7 +5,7 @@ import { useSettingsStore } from "../stores/settingsStore";
 import { useTriggerStore } from "../stores/triggerStore";
 import { useUIStore } from "../stores/uiStore";
 import { isFinished, type RunState, type TriggerView } from "../types/run";
-import { getPastRun, pauseRun } from "./tauri";
+import { getPastRun, pauseRun, stopStep } from "./tauri";
 import { addToast, logError } from "./errorReporter";
 
 /*
@@ -68,6 +68,10 @@ export const showRun = ({ run_id, status, pipeline_name, pipeline_id, project_pa
 type ShownRun = Pick<RunState, "run_id" | "status" | "pipeline_name" | "pipeline_id" | "project_path">;
 
 export const pause = (runId: string, paused: boolean) => attempt(paused ? "Pause" : "Continue", () => pauseRun(runId, paused));
+
+/** Stop one step of a run, the others go on. `again`: it starts over. */
+export const stopOne = (runId: string, step: string, again = false) =>
+  attempt(again ? "Start over" : "Stop", () => stopStep(runId, step, again));
 
 /** Let the open pipeline start by itself, or no longer. It follows the file: what is on screen is saved first. */
 export const allowTrigger = (on: boolean) =>

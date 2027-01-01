@@ -46,6 +46,10 @@ interface UIState {
   commandsOpen: boolean;
   setCommandsOpen: (open: boolean) => void;
 
+  /** The step followed in the monitor. */
+  watched: { run: string; step: string } | null;
+  watch: (watched: { run: string; step: string } | null) => void;
+
   panelView: PanelView | null;
   panelOpen: boolean;
   dockView: DockView;
@@ -100,6 +104,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
   commandsOpen: false,
   setCommandsOpen: (commandsOpen) => set({ commandsOpen }),
+
+  watched: null,
+  watch: (watched) => set({ watched }),
 
   panelView: null,
   panelOpen: false,

@@ -23,10 +23,36 @@ fn agents_dir(project_path: &str) -> PathBuf {
     Path::new(project_path).join(".claude").join("agents")
 }
 
+/// The header of an agent made for Claude Code (between two `---`), and what comes after.
+fn split_header(content: &str) -> (&str, &str) {
+    let text = content.trim_start_matches('\u{feff}').trim_start();
+    let Some(rest) = text.strip_prefix("---").filter(|rest| rest.starts_with(['\n', '\r'])) else { return ("", content) };
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            return (&rest[..at], &rest[at + line.len()..]);
+        }
+        at += line.len();
+    }
+    ("", content)
+}
+
+/// The `description` of a header, on one line or on the indented ones that follow.
+fn header_description(header: &str) -> Option<String> {
+    let mut lines = header.lines();
+    let first = lines.find_map(|line| line.strip_prefix("description:"))?.trim();
+    let first = if first.starts_with(['>', '|']) { "" } else { first };
+    let more = lines.take_while(|line| line.starts_with([' ', '\t'])).map(str::trim);
+    let whole = std::iter::once(first).chain(more).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+    let bare = ['"', '\''].iter().find_map(|q| whole.strip_prefix(*q)?.strip_suffix(*q)).unwrap_or(&whole).to_string();
+    (!bare.is_empty()).then_some(bare)
+}
+
 fn extract_description(content: &str) -> String {
-    // Skip leading blank lines and headings, grab the first meaningful paragraph
-    let mut lines = content.lines().peekable();
-    let mut description = String::new();
+    let (header, content) = split_header(content);
+    let mut description = header_description(header).unwrap_or_default();
+    // Without one: skip leading blank lines and headings, grab the first meaningful paragraph
+    let mut lines = if description.is_empty() { content } else { "" }.lines().peekable();
 
     while let Some(line) = lines.next() {
         let trimmed = line.trim();
@@ -176,6 +202,20 @@ pub fn create_agent(project_path: String, name: String, content: String) -> Resu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_description_is_read_from_the_header_or_from_the_text() {
+        for (content, expected) in [
+            ("---\nname: x\ndescription: Finds mistakes\nmodel: opus\n---\n\nYou review.\n", "Finds mistakes"),
+            ("---\r\ndescription: \"Finds: mistakes\"\r\n---\r\nYou review.\r\n", "Finds: mistakes"),
+            ("---\ndescription: >\n  Finds\n  mistakes\nname: x\n---\nYou review.\n", "Finds mistakes"),
+            ("---\nname: x\n---\n# Title\n\nYou review.\n", "You review."),
+            ("# Title\n\nYou review\neverything.\n\nMore.\n", "You review everything."),
+            ("---\nnever closed\n", "--- never closed"),
+        ] {
+            assert_eq!(super::extract_description(content), expected, "{content:?}");
+        }
+    }
+
     #[test]
     fn agents_with_accented_descriptions_are_listed() {
         let dir = std::env::temp_dir().join(format!("agentflow-agents-{}", std::process::id()));

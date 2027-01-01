@@ -2,6 +2,7 @@
 //! comes, and can build it again from the file: after a reload, or long after the end.
 
 use crate::engine::Events;
+use crate::work::{Progress, Work};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -87,6 +88,7 @@ fn entry(name: &str, payload: &Value) -> Option<Value> {
     match name {
         "node-log" => Some(json!({ "event": "log", "node_id": payload["node_id"], "lines": [payload["line"]] })),
         "node-log-batch" => Some(json!({ "event": "log", "node_id": payload["node_id"], "lines": payload["lines"] })),
+        "agent-update" => Some(json!({ "event": "agent", "node_id": payload["node_id"], "progress": payload["progress"] })),
         "run-update-delta" if result.is_object() => Some(json!({
             "event": "step", "node_id": result["node_id"], "name": result["node_name"], "status": result["status"],
             "started_at": result["started_at"],
@@ -104,6 +106,8 @@ fn entry(name: &str, payload: &Value) -> Option<Value> {
 pub struct Told {
     /// The last lines of each step.
     pub logs: HashMap<String, VecDeque<String>>,
+    /// What each AI step did.
+    pub agents: HashMap<String, Work>,
     /// Steps that started and did not end: name and start.
     pub unfinished: HashMap<String, (String, Option<String>)>,
 }
@@ -125,11 +129,22 @@ pub fn read(path: &Path, until: u64) -> Told {
                 kept.extend(entry["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(String::from)));
                 kept.drain(..kept.len().saturating_sub(MAX_LINES));
             }
+            Some("agent") => {
+                let work = told.agents.entry(node.into()).or_default();
+                let progress = entry["progress"].as_array().into_iter().flatten();
+                // One that only a newer version knows is left out.
+                progress.filter_map(|p| serde_json::from_value::<Progress>(p.clone()).ok()).for_each(|p| work.add(p));
+            }
             Some("step") if entry["status"] == "Running" => {
                 let text = |key: &str| entry[key].as_str().map(String::from);
                 told.unfinished.insert(node.into(), (text("name").unwrap_or_default(), text("started_at")));
             }
-            Some("step") => drop(told.unfinished.remove(node)),
+            Some("step") => {
+                told.unfinished.remove(node);
+                if let Some(work) = told.agents.get_mut(node) {
+                    work.close();
+                }
+            }
             _ => {}
         }
     }

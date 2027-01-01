@@ -1,5 +1,6 @@
 //! Starts, resumes, stops and shows runs. See `runner` for what happens inside one.
 
+use crate::work::Work;
 use crate::how::How;
 use crate::pipelines::{read_project_pipelines, Pipeline, PipelineNode};
 use crate::runner::{self, PriorStep, Run};
@@ -29,6 +30,13 @@ pub enum NodeStatus {
     Failed,
     Skipped,
     Cancelled,
+}
+
+impl NodeStatus {
+    /// It did not do what it had to: nothing that needs it can go on.
+    pub fn is_problem(&self) -> bool {
+        matches!(self, NodeStatus::Failed | NodeStatus::Cancelled)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +129,18 @@ pub struct ActiveRun {
     pub pause_tx: tokio::sync::watch::Sender<bool>,
     /// Time spent paused, and since when.
     pub paused: Arc<std::sync::Mutex<(Duration, Option<Instant>)>>,
+    pub orders: Orders,
+}
+
+/// What the user asked of the steps that are running, by id. Several turns of a loop may run
+/// the same one.
+pub type Orders = Arc<std::sync::Mutex<HashMap<String, Vec<Arc<Order>>>>>;
+
+/// How to reach one step that is running.
+pub struct Order {
+    pub stop: tokio::sync::watch::Sender<bool>,
+    /// Stopped to start over, not for good.
+    pub again: std::sync::atomic::AtomicBool,
 }
 
 pub type ActiveRunHandle = Arc<Mutex<Option<ActiveRun>>>;
@@ -131,6 +151,8 @@ pub struct RunView {
     pub state: RunState,
     /// The last lines of each step.
     pub logs: HashMap<String, std::collections::VecDeque<String>>,
+    /// What each AI step did.
+    pub agents: HashMap<String, Work>,
     pub questions: Vec<serde_json::Value>,
     /// Number of the last event it contains.
     pub seq: u64,
@@ -428,8 +450,8 @@ impl Engine {
         let file = self.logs.as_deref().map(|folder| journal::path(folder, &run_id));
         let journal = Arc::new(Journal::new(self.events.clone(), file.as_deref()));
         let target = target(&project_path, &pipeline);
-        let active = Arc::new(Mutex::new(Some(ActiveRun { state, questions: HashMap::new(), cancel_tx, pause_tx, paused: Default::default() })));
-        let paused = active.lock().await.as_ref().map(|a| a.paused.clone()).unwrap_or_default();
+        let active = Arc::new(Mutex::new(Some(ActiveRun { state, questions: HashMap::new(), cancel_tx, pause_tx, paused: Default::default(), orders: Default::default() })));
+        let (paused, orders) = active.lock().await.as_ref().map(|a| (a.paused.clone(), a.orders.clone())).unwrap_or_default();
         let run = Run {
             journal: journal.clone(),
             pool: self.pool.clone(),
@@ -446,6 +468,8 @@ impl Engine {
             secrets: Default::default(),
             confirmed: Default::default(),
             lanes: Default::default(),
+            works: Default::default(),
+            orders,
         };
         let waiting = Some(Ready { run, pipeline, inputs });
         line.entries.push(Entry { id: run_id.clone(), target, active: active.clone(), journal: journal.clone(), waiting });
@@ -547,6 +571,19 @@ impl Engine {
         Ok(())
     }
 
+    /// Stop one step that is running, and nothing else. `again`: to start it over.
+    pub async fn stop_step(&self, run_id: &str, node_id: &str, again: bool) -> Result<(), String> {
+        let active = self.active(run_id).await.ok_or("This run is over")?;
+        let active = active.lock().await;
+        let orders = active.as_ref().ok_or("This run is over")?.orders.lock().unwrap_or_else(|e| e.into_inner());
+        let running = orders.get(node_id).filter(|all| !all.is_empty()).ok_or("This step is not running")?;
+        for order in running {
+            order.again.store(again, std::sync::atomic::Ordering::SeqCst);
+            order.stop.send_replace(true);
+        }
+        Ok(())
+    }
+
     pub async fn set_limit(&self, limit: usize) {
         let mut line = self.line.lock().await;
         line.limit = limit.max(1);
@@ -606,11 +643,12 @@ impl Engine {
             let Some(active) = active.as_ref() else { continue };
             let questions = active.questions.values().map(|q| q.asked.clone()).collect();
             // Its state only changes along with an event, under the same lock.
-            views.push(RunView { state: active.state.clone(), logs: HashMap::new(), questions, seq: entry.journal.position() });
+            views.push(RunView { state: active.state.clone(), logs: HashMap::new(), agents: HashMap::new(), questions, seq: entry.journal.position() });
         }
         drop(line);
         for view in &mut views {
-            view.logs = self.told(&view.state.run_id, view.seq).await.logs;
+            let told = self.told(&view.state.run_id, view.seq).await;
+            (view.logs, view.agents) = (told.logs, told.agents);
         }
         views
     }
@@ -663,7 +701,7 @@ impl Engine {
             total_cost_usd: row.cost_usd,
             how: row.how,
         };
-        Ok(RunView { state, logs: told.logs, questions: Vec::new(), seq: u64::MAX >> 11 })
+        Ok(RunView { state, logs: told.logs, agents: told.agents, questions: Vec::new(), seq: u64::MAX >> 11 })
     }
 
     /// To call once, when the app starts: runs it left unfinished are recorded as interrupted,

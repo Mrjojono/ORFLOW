@@ -50,9 +50,11 @@ A workflow with a trigger starts by itself only after you turn it on, on this co
 
 ### Know what needs you
 
-The monitor shows what runs in all your projects, the questions that wait for your answer, and the workflows that a problem stopped, with the step to look at. The settings of a step and the output of a run stay visible side by side, in panels you can resize. `Ctrl+K` finds a workflow, a page or an action.
+The monitor shows what runs in all your projects, the questions that wait for your answer, and the workflows that a problem stopped, with the step to look at. Each agent at work has its line: what it is doing, for how long, and how much it has read. Open it to see its task, the tools it uses and its log, then stop it or start it over without touching the others. The settings of a step and the output of a run stay visible side by side, in panels you can resize. `Ctrl+K` finds a workflow, a page or an action.
 
 ![The monitor: a question waiting, two projects running at once](docs/images/monitor.png)
+
+![One agent at work: its task, its tools and its log](docs/images/agent.png)
 
 ### Keep track of costs
 

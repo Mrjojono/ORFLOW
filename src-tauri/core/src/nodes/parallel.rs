@@ -15,10 +15,10 @@ impl NodeKind for Parallel {
     fn run<'a>(&'a self, step: &'a Step) -> Boxed<'a, Outcome> {
         Box::pin(async {
             let done = step.run_children(step.context.clone(), false).await;
-            let outcome = if done.failed() {
-                Outcome::new(NodeStatus::Failed, "Parallel group failed")
-            } else {
-                Outcome::new(NodeStatus::Success, "Parallel group completed")
+            let outcome = match done.problem() {
+                Some(NodeStatus::Cancelled) => Outcome::new(NodeStatus::Cancelled, "One of its steps was stopped"),
+                Some(_) => Outcome::new(NodeStatus::Failed, "Parallel group failed"),
+                None => Outcome::new(NodeStatus::Success, "Parallel group completed"),
             };
             step.keep(done);
             outcome
