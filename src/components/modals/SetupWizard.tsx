@@ -20,7 +20,7 @@ type StepStatus = "pending" | "checking" | "passed" | "failed";
 
 const STEP_LABELS = [
   "Claude CLI",
-  "Authentication",
+  "Version",
   "Project",
   "Confirmation",
 ] as const;
@@ -56,7 +56,7 @@ export default function SetupWizard({
     initialCliPath,
   );
   const [cliVersion, setCliVersion] = useState<string | null>(null);
-  const [authStatus, setAuthStatus] = useState<StepStatus>("pending");
+  const [runsStatus, setRunsStatus] = useState<StepStatus>("pending");
   const [projectStatus, setProjectStatus] = useState<StepStatus>("pending");
   const [selectedProjectPath, setSelectedProjectPath] = useState<string | null>(
     initialProjectPath,
@@ -77,7 +77,7 @@ export default function SetupWizard({
       setCliStatus("pending");
       setCliPathDetected(initialCliPath);
       setCliVersion(null);
-      setAuthStatus("pending");
+      setRunsStatus("pending");
       setProjectStatus("pending");
       setSelectedProjectPath(initialProjectPath);
       setSelectedProjectName(
@@ -122,30 +122,30 @@ export default function SetupWizard({
     }
   }, [step, cliStatus]);
 
-  // ---- Step 1: Authentication Check ----
-  // Reuse CLI version from step 0 — a valid version implies the CLI is functional
-  const checkAuth = useCallback(() => {
-    setAuthStatus("checking");
+  // ---- Step 1: Does it run? ----
+  // It gave its version in step 0. This does not say whether the user is signed in.
+  const checkRuns = useCallback(() => {
+    setRunsStatus("checking");
     if (cliVersion) {
-      setAuthStatus("passed");
+      setRunsStatus("passed");
     } else {
-      setAuthStatus("failed");
+      setRunsStatus("failed");
     }
   }, [cliVersion]);
 
   useEffect(() => {
-    if (isOpen && step === 1 && authStatus === "pending") {
-      checkAuth();
+    if (isOpen && step === 1 && runsStatus === "pending") {
+      checkRuns();
     }
-  }, [isOpen, step, authStatus, checkAuth]);
+  }, [isOpen, step, runsStatus, checkRuns]);
 
-  // Auto-advance from step 1 when auth is good
+  // Auto-advance from step 1 when it runs
   useEffect(() => {
-    if (step === 1 && authStatus === "passed") {
+    if (step === 1 && runsStatus === "passed") {
       const timer = setTimeout(() => setStep(2), AUTO_ADVANCE_MS);
       return () => clearTimeout(timer);
     }
-  }, [step, authStatus]);
+  }, [step, runsStatus]);
 
   // ---- Step 2: Project Selection ----
   useEffect(() => {
@@ -223,7 +223,7 @@ export default function SetupWizard({
               onClick={() => setStep((s) => s + 1)}
               disabled={
                 (step === 0 && cliStatus !== "passed") ||
-                (step === 1 && authStatus !== "passed") ||
+                (step === 1 && runsStatus !== "passed") ||
                 (step === 2 && projectStatus !== "passed")
               }
             >
@@ -297,45 +297,45 @@ export default function SetupWizard({
           </div>
         )}
 
-        {/* ---- Step 1: Authentication ---- */}
+        {/* ---- Step 1: Does it run? ---- */}
         {step === 1 && (
           <div className="flex flex-col items-center gap-4 text-center">
-            <StepIcon status={authStatus} />
+            <StepIcon status={runsStatus} />
             <div>
-              <h3 className="text-sm font-medium text-foreground">Authentication</h3>
-              {authStatus === "checking" && (
-                <p className="mt-1 text-xs text-muted">Checking authentication...</p>
+              <h3 className="text-sm font-medium text-foreground">Claude Code</h3>
+              {runsStatus === "checking" && (
+                <p className="mt-1 text-xs text-muted">Checking that it runs...</p>
               )}
-              {authStatus === "passed" && (
-                <p className="mt-1 text-xs text-muted">Authenticated and ready</p>
+              {runsStatus === "passed" && (
+                <p className="mt-1 text-xs text-muted">It runs on this computer</p>
               )}
-              {authStatus === "failed" && (
+              {runsStatus === "failed" && (
                 <>
                   <p className="mt-1 text-xs text-muted">
-                    Claude Code does not appear to be signed in. Please sign in via the CLI first.
+                    Claude Code was found, but it did not give its version. Try “claude --version” in a terminal.
                   </p>
                   <div className="mt-4 flex items-center justify-center gap-2">
                     <Button
                       variant="outline"
                       onClick={async () => {
-                        setAuthStatus("checking");
+                        setRunsStatus("checking");
                         try {
                           const result = await detectClaudeCliDetailed();
                           if (result.version) {
                             setCliVersion(result.version);
-                            setAuthStatus("passed");
+                            setRunsStatus("passed");
                           } else {
-                            setAuthStatus("failed");
+                            setRunsStatus("failed");
                           }
                         } catch {
-                          setAuthStatus("failed");
+                          setRunsStatus("failed");
                         }
                       }}
                     >
-                      I've signed in
+                      Check again
                     </Button>
                     <ButtonLink href={INSTALL_GUIDE} target="_blank" rel="noopener noreferrer">
-                      Sign in to Claude
+                      Installation guide
                       <ExternalLink className="!size-3.5" />
                     </ButtonLink>
                   </div>
@@ -386,6 +386,9 @@ export default function SetupWizard({
                 </div>
               ))}
             </dl>
+            <p className="text-center text-xs text-subtle">
+              Your sign-in to Claude is not checked here. If you never signed in, run “claude” in a terminal first.
+            </p>
           </div>
         )}
       </DialogBody>
