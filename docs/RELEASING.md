@@ -50,8 +50,10 @@ The app refuses any update that is not signed with this key. **If it is lost, pe
 7. Publish the draft. This is what makes it public:
 
    ```bash
-   gh release edit v0.3.0-beta.2 --repo Mrjojono/ORFLOW --draft=false
+   gh release edit v0.3.0-beta.2 --repo Mrjojono/ORFLOW --draft=false --prerelease=false --latest
    ```
+
+   While there is no final version, a beta is marked as the latest one: GitHub only shows that one on the home page. The app does not look at this mark.
 
 8. The workflow **Announce an update** then changes the lists that the app reads. They are in a release named `updates`, which it creates the first time, with a tag of the same name. Check the result:
 

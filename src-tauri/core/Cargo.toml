@@ -1,6 +1,6 @@
 [package]
 name = "orflow-core"
-version = "0.3.0-beta.1"
+version = "0.3.0-beta.2"
 description = "The engine of ORFLOW, without its window"
 license = "MIT"
 repository = "https://github.com/Mrjojono/ORFLOW"

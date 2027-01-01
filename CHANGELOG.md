@@ -7,7 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions up to 0.2.2 are those of the original project, [jadessoriano/agent-flow](https://github.com/jadessoriano/agent-flow). This project goes on from there.
 
-## [Unreleased]
+## [0.3.0-beta.2] - 2027-01-01
+
+### Before you install it
+
+- This is a beta. It was tried on Linux, with a stand-in for Claude Code and for the model services: tell us what happens with the real ones
+- Nobody has tried the Windows and macOS packages. They are not signed with a paid certificate, so both systems warn before the first start. On Windows, commands need `bash`, for instance the one of Git
+
+### Which file
+
+| System | File |
+|---|---|
+| Debian, Ubuntu | `_amd64.deb` |
+| Other Linux | `_amd64.AppImage` |
+| Windows 10 and 11 | `_x64-setup.exe` |
+| macOS on Apple silicon | `_aarch64.dmg` |
+
+The other files are for the updates of the app.
 
 ### Changed
 

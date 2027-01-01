@@ -3292,7 +3292,7 @@ dependencies = [
 
 [[package]]
 name = "orflow"
-version = "0.3.0-beta.1"
+version = "0.3.0-beta.2"
 dependencies = [
  "chrono",
  "log",
@@ -3312,7 +3312,7 @@ dependencies = [
 
 [[package]]
 name = "orflow-core"
-version = "0.3.0-beta.1"
+version = "0.3.0-beta.2"
 dependencies = [
  "anthropic",
  "chrono",
