@@ -12,7 +12,7 @@ ORFLOW is a desktop app. You draw a workflow on a canvas, mixing [Claude Code](h
 
 ## Download
 
-**[Get the latest version](https://github.com/Mrjojono/ORFLOW/releases)** for [Linux](docs/USER-GUIDE.md), Windows or macOS (Apple silicon). Nobody has tried the Windows and macOS packages yet: [tell us](https://github.com/Mrjojono/ORFLOW/issues) how it goes.
+**[Get the latest version](https://github.com/Mrjojono/worknest/releases)** for [Linux](docs/USER-GUIDE.md), Windows or macOS (Apple silicon). Nobody has tried the Windows and macOS packages yet: [tell us](https://github.com/Mrjojono/worknest/issues) how it goes.
 
 ## What it does
 
@@ -106,7 +106,7 @@ Workflows are JSON files and agents are standard Claude Code Markdown files. Bot
 | 10 | Agents and model services (GitHub, webhooks, n8n and MCP come after 1.0) | In progress |
 | 11 | Quality, release | First beta published, 1.0 after real use |
 
-Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). Packages are on the [releases page](https://github.com/Mrjojono/ORFLOW/releases). They are betas: the app is tried on Linux only, and nobody has tried the Windows and macOS packages yet. What changed since the original project is in the [changelog](CHANGELOG.md).
+Details are in the [sprint plan](docs/audit/09-sprint-plan.md) and the [audit](docs/audit/08-recommendations.md) (in French). Packages are on the [releases page](https://github.com/Mrjojono/worknest/releases). They are betas: the app is tried on Linux only, and nobody has tried the Windows and macOS packages yet. What changed since the original project is in the [changelog](CHANGELOG.md).
 
 ## Getting Started
 
@@ -125,8 +125,8 @@ The [user guide](docs/USER-GUIDE.md) explains how to install ORFLOW, make a firs
 ### Installation
 
 ```bash
-git clone https://github.com/Mrjojono/ORFLOW.git
-cd orflow
+git clone https://github.com/Mrjojono/worknest.git
+cd worknest
 npm install
 ```
 
@@ -288,4 +288,4 @@ AI Task steps go through Claude Code, with your own settings, MCP servers and sk
 
 [MIT License](LICENSE), copyright (c) 2026 Jade Soriano.
 
-The author of the [original project](https://github.com/jadessoriano/agent-flow) is not involved in this one: report problems [here](https://github.com/Mrjojono/ORFLOW/issues).
+The author of the [original project](https://github.com/jadessoriano/agent-flow) is not involved in this one: report problems [here](https://github.com/Mrjojono/worknest/issues).

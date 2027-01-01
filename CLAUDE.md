@@ -5,7 +5,7 @@ Visual pipeline builder and runner for Claude Code agents.
 ## Project Structure
 
 ```
-orflow/
+worknest/
 ├── src/                    # React frontend (TypeScript)
 │   ├── components/
 │   │   ├── canvas/         # React Flow canvas, BaseNode, NodeIcons, NodeConfig

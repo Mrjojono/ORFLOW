@@ -56,7 +56,7 @@ describe("a release", () => {
   it("lists the packages by what installed the app", () => {
     const list = makeList(folder());
     expect(Object.keys(list.platforms)).toEqual(["linux-x86_64-appimage", "linux-x86_64-deb", "windows-x86_64-nsis", "darwin-aarch64-app"]);
-    expect(list.platforms["linux-x86_64-deb"].url).toBe("https://github.com/Mrjojono/ORFLOW/releases/download/v1.0.0/ORFLOW_1.0.0_amd64.deb");
+    expect(list.platforms["linux-x86_64-deb"].url).toBe("https://github.com/Mrjojono/worknest/releases/download/v1.0.0/ORFLOW_1.0.0_amd64.deb");
   });
 
   it("is refused if a package is missing, changed, or signed by another key or for another version", () => {

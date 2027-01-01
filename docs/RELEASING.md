@@ -17,8 +17,8 @@ The app refuses any update that is not signed with this key. **If it is lost, pe
 4. Give the private key to GitHub. The second command asks for the password:
 
    ```bash
-   gh secret set TAURI_SIGNING_PRIVATE_KEY --repo Mrjojono/ORFLOW < ~/.tauri/agentflow.key
-   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo Mrjojono/ORFLOW
+   gh secret set TAURI_SIGNING_PRIVATE_KEY --repo Mrjojono/worknest < ~/.tauri/agentflow.key
+   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo Mrjojono/worknest
    ```
 
 5. Check that GitHub Actions are enabled on the repository (**Actions** tab), and that "immutable releases" is off in its settings: the lists of versions are replaced each time.
@@ -50,7 +50,7 @@ The app refuses any update that is not signed with this key. **If it is lost, pe
 7. Publish the draft. This is what makes it public:
 
    ```bash
-   gh release edit v0.3.0-beta.2 --repo Mrjojono/ORFLOW --draft=false --prerelease=false --latest
+   gh release edit v0.3.0-beta.2 --repo Mrjojono/worknest --draft=false --prerelease=false --latest
    ```
 
    While there is no final version, a beta is marked as the latest one: GitHub only shows that one on the home page. The app does not look at this mark.
@@ -58,7 +58,7 @@ The app refuses any update that is not signed with this key. **If it is lost, pe
 8. The workflow **Announce an update** then changes the lists that the app reads. They are in a release named `updates`, which it creates the first time, with a tag of the same name. Check the result:
 
    ```bash
-   curl -L https://github.com/Mrjojono/ORFLOW/releases/download/updates/beta.json
+   curl -L https://github.com/Mrjojono/worknest/releases/download/updates/beta.json
    ```
 
    The first time, look for updates from the version before, if there is one.

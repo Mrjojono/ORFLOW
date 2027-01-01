@@ -1,7 +1,7 @@
 import { useErrorLogStore } from "../stores/errorLogStore";
 import { useUIStore } from "../stores/uiStore";
 
-const ISSUES_URL = "https://github.com/Mrjojono/ORFLOW/issues/new";
+const ISSUES_URL = "https://github.com/Mrjojono/worknest/issues/new";
 
 export function logError(message: string, context?: string) {
   const fullMessage = context ? `${message} [${context}]` : message;

@@ -7,7 +7,7 @@ version = "0.3.0-beta.2"
 description = "Visual management of Claude Code agent pipelines"
 authors = ["ORFLOW"]
 license = "MIT"
-repository = "https://github.com/Mrjojono/ORFLOW"
+repository = "https://github.com/Mrjojono/worknest"
 edition = "2021"
 rust-version = "1.94.1"
 

@@ -230,7 +230,7 @@ mod tests {
     fn the_config_reads_lists_of_the_fork_and_asks_for_signed_versions() {
         let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let updater = &config["plugins"]["updater"];
-        assert_eq!(updater["endpoints"][0], "https://github.com/Mrjojono/ORFLOW/releases/download/updates/stable.json");
+        assert_eq!(updater["endpoints"][0], "https://github.com/Mrjojono/worknest/releases/download/updates/stable.json");
         assert_eq!(updater["requireSignedVersion"], true);
         assert!(updater.get("dangerousInsecureTransportProtocol").is_none());
         assert!(updater["pubkey"].is_string());

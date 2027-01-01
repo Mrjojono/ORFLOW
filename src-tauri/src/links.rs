@@ -2,7 +2,7 @@
 
 use tauri::Url;
 
-const ALLOWED: [&str; 2] = ["https://github.com/Mrjojono/ORFLOW/", "https://docs.anthropic.com/"];
+const ALLOWED: [&str; 2] = ["https://github.com/Mrjojono/worknest/", "https://docs.anthropic.com/"];
 
 fn checked(link: &str) -> Result<Url, String> {
     Url::parse(link)
@@ -49,12 +49,12 @@ mod tests {
 
     #[test]
     fn only_our_pages_can_be_opened() {
-        for link in ["https://github.com/Mrjojono/ORFLOW/issues/new?title=a", "https://docs.anthropic.com/en/docs/claude-code"] {
+        for link in ["https://github.com/Mrjojono/worknest/issues/new?title=a", "https://docs.anthropic.com/en/docs/claude-code"] {
             assert!(checked(link).is_ok(), "{link}");
         }
         for link in [
-            "https://github.com/Mrjojono/ORFLOW/../../someone/else",
-            "https://github.com/Mrjojono/ORFLOW-other/",
+            "https://github.com/Mrjojono/worknest/../../someone/else",
+            "https://github.com/Mrjojono/worknest-other/",
             "https://docs.anthropic.com.example.com/",
             "https://docs.anthropic.com@example.com/",
             "http://docs.anthropic.com/",

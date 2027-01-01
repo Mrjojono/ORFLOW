@@ -11,7 +11,7 @@
 
 You need [Claude Code](https://docs.anthropic.com/en/docs/claude-code), installed and signed in, for the AI Task steps. The other steps work without it. Git steps need Git, and Shell steps need bash.
 
-Packages are on the [releases page](https://github.com/Mrjojono/ORFLOW/releases) once a version is published. Until then, [run it from source](../README.md#getting-started).
+Packages are on the [releases page](https://github.com/Mrjojono/worknest/releases) once a version is published. Until then, [run it from source](../README.md#getting-started).
 
 | System | File | State |
 |---|---|---|
@@ -108,4 +108,4 @@ To keep a copy, close the app and copy the data folder. Do it before you try a b
 - **A step is blocked or asks each time**: see the rules of the project.
 - **A secret cannot be saved**: on Linux, check that a keychain is running and unlocked.
 - **The update fails**: with an AppImage, check that you can write in its folder. Otherwise download the new version from the releases page; your data is kept.
-- **Anything else**: open **Errors** in the studio, and [tell us](https://github.com/Mrjojono/ORFLOW/issues) with what it says. Read it first: it can hold names of files of your project.
+- **Anything else**: open **Errors** in the studio, and [tell us](https://github.com/Mrjojono/worknest/issues) with what it says. Read it first: it can hold names of files of your project.
