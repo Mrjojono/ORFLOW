@@ -84,7 +84,8 @@ pub struct Draft {
     pub key: Option<String>,
 }
 
-/// Where keys are kept.
+/// Where keys are kept. Each one under the service and the server it was given for: whatever
+/// happens to `providers.json`, it cannot be sent to another one.
 pub trait Keys: Send + Sync {
     fn read(&self, id: &str) -> Result<String, String>;
     fn write(&self, id: &str, key: &str) -> Result<(), String>;
@@ -160,6 +161,10 @@ impl Providers {
     /// A file that cannot be read is never replaced.
     fn change<T>(&self, change: impl FnOnce(&mut Saved) -> Result<T, String>) -> Result<T, String> {
         let _one = self.writing.lock().unwrap_or_else(|e| e.into_inner());
+        self.change_now(change)
+    }
+
+    fn change_now<T>(&self, change: impl FnOnce(&mut Saved) -> Result<T, String>) -> Result<T, String> {
         let mut saved = self.read()?;
         let done = change(&mut saved)?;
         let file = self.file.as_ref().ok_or("Nothing can be kept on this computer")?;
@@ -216,7 +221,10 @@ impl Providers {
         if key.is_some_and(|k| k.contains(char::is_whitespace) || !k.is_ascii()) {
             return Err("This key cannot be right: a key has no space and no accent".into());
         }
-        self.change(|saved| {
+        let _one = self.writing.lock().unwrap_or_else(|e| e.into_inner());
+        // Keys that are used if it is saved, and only if it is not
+        let (mut new, mut old) = (None, None);
+        let done = self.change_now(|saved| {
             let has_key = |had: bool| key.map_or(had, |k| !k.is_empty());
             let keep = |id: &str| match key {
                 None => Ok(()),
@@ -241,13 +249,17 @@ impl Providers {
                 Some(id) => id,
                 None => new_id(name, &saved.services),
             };
-            let old = saved.services.iter().position(|s| s.id == id);
-            let had = old.map(|i| &saved.services[i]);
+            let place = saved.services.iter().position(|s| s.id == id);
+            let had = place.map(|i| &saved.services[i]);
             // A key was given for one server: never send it to another one.
             if had.is_some_and(|s| s.key && origin(&s.address) != origin(&address)) && key.is_none() {
                 return Err("The address leads to another server: type the key again, or remove it".into());
             }
-            keep(&id)?;
+            let (entry, before) = (key_of(&id, &address), had.filter(|s| s.key).map(|s| key_of(&id, &s.address)));
+            if key.is_some() && before.as_ref() != Some(&entry) {
+                (new, old) = (Some(entry.clone()), before);
+            }
+            keep(&entry)?;
             let service = Service {
                 name: name.into(),
                 key: has_key(had.is_some_and(|s| s.key)),
@@ -255,12 +267,18 @@ impl Providers {
                 address,
                 id: id.clone(),
             };
-            match old {
+            match place {
                 Some(i) => saved.services[i] = service,
                 None => saved.services.push(service),
             }
             Ok(id)
-        })
+        });
+        if let Some(unused) = if done.is_ok() { old } else { new } {
+            if let Err(e) = self.keys.remove(&unused) {
+                log::warn!("A key that is not used any more is still in the keychain: {}", e);
+            }
+        }
+        done
     }
 
     /// With its key.
@@ -268,8 +286,8 @@ impl Providers {
         let own = self.clone();
         blocking(move || {
             own.change(|saved| {
-                if saved.services.iter().any(|s| s.id == id && s.key) {
-                    own.keys.remove(&id).map_err(|e| format!("Its key was not removed: {}", e))?;
+                if let Some(service) = saved.services.iter().find(|s| s.id == id && s.key) {
+                    own.keys.remove(&key_of(&id, &service.address)).map_err(|e| format!("Its key was not removed: {}", e))?;
                 }
                 saved.services.retain(|s| s.id != id);
                 saved.off.remove(&id);
@@ -288,7 +306,7 @@ impl Providers {
     }
 
     async fn access(&self, service: Service) -> Result<Access, String> {
-        let key = if service.key { Some(self.key(&service.id, &service.name).await?) } else { None };
+        let key = if service.key { Some(self.key(&key_of(&service.id, &service.address), &service.name).await?) } else { None };
         Ok(Access { name: service.name, address: service.address, key })
     }
 
@@ -363,6 +381,11 @@ fn address(typed: &str) -> Result<String, String> {
 
 fn origin(address: &str) -> Option<String> {
     Url::parse(address).ok().map(|url| url.origin().ascii_serialization())
+}
+
+/// Where the key of a service is kept.
+fn key_of(id: &str, address: &str) -> String {
+    format!("{}@{}", id, origin(address).unwrap_or_default())
 }
 
 /// Anyone on the way can read what is sent there.
@@ -458,6 +481,29 @@ pub mod tests {
         assert_eq!(all.open(&id).await.unwrap().address, "https://one.example/v1");
         all.save(draft(Some(&id), "A", "https://two.example/v1", Some(""))).await.unwrap();
         assert_eq!(all.open(&id).await.unwrap().key, None);
+    }
+
+    /// The disk is full, or the folder is protected.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_that_is_not_saved_leaves_each_server_its_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = folder();
+        let (all, keys) = for_tests(dir.0.clone());
+        let id = all.save(draft(None, "A", "https://one.example/v1", Some("key-of-one"))).await.unwrap();
+        let protect = |mode| std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(mode)).unwrap();
+        protect(0o555);
+        let moved = all.save(draft(Some(&id), "A", "https://two.example/v1", Some("key-of-two"))).await;
+        let added = all.save(draft(None, "B", "https://three.example/v1", Some("key-of-three"))).await;
+        protect(0o755);
+        assert!(moved.is_err() && added.is_err());
+        let now = all.open(&id).await.unwrap();
+        assert_eq!((now.address.as_str(), now.key.as_deref()), ("https://one.example/v1", Some("key-of-one")));
+        assert_eq!(keys.0.lock().unwrap().len(), 1, "a key that is not used is left behind");
+        // Once it is saved, the key of the server that is left goes away
+        all.save(draft(Some(&id), "A", "https://two.example/v1", Some("key-of-two"))).await.unwrap();
+        assert_eq!(all.open(&id).await.unwrap().key.as_deref(), Some("key-of-two"));
+        assert_eq!(keys.0.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

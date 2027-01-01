@@ -617,8 +617,7 @@ pub async fn generate_pipeline(
     let full_prompt = format!("{}{}\"\n\nRespond with ONLY the JSON object.", schema, prompt);
 
     let runtime = runtimes::usual();
-    let program = if cli_path.is_empty() { runtime.program() } else { &cli_path };
-    let mut command = runtime.command(program, &runtimes::Work::default(), &projects::policy(&project_path)?);
+    let mut command = runtime.command(&runtimes::to_start(&cli_path), &runtimes::Work::default(), &projects::policy(&project_path)?);
     command.current_dir(&project_path);
     let messages = Arc::new(Mutex::new(Vec::new()));
     let heard = messages.clone();

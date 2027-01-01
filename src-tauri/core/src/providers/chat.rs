@@ -8,6 +8,9 @@ use reqwest::{header, redirect, Client, RequestBuilder, Response, StatusCode};
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// A shorter key is a word that local services ask for, such as `ollama`: hiding it would
+/// damage their answers.
+const REAL_KEY: usize = 12;
 /// Longest answer that is read.
 const MAX_ANSWER: usize = 8 * 1024 * 1024;
 
@@ -52,6 +55,17 @@ impl Access {
         }
     }
 
+    /// The same for what a model wrote.
+    fn hide_in_answer(&self, text: &str) -> String {
+        let is_secret = self.key.as_ref().is_some_and(|k| k.len() >= REAL_KEY);
+        if is_secret { self.hide(text) } else { text.to_string() }
+    }
+
+    /// Hidden before it is cut: half a key would not be recognised.
+    fn told(&self, text: &str) -> String {
+        text::head(self.hide(text).trim(), 500).to_string()
+    }
+
     /// A server can repeat the key it received.
     fn hide(&self, text: &str) -> String {
         match &self.key {
@@ -77,7 +91,7 @@ impl Access {
             let error = &json["error"];
             [&error["message"], error, &json["message"], &json["detail"]].into_iter().find_map(|t| t.as_str().map(str::to_string))
         });
-        let told = self.hide(text::head(told.as_deref().unwrap_or(&body).trim(), 500));
+        let told = self.told(told.as_deref().unwrap_or(&body));
         let what = match status {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN if self.key.is_none() => "asks for a key".to_string(),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => "refused the key".to_string(),
@@ -113,7 +127,7 @@ pub async fn models(access: &Access, patience: Duration) -> Result<Vec<String>, 
     let body = text_of(answer).await.map_err(|e| access.unreachable(e).why)?;
     let json: Value = serde_json::from_str(&body).unwrap_or_default();
     let list = json["data"].as_array().ok_or_else(|| format!("{} answers, but not with a list of models. Most addresses end with /v1", access.name))?;
-    let mut names: Vec<String> = list.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect();
+    let mut names: Vec<String> = list.iter().filter_map(|m| m["id"].as_str().map(|id| access.hide_in_answer(id))).collect();
     names.sort();
     names.dedup();
     Ok(names)
@@ -121,7 +135,17 @@ pub async fn models(access: &Access, patience: Duration) -> Result<Vec<String>, 
 
 /// Ask, and show the answer line by line as it is written.
 pub async fn ask(access: &Access, question: Question<'_>, log: &(dyn Fn(&str) + Sync)) -> Result<Answer, Failure> {
+    // By whole lines: a key can arrive in several pieces
+    let mut answer = read(access, question, &|line: &str| log(&access.hide_in_answer(line))).await?;
+    answer.text = access.hide_in_answer(&answer.text);
+    answer.end = access.hide_in_answer(&answer.end);
+    Ok(answer)
+}
+
+/// As the service gives it: see `ask`.
+async fn read(access: &Access, question: Question<'_>, log: &(dyn Fn(&str) + Sync)) -> Result<Answer, Failure> {
     let broken = |why: String| Failure { why, is_final: false };
+    let cut_short = |why: &str| broken(format!("The answer was cut short: {}", access.told(why)));
     let mut messages = Vec::new();
     let mut system = question.system;
     if let Some(schema) = &question.schema {
@@ -141,19 +165,28 @@ pub async fn ask(access: &Access, question: Question<'_>, log: &(dyn Fn(&str) + 
         body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "answer", "strict": true, "schema": schema}});
     }
     let client = client().map_err(|why| Failure { why, is_final: true })?;
-    let request = access.signed(client.post(format!("{}/chat/completions", access.address)));
-    let request = request.header(header::CONTENT_TYPE, "application/json").body(body.to_string());
-    let mut reply = request.send().await.map_err(|e| access.unreachable(e))?;
-    if !reply.status().is_success() {
-        return Err(access.refusal(reply).await);
-    }
+    let send = async |body: &Value| {
+        let request = access.signed(client.post(format!("{}/chat/completions", access.address)));
+        let request = request.header(header::CONTENT_TYPE, "application/json").body(body.to_string());
+        let reply = request.send().await.map_err(|e| access.unreachable(e))?;
+        if reply.status().is_success() { Ok(reply) } else { Err(access.refusal(reply).await) }
+    };
+    let mut reply = match send(&body).await {
+        // The newer name of this limit: some models only accept it, most services do not know it
+        Err(failure) if failure.is_final && failure.why.contains("max_completion_tokens") && question.longest.is_some() => {
+            body["max_completion_tokens"] = body["max_tokens"].take();
+            body.as_object_mut().map(|body| body.remove("max_tokens"));
+            send(&body).await?
+        }
+        reply => reply?,
+    };
     let kind = reply.headers().get(header::CONTENT_TYPE).and_then(|k| k.to_str().ok()).unwrap_or_default();
     let mut answer = Answer::default();
     if kind.starts_with("application/json") {
         // It does not write little by little
         let body = text_of(reply).await.map_err(|e| access.unreachable(e))?;
         let json = serde_json::from_str(&body).map_err(|_| broken(format!("The answer of {} cannot be read", access.name)))?;
-        answer.take(&json, "message").map_err(|why| broken(access.hide(&why)))?;
+        answer.take(&json, "message").map_err(|why| cut_short(&why))?;
         answer.text.lines().filter(|l| !l.is_empty()).for_each(log);
         return Ok(answer);
     }
@@ -177,7 +210,7 @@ pub async fn ask(access: &Access, question: Question<'_>, log: &(dyn Fn(&str) + 
                 break;
             }
             let Ok(event) = serde_json::from_str(data) else { continue };
-            answer.take(&event, "delta").map_err(|why| broken(access.hide(&why)))?;
+            answer.take(&event, "delta").map_err(|why| cut_short(&why))?;
             while let Some(end) = answer.text[shown..].find('\n') {
                 let line = &answer.text[shown..shown + end];
                 if !line.is_empty() {
@@ -197,11 +230,10 @@ pub async fn ask(access: &Access, question: Question<'_>, log: &(dyn Fn(&str) + 
 }
 
 impl Answer {
-    /// Add what an event, or a whole answer, holds.
+    /// Add what an event, or a whole answer, holds. An error: what the service says of it.
     fn take(&mut self, event: &Value, part: &str) -> Result<(), String> {
         if let Some(error) = event.get("error").filter(|e| !e.is_null()) {
-            let why = error["message"].as_str().or(error.as_str()).unwrap_or("no reason given");
-            return Err(format!("The answer was cut short: {}", text::head(why, 500)));
+            return Err(error["message"].as_str().or(error.as_str()).unwrap_or("no reason given").to_string());
         }
         let choice = &event["choices"][0];
         self.text.push_str(choice[part]["content"].as_str().unwrap_or_default());
@@ -319,6 +351,48 @@ pub mod tests {
         }
         let failure = ask(&access("http://127.0.0.1:1/v1".into(), None), question(), &|_: &str| {}).await.unwrap_err();
         assert!(failure.why.contains("Is it started?") && !failure.is_final, "{}", failure.why);
+    }
+
+    #[tokio::test]
+    async fn a_key_is_never_shown_even_in_part() {
+        let key = "sk-1234567890ABCDEF";
+        let error = json!({"error": {"message": format!("{}{}", "x".repeat(488), key)}}).to_string();
+        for (answer, kind) in [(error.clone(), "application/json"), (format!("data: {error}\n\n"), "text/event-stream")] {
+            for status in ["401 Unauthorized", "200 OK"] {
+                let (address, _) = server(vec![reply(status, kind, &answer)]).await;
+                let why = ask(&access(address, Some(key)), question(), &|_: &str| {}).await.unwrap_err().why;
+                assert!(!why.contains("sk-1"), "{status} {kind}: {why}");
+            }
+        }
+        // In an answer, even in two pieces
+        let whole = json!({"choices": [{"message": {"content": format!("You sent {key}")}, "finish_reason": "stop"}]}).to_string();
+        for answer in [stream(&["You sent sk-12345", "67890ABCDEF\nDone"], "stop"), reply("200 OK", "application/json", &whole)] {
+            let (address, _) = server(vec![answer]).await;
+            let said = Mutex::new(String::new());
+            let answer = ask(&access(address, Some(key)), question(), &|l: &str| said.lock().unwrap().push_str(l)).await.unwrap();
+            assert!(answer.text.starts_with("You sent •••••") && said.lock().unwrap().starts_with("You sent •••••"), "{} {:?}", answer.text, said);
+        }
+        // Local services often ask for any word as a key: it is no secret
+        let (address, _) = server(vec![stream(&["Use ollama"], "stop")]).await;
+        assert_eq!(ask(&access(address, Some("ollama")), question(), &|_: &str| {}).await.unwrap().text, "Use ollama");
+        let list = json!({"data": [{"id": key}]}).to_string();
+        let (address, _) = server(vec![reply("200 OK", "application/json", &list)]).await;
+        assert_eq!(models(&access(address, Some(key)), Duration::from_secs(5)).await.unwrap(), ["•••••"]);
+    }
+
+    #[tokio::test]
+    async fn the_longest_answer_is_said_as_the_model_wants_it() {
+        let error = json!({"error": {"message": "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."}}).to_string();
+        let refused = || reply("400 Bad Request", "application/json", &error);
+        let (address, got) = server(vec![refused(), stream(&["Yes"], "stop"), refused(), refused()]).await;
+        let local = access(address, None);
+        let asked = || Question { longest: Some(9), ..question() };
+        assert_eq!(ask(&local, asked(), &|_: &str| {}).await.unwrap().text, "Yes");
+        let sent = |i: usize| serde_json::from_str::<Value>(got.lock().unwrap()[i].split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!((&sent(0)["max_tokens"], &sent(1)["max_completion_tokens"], sent(1).get("max_tokens")), (&json!(9), &json!(9), None));
+        // Once only
+        assert!(ask(&local, asked(), &|_: &str| {}).await.unwrap_err().is_final);
+        assert_eq!(got.lock().unwrap().len(), 4);
     }
 
     #[tokio::test]

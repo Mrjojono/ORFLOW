@@ -347,7 +347,7 @@ pub fn parse_cost_from_stderr(lines: &[String]) -> Option<f64> {
 pub struct Request {
     pub pipeline: Pipeline,
     pub inputs: HashMap<String, String>,
-    /// Empty: the usual agent, wherever the system finds it.
+    /// Empty: the usual agent, wherever it is found.
     pub cli_path: String,
     pub project_path: String,
     pub how: How,
@@ -470,7 +470,7 @@ impl Engine {
             journal: journal.clone(),
             pool: self.pool.clone(),
             id: run_id.clone(),
-            cli_path: if cli_path.is_empty() { crate::runtimes::usual().program().into() } else { cli_path },
+            cli_path: crate::runtimes::to_start(&cli_path),
             project_path,
             active: active.clone(),
             cancel,

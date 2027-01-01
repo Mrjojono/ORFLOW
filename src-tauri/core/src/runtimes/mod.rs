@@ -70,6 +70,20 @@ pub fn usual() -> &'static dyn Runtime {
     all()[0]
 }
 
+/// The program to start for what the settings say. An app opened from a menu does not find it
+/// by its name alone: it is looked for as `test` does, so that both agree.
+pub fn to_start(typed: &str) -> String {
+    let name = usual().program();
+    started(typed, name, locate(name))
+}
+
+fn started(typed: &str, name: &str, found: Option<PathBuf>) -> String {
+    match typed.trim() {
+        typed if typed.is_empty() || typed == name => found.map_or_else(|| name.to_string(), |path| path.to_string_lossy().into_owned()),
+        typed => typed.to_string(),
+    }
+}
+
 pub fn find(id: &str) -> Result<&'static dyn Runtime, String> {
     all().iter().copied().find(|r| r.id() == id).ok_or_else(|| format!("This version of AgentFlow does not know the agent '{}'", id))
 }
@@ -307,6 +321,16 @@ mod tests {
         let broken = Program::new("echo no node here >&2; exit 127");
         assert!(test("claude-code", broken.path()).await.is_err());
         assert!(test("claude-code", "/nowhere/claude").await.is_err() && test("lost", "").await.is_err());
+    }
+
+    #[test]
+    fn the_program_that_starts_is_the_one_that_was_tested() {
+        let found = || Some(PathBuf::from("/home/me/.bun/bin/claude"));
+        for typed in ["", " ", "claude"] {
+            assert_eq!(started(typed, "claude", found()), "/home/me/.bun/bin/claude");
+            assert_eq!(started(typed, "claude", None), "claude");
+        }
+        assert_eq!(started("/opt/claude", "claude", found()), "/opt/claude");
     }
 
     #[test]
